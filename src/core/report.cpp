@@ -1,0 +1,232 @@
+#include "core/report.h"
+
+#include <QMap>
+#include <QSet>
+#include <algorithm>
+
+namespace xrd {
+namespace {
+constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
+QString f(double v, int d) { return QString::asprintf("%.*f", d, v); }
+void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) { out.push_back({l, where, what, todo}); }
+double breadth(double fwhm, double eta) { return fwhm / 2 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))); }   // integral breadth (°)
+}  // namespace
+
+QString Result::verdict() const {
+    bool warn = false;
+    for (const Finding &x : findings) {
+        if (x.level == Finding::Stop) return QStringLiteral("Not reportable");
+        warn |= x.level == Finding::Warning;
+    }
+    return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
+}
+
+Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o) {
+    Result r;
+    PeakOptions po;
+    po.minSnr = o.minSnr;
+    r.pt = analyse(scan, po);
+    const Pattern &pt = r.pt;
+    auto &F = r.findings;
+    for (const QString &n : pt.notes)
+        if (n.startsWith(QLatin1String("Cu"))) add(F, Finding::Warning, QStringLiteral("wavelength"), QStringLiteral("The file gives no wavelength: Cu Kα assumed."), QStringLiteral("Check the anode; d-spacings and cells scale with λ."));
+        else if (n.startsWith(QLatin1String("too few"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("Too few points for an analysis."), QStringLiteral("Open the full scan."));
+    if (pt.scan.tth.size() < 20) return r;
+    if (pt.peaks.isEmpty()) {
+        add(F, Finding::Stop, QStringLiteral("peaks"), QStringLiteral("No reflections above the counting noise."),
+            QStringLiteral("Count longer or use more sample; an amorphous sample gives only broad humps."));
+    }
+    double topSnr = 0, medFwhm = 0;
+    QVector<double> w;
+    for (const Peak &p : pt.peaks) topSnr = std::max(topSnr, p.snr), w << p.fwhm;
+    if (!w.isEmpty()) {
+        std::sort(w.begin(), w.end());
+        medFwhm = w[w.size() / 2];
+    }
+    if (!pt.peaks.isEmpty() && topSnr < 20)
+        add(F, Finding::Warning, QStringLiteral("counts"), QStringLiteral("Weak pattern: the strongest peak stands %1σ above the background.").arg(f(topSnr, 0)),
+            QStringLiteral("Count longer or use more sample; weak lines and sizes are uncertain."));
+    const double step = std::abs(pt.scan.step());
+    if (medFwhm > 0 && step > medFwhm / 4)
+        add(F, Finding::Warning, QStringLiteral("step"), QStringLiteral("Step %1° is coarse for peaks %2° wide.").arg(f(step, 3), f(medFwhm, 3)),
+            QStringLiteral("Use a step of a fifth of the peak width or less for widths and sizes."));
+    for (const Peak &h : pt.broad)
+        add(F, Finding::Note, QStringLiteral("%1°").arg(f(h.tth, 1)), QStringLiteral("Broad hump at 2θ ≈ %1° (%2° wide): amorphous or poorly ordered material, or the holder.").arg(f(h.tth, 1), f(h.fwhm, 0)),
+            QStringLiteral("Compare with a scan of the empty holder."));
+    int unfitted = 0;
+    for (const Peak &p : pt.peaks) unfitted += !p.fitted;
+    if (unfitted)
+        add(F, Finding::Note, QStringLiteral("peaks"), QStringLiteral("%1 peak(s) could not be fitted; their positions are from the search only.").arg(unfitted),
+            QStringLiteral("Treat their widths and sizes as rough."));
+
+    // phases
+    r.matches = matchPhases(pt, refs);
+    QSet<int> shared;   // peaks claimed by more than one found phase
+    {
+        QMap<int, int> n;
+        for (const Match &m : r.matches)
+            if (m.verdict != Match::Absent) for (int k : QSet<int>(m.explains.cbegin(), m.explains.cend())) ++n[k];
+        for (auto it = n.cbegin(); it != n.cend(); ++it) if (it.value() > 1) shared << it.key();
+    }
+    for (const Match &m : r.matches) {
+        r.cells << (m.verdict != Match::Absent ? refineCell(pt, m.cell, m) : CellFit());
+        PhaseSize s;
+        if (m.verdict != Match::Absent) {   // sizes from the phase's own lines: matched, not shared, fitted, one reflection per peak
+            QMap<int, int> per;
+            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) ++per[m.peakOf[i]];
+            QVector<double> sz, X, Y;
+            bool lower = true;
+            for (auto it = per.cbegin(); it != per.cend(); ++it) {
+                const Peak &p = pt.peaks[it.key()];
+                if (it.value() > 1 || shared.contains(it.key()) || !p.fitted) continue;
+                const Size z = scherrer(p, pt.l1, o.instFwhm, o.K);
+                if (std::isfinite(z.nm)) sz << z.nm, lower = z.lowerLimit;
+                double b = breadth(p.fwhm, std::isfinite(p.eta) ? p.eta : 0.5);
+                if (std::isfinite(o.instFwhm) && o.instFwhm > 0) {
+                    const double bi = breadth(o.instFwhm, std::isfinite(p.eta) ? p.eta : 0.5);
+                    if (b <= bi) continue;
+                    b = std::sqrt(b * b - bi * bi);
+                }
+                const double th = p.tth / 2 * kDeg;
+                X << 4 * std::sin(th), Y << b * kDeg * std::cos(th);
+            }
+            s.lines = sz.size();
+            s.lowerLimit = lower;
+            if (!sz.isEmpty()) {
+                double mean = 0, v = 0;
+                for (double x : sz) mean += x;
+                mean /= sz.size();
+                for (double x : sz) v += (x - mean) * (x - mean);
+                s.scherrerNm = mean, s.scherrerSpread = sz.size() > 1 ? std::sqrt(v / (sz.size() - 1)) : NAN;
+            }
+            if (X.size() >= 3) {   // straight line Y = a + b X
+                double sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+                const int n = X.size();
+                for (int k = 0; k < n; ++k) sx += X[k], sy += Y[k], sxx += X[k] * X[k], sxy += X[k] * Y[k], syy += Y[k] * Y[k];
+                const double den = n * sxx - sx * sx;
+                if (den > 0) {
+                    const double b = (n * sxy - sx * sy) / den, a = (sy - b * sx) / n;
+                    const double ss = syy - sy * sy / n, res = ss - b * (sxy - sx * sy / n);
+                    s.whR2 = ss > 0 ? 1 - res / ss : NAN;
+                    s.whStrain = b;
+                    s.whNm = a > 0 ? o.K * pt.l1 / a / 10 : NAN;
+                }
+            }
+        }
+        r.sizes << s;
+    }
+    {   // a layer series counts only where the phases found do not already account for its lines
+        QSet<int> known;
+        for (const Match &m : r.matches)
+            if (m.verdict == Match::Present) for (int k : m.explains) known << k;
+        for (const Basal &b : basalSeries(pt)) {
+            int own = 0;
+            for (int k : b.peaks) own += !known.contains(k);
+            if (2 * own > b.peaks.size()) r.basal << b;
+        }
+    }
+    r.unexplained = unexplainedPeaks(pt, r.matches);
+    r.stronger = strongerThanPredicted(pt, r.matches);
+
+    // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å) of a strong peak
+    QVector<int> left;
+    if (std::abs(pt.l1 - 1.540598) < 1e-3) {
+        for (int k : r.unexplained) {
+            QString what;
+            for (const Peak &q : pt.peaks) {
+                if (q.height < 4 * pt.peaks[k].height) continue;
+                for (const auto &[lam, name] : {std::pair{1.39222, "Cu Kβ"}, std::pair{1.47642, "W Lα"}}) {
+                    const double t = twoTheta(q.d, lam);
+                    if (std::isfinite(t) && std::abs(t - pt.peaks[k].tth) < 0.1) what = QStringLiteral("%1° is the %2 line of the %3° peak").arg(f(pt.peaks[k].tth, 2), QLatin1String(name), f(q.tth, 2));
+                }
+            }
+            if (what.isEmpty()) left << k;
+            else r.kbeta << what;
+        }
+    } else left = r.unexplained;
+    if (!r.kbeta.isEmpty())
+        add(F, Finding::Warning, QStringLiteral("tube lines"), r.kbeta.join(QStringLiteral("; ")) + QLatin1Char('.'),
+            QStringLiteral("Check the Kβ filter or monochromator (W lines: an aged tube); these are not phases."));
+
+    if (refs.isEmpty()) {
+        add(F, Finding::Note, QStringLiteral("phases"), QStringLiteral("No references: peaks, d-spacings and sizes only."),
+            QStringLiteral("Add the expected phases as CIFs (COD, ICSD) or ICDD cards."));
+        return r;
+    }
+    int present = 0;
+    QStringList notNeeded, offsets;
+    for (int i = 0; i < r.matches.size(); ++i) {
+        const Match &m = r.matches[i];
+        const QString &name = refs[m.phase].name;
+        if (m.verdict == Match::Present) {
+            ++present;
+            if (!m.missingStrong.isEmpty())
+                add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
+                    QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
+        } else if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) {
+            notNeeded << name;
+            continue;
+        } else if (m.verdict == Match::Possible) {
+            add(F, Finding::Note, name, QStringLiteral("Possible: %1.").arg(m.why), QStringLiteral("Confirm with a longer scan, a wider range or another technique."));
+        }
+        if (m.verdict != Match::Absent && std::abs(m.shift) > 0.1) offsets << QStringLiteral("%1 %2°").arg(name, QString::asprintf("%+.2f", m.shift));
+        const PhaseSize &s = r.sizes[i];
+        if (m.verdict == Match::Present && std::isfinite(s.scherrerNm) && s.scherrerNm > 100)
+            add(F, Finding::Note, name, QStringLiteral("Crystallites above ~100 nm: peak widths no longer measure size."), QStringLiteral("Report the size as > 100 nm."));
+    }
+    if (!notNeeded.isEmpty())
+        add(F, Finding::Note, QStringLiteral("phases"), QStringLiteral("Not needed to explain the pattern: %1 (their lines coincide with those of the phases found).").arg(notNeeded.join(QStringLiteral(", "))),
+            QStringLiteral("Do not report them from this scan."));
+    if (!offsets.isEmpty())
+        add(F, Finding::Warning, QStringLiteral("positions"), QStringLiteral("Lines offset from the reference: %1 (sample height or zero error; a foil sits at its own height).").arg(offsets.join(QStringLiteral(", "))),
+            QStringLiteral("Check the sample height; for accurate cells add an internal standard (Si, LaB₆)."));
+    if (!present)
+        add(F, Finding::Warning, QStringLiteral("phases"), QStringLiteral("None of the %1 reference(s) is clearly present.").arg(refs.size()),
+            QStringLiteral("Add references for the phases you expect; check the wavelength."));
+    if (!left.isEmpty()) {
+        QStringList t;
+        for (int k : left) t << f(pt.peaks[k].tth, 2);
+        add(F, present ? Finding::Warning : Finding::Note, QStringLiteral("phases"), QStringLiteral("%1 peak(s) not explained by the phases found: %2°.").arg(left.size()).arg(t.join(QStringLiteral(", "))),
+            QStringLiteral("Another phase: add its CIF or card."));
+    }
+    if (!r.stronger.isEmpty()) {
+        QStringList t;
+        for (int k : r.stronger) t << f(pt.peaks[k].tth, 2);
+        add(F, Finding::Note, QStringLiteral("intensities"), QStringLiteral("Peak(s) stronger than the phases predict: %1°.").arg(t.join(QStringLiteral(", "))),
+            QStringLiteral("Texture (preferred orientation) or an unlisted phase on the same line."));
+    }
+    bool anySize = false;
+    for (int i = 0; i < r.sizes.size(); ++i) anySize |= r.matches[i].verdict == Match::Present && std::isfinite(r.sizes[i].scherrerNm);
+    if (anySize && !(o.instFwhm > 0))
+        add(F, Finding::Note, QStringLiteral("sizes"), QStringLiteral("Sizes are lower limits: the instrument's own width is not removed."),
+            QStringLiteral("Measure a standard (LaB₆ or Si) with the same optics and enter its peak width."));
+    return r;
+}
+
+QString reportText(const QVector<Result> &results, const Options &o) {
+    QString t;
+    for (const Result &r : results) {
+        const Scan &s = r.pt.scan;
+        t += QStringLiteral("\n%1\n%2\n").arg(s.name.isEmpty() ? s.path : s.name, r.verdict());
+        t += QStringLiteral("  %1, %2-%3° step %4°, λ %5 Å\n").arg(s.format, f(std::min(s.tth.first(), s.tth.last()), 2), f(std::max(s.tth.first(), s.tth.last()), 2), f(std::abs(s.step()), 4), f(r.pt.l1, 5));
+        for (int i = 0; i < r.matches.size(); ++i) {
+            const Match &m = r.matches[i];
+            if (m.verdict == Match::Absent || !m.twinOf.isEmpty()) continue;
+            const CellFit &c = r.cells[i];
+            const PhaseSize &z = r.sizes[i];
+            t += QStringLiteral("  %1 %2: %3").arg(m.verdict == Match::Present ? QStringLiteral("Present") : QStringLiteral("Possible"), m.cell.name, m.why);
+            if (c.ok) t += QStringLiteral("; a %1(%2) b %3 c %4 Å, V %5 Å³").arg(f(c.a, 4)).arg(int(std::lround(c.sa * 1e4))).arg(f(c.b, 4), f(c.c, 4), f(c.volume, 2));
+            if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; size %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0));
+            if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; W–H %1 nm, strain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2));
+            t += QLatin1Char('\n');
+        }
+        for (const Basal &b : r.basal)
+            t += QStringLiteral("  Layer series: d001 %1 ± %2 Å from %3 orders, %4\n").arg(f(b.d001, 3), f(b.sigma, 3)).arg(b.orders.size()).arg(b.rational ? QStringLiteral("rational") : QStringLiteral("not rational"));
+        for (const Finding &x : r.findings)
+            t += QStringLiteral("  %1 %2: %3 What to do: %4\n").arg(x.level == Finding::Stop ? "Stop" : x.level == Finding::Warning ? "Warning" : "Note", x.where, x.what, x.todo);
+    }
+    (void)o;
+    return t;
+}
+
+}  // namespace xrd

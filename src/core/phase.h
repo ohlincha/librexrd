@@ -32,6 +32,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error);
 bool readCard(const QString &path, QVector<Phase> *phases, QString *error);
 bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> *phases, QString *error);
 bool readReference(const QString &path, QVector<Phase> *phases, QString *error);   // by content: CIF or card
+QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases)
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 
 struct Match {

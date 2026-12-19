@@ -1,0 +1,27 @@
+<RCC><qresource prefix="/phases">
+  <file alias="Aluminium_9008460.cif">phases/Aluminium_9008460.cif</file>
+  <file alias="Anatase_9009086.cif">phases/Anatase_9009086.cif</file>
+  <file alias="CeO2_9009008.cif">phases/CeO2_9009008.cif</file>
+  <file alias="Copper_9008468.cif">phases/Copper_9008468.cif</file>
+  <file alias="Corundum_9008081.cif">phases/Corundum_9008081.cif</file>
+  <file alias="Cu2O_9007497.cif">phases/Cu2O_9007497.cif</file>
+  <file alias="CuO_tenorite_9016105.cif">phases/CuO_tenorite_9016105.cif</file>
+  <file alias="FePO4_heterosite_1525576.cif">phases/FePO4_heterosite_1525576.cif</file>
+  <file alias="Graphite_2H_9011577.cif">phases/Graphite_2H_9011577.cif</file>
+  <file alias="Iron_9008536.cif">phases/Iron_9008536.cif</file>
+  <file alias="LaB6_1000057.cif">phases/LaB6_1000057.cif</file>
+  <file alias="Li2CO3_9009641.cif">phases/Li2CO3_9009641.cif</file>
+  <file alias="LiCoO2_4505482.cif">phases/LiCoO2_4505482.cif</file>
+  <file alias="LiF_1010990.cif">phases/LiF_1010990.cif</file>
+  <file alias="LiFePO4_2100916.cif">phases/LiFePO4_2100916.cif</file>
+  <file alias="LiMn2O4_1513984.cif">phases/LiMn2O4_1513984.cif</file>
+  <file alias="LiNiO2_1533770.cif">phases/LiNiO2_1533770.cif</file>
+  <file alias="NaCl_9003308.cif">phases/NaCl_9003308.cif</file>
+  <file alias="Nickel_9013024.cif">phases/Nickel_9013024.cif</file>
+  <file alias="NiO_4329325.cif">phases/NiO_4329325.cif</file>
+  <file alias="Quartz_1011172.cif">phases/Quartz_1011172.cif</file>
+  <file alias="Rutile_9007432.cif">phases/Rutile_9007432.cif</file>
+  <file alias="Silicon_4104917.cif">phases/Silicon_4104917.cif</file>
+  <file alias="ZnO_9008877.cif">phases/ZnO_9008877.cif</file>
+  <file alias="index.csv">phases/index.csv</file>
+</qresource></RCC>

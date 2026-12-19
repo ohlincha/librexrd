@@ -10,6 +10,8 @@
 #include <complex>
 #include <tuple>
 
+static void initPhaseResources() { Q_INIT_RESOURCE(phases); }   // the library is static: register its resources
+
 namespace xrd {
 namespace {
 constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
@@ -452,8 +454,9 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
     } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
         m.verdict = Match::Possible;
-        m.why = (m.lines <= 2 || m.found < 3 ? QStringLiteral("only %1 of its lines in range or found: cannot confirm").arg(m.found)
-                                              : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
+        m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
+                 : m.found < 3 ? QStringLiteral("only %1 of %2 lines found: cannot confirm").arg(m.found).arg(m.lines)
+                               : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
     } else {
         m.verdict = Match::Absent;
         m.why = QStringLiteral("%1 of %2 lines found (%3 % expected by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
@@ -587,6 +590,25 @@ bool readReference(const QString &path, QVector<Phase> *phases, QString *error) 
     if (path.endsWith(QLatin1String(".cif"), Qt::CaseInsensitive) || (cif.match(QString::fromUtf8(head)).hasMatch() && head.contains("_cell_length_a")))
         return readCif(path, phases, error);
     return readCard(path, phases, error);
+}
+
+QVector<Phase> builtInPhases() {
+    initPhaseResources();
+    QVector<Phase> out;
+    QFile idx(QStringLiteral(":/phases/index.csv"));
+    if (!idx.open(QIODevice::ReadOnly | QIODevice::Text)) return out;
+    const QStringList lines = QString::fromUtf8(idx.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (int k = 1; k < lines.size(); ++k) {
+        const QString file = lines[k].section(QLatin1Char(','), 0, 0), name = lines[k].section(QLatin1Char(','), 1).trimmed();
+        QVector<Phase> one;
+        QFile f(QStringLiteral(":/phases/") + file);
+        if (!f.open(QIODevice::ReadOnly) || !parseCif(QString::fromUtf8(f.readAll()), &one, nullptr) || one.isEmpty()) continue;
+        one[0].name = name;
+        static const QRegularExpression id(QStringLiteral("_(\\d{7})\\.cif$"));
+        one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
+        out << one[0];
+    }
+    return out;
 }
 
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol) {

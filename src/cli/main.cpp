@@ -1,8 +1,9 @@
-// librexrd-cli [--peaks] [--cif FILE]... SCAN...
+// librexrd-cli [--peaks | --report [--inst FWHM]] [--cif FILE]... SCAN...
 //   prints what was read (format, range, wavelength); --peaks the reflections; with --cif the phase matches
 //   and the refined cell of each matched phase
 #include "core/peaks.h"
 #include "core/phase.h"
+#include "core/report.h"
 
 #include <QCoreApplication>
 #include <cstdio>
@@ -10,12 +11,16 @@
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     int bad = 0;
-    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS");
+    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false;
+    xrd::Options opt;
     QVector<xrd::Phase> phases;
     QStringList scans;
     const QStringList a = app.arguments().mid(1);
     for (int i = 0; i < a.size(); ++i) {
         if (a[i] == QLatin1String("--peaks")) peaks = true;
+        else if (a[i] == QLatin1String("--report")) report = true;
+        else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
+        else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases();
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
             QString e;
             if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e));
@@ -27,6 +32,10 @@ int main(int argc, char **argv) {
         if (!xrd::readScan(p, &s, &e)) {
             std::printf("%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
             ++bad;
+            continue;
+        }
+        if (report) {
+            std::fputs(xrd::reportText({xrd::analyseScan(s, phases, opt)}, opt).toUtf8().constData(), stdout);
             continue;
         }
         double mx = 0;
