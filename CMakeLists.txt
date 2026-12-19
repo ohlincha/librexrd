@@ -19,3 +19,8 @@ target_include_directories(xrd_core PUBLIC src)
 target_link_libraries(xrd_core PUBLIC Qt6::Core)
 add_executable(librexrd-cli src/cli/main.cpp)
 target_link_libraries(librexrd-cli PRIVATE xrd_core)
+
+enable_testing()
+add_executable(test_core tests/test_core.cpp)
+target_link_libraries(test_core PRIVATE xrd_core)
+add_test(NAME core COMMAND test_core)

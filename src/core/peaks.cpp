@@ -1,0 +1,277 @@
+#include "core/peaks.h"
+
+#include <algorithm>
+#include <array>
+
+namespace xrd {
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDeg = kPi / 180.0;
+double sqr(double x) { return x * x; }
+
+// least squares for a small model (Levenberg–Marquardt with numerical derivatives)
+template <int N, typename F>
+bool fitLm(const QVector<double> &x, const QVector<double> &y, const QVector<double> &w, std::array<double, N> &p, F model,
+           const std::array<double, N> &lo, const std::array<double, N> &hi, std::array<double, N> *se = nullptr) {
+    double lambda = 1e-3;
+    auto cost = [&](const std::array<double, N> &q) {
+        double c = 0;
+        for (int i = 0; i < x.size(); ++i) c += w[i] * sqr(y[i] - model(x[i], q));
+        return c;
+    };
+    double c0 = cost(p);
+    std::array<std::array<double, N>, N> A{};
+    for (int it = 0; it < 100; ++it) {
+        std::array<double, N> g{};
+        for (auto &r : A) r.fill(0);
+        QVector<std::array<double, N>> J(x.size());
+        for (int k = 0; k < N; ++k) {
+            const double h = std::max(1e-6, std::abs(p[k]) * 1e-6);
+            auto q = p;
+            q[k] += h;
+            for (int i = 0; i < x.size(); ++i) J[i][k] = (model(x[i], q) - model(x[i], p)) / h;
+        }
+        for (int i = 0; i < x.size(); ++i) {
+            const double r = y[i] - model(x[i], p);
+            for (int a = 0; a < N; ++a) {
+                g[a] += w[i] * J[i][a] * r;
+                for (int b = 0; b < N; ++b) A[a][b] += w[i] * J[i][a] * J[i][b];
+            }
+        }
+        bool improved = false;
+        for (int tries = 0; tries < 10 && !improved; ++tries) {
+            // solve (A + λ diag A) δ = g by Gaussian elimination
+            std::array<std::array<double, N + 1>, N> M{};
+            for (int a = 0; a < N; ++a) {
+                for (int b = 0; b < N; ++b) M[a][b] = A[a][b] + (a == b ? lambda * std::max(A[a][a], 1e-12) : 0);
+                M[a][N] = g[a];
+            }
+            bool singular = false;
+            for (int c = 0; c < N && !singular; ++c) {
+                int piv = c;
+                for (int r = c + 1; r < N; ++r) if (std::abs(M[r][c]) > std::abs(M[piv][c])) piv = r;
+                if (std::abs(M[piv][c]) < 1e-300) { singular = true; break; }
+                std::swap(M[c], M[piv]);
+                for (int r = 0; r < N; ++r) {
+                    if (r == c) continue;
+                    const double f = M[r][c] / M[c][c];
+                    for (int k = c; k <= N; ++k) M[r][k] -= f * M[c][k];
+                }
+            }
+            if (singular) { lambda *= 10; continue; }
+            auto q = p;
+            for (int a = 0; a < N; ++a) q[a] = std::clamp(p[a] + M[a][N] / M[a][a], lo[a], hi[a]);
+            const double c1 = cost(q);
+            if (c1 < c0) {
+                const bool small = c0 - c1 < 1e-9 * c0;
+                p = q, c0 = c1, lambda = std::max(lambda / 10, 1e-12), improved = true;
+                if (small) it = 1000;
+            } else lambda *= 10;
+        }
+        if (!improved) break;
+    }
+    if (se) {   // standard errors from the curvature, scaled by the reduced χ²
+        const int dof = std::max(1, int(x.size()) - N);
+        const double s2 = c0 / dof;
+        std::array<std::array<double, 2 * N>, N> M{};
+        for (int a = 0; a < N; ++a) {
+            for (int b = 0; b < N; ++b) M[a][b] = A[a][b];
+            M[a][N + a] = 1;
+        }
+        for (int c = 0; c < N; ++c) {
+            int piv = c;
+            for (int r = c + 1; r < N; ++r) if (std::abs(M[r][c]) > std::abs(M[piv][c])) piv = r;
+            if (std::abs(M[piv][c]) < 1e-300) { se->fill(NAN); return true; }
+            std::swap(M[c], M[piv]);
+            const double d = M[c][c];
+            for (auto &v : M[c]) v /= d;
+            for (int r = 0; r < N; ++r) {
+                if (r == c) continue;
+                const double f = M[r][c];
+                for (int k = 0; k < 2 * N; ++k) M[r][k] -= f * M[c][k];
+            }
+        }
+        for (int a = 0; a < N; ++a) (*se)[a] = std::sqrt(std::max(0.0, M[a][N + a] * s2));
+    }
+    return std::isfinite(c0);
+}
+}  // namespace
+
+double pseudoVoigt(double x, double x0, double fwhm, double eta) {
+    const double t = (x - x0) / (fwhm / 2);
+    return eta / (1 + t * t) + (1 - eta) * std::exp(-std::log(2.0) * t * t);
+}
+
+double dSpacing(double tth, double lambda) { return lambda / (2 * std::sin(tth / 2 * kDeg)); }
+
+double twoTheta(double d, double lambda) {
+    const double s = lambda / (2 * d);
+    return s > 0 && s < 1 ? 2 * std::asin(s) / kDeg : NAN;
+}
+
+double kAlpha2Position(double tth1, double l1, double l2) {
+    const double s = l2 / l1 * std::sin(tth1 / 2 * kDeg);
+    return s < 1 ? 2 * std::asin(s) / kDeg : NAN;
+}
+
+// SNIP (Ryan et al. 1988; Morháč et al. 1997) on the LLS-transformed counts: clips peaks narrower than the window
+QVector<double> snipBackground(const QVector<double> &y, int m) {
+    const int n = y.size();
+    QVector<double> v(n), t(n);
+    for (int i = 0; i < n; ++i) v[i] = std::log(std::log(std::sqrt(std::max(y[i], 0.0) + 1) + 1) + 1);
+    for (int p = 1; p <= m; ++p) {
+        for (int i = 0; i < n; ++i) {
+            if (i - p < 0 || i + p >= n) { t[i] = v[i]; continue; }
+            t[i] = std::min(v[i], (v[i - p] + v[i + p]) / 2);
+        }
+        std::swap(v, t);
+    }
+    for (int i = 0; i < n; ++i) v[i] = sqr(std::exp(std::exp(v[i]) - 1) - 1) - 1;
+    return v;
+}
+
+Pattern analyse(const Scan &scan, const PeakOptions &o) {
+    Pattern pt;
+    pt.scan = scan;
+    pt.l1 = std::isfinite(scan.lambda1) ? scan.lambda1 : 1.540598;
+    pt.l2 = std::isfinite(scan.lambda2) ? scan.lambda2 : std::abs(pt.l1 - 1.540598) < 1e-3 ? 1.544426 : NAN;
+    pt.ratio = std::isfinite(scan.ratio) ? scan.ratio : 0.5;
+    const QVector<double> &x = scan.tth, &y = scan.counts;
+    const int n = x.size();
+    const double step = std::abs(scan.step());
+    if (n < 20 || !(step > 0)) {
+        pt.notes << QStringLiteral("too few points for an analysis");
+        return pt;
+    }
+    pt.bg = snipBackground(y, std::max(2, int(std::lround(o.bgWindow / step / 2))));
+    // counting noise: counts are Poisson when the file gives counts; cps files carry no counting time
+    auto sigma = [&](int i) { return std::sqrt(std::max(y[i], 1.0)); };
+    QVector<double> net(n);
+    for (int i = 0; i < n; ++i) net[i] = y[i] - pt.bg[i];
+    // search: local maxima of the 5-point smoothed net signal that stand minSnr σ above the background
+    QVector<double> sm(n, 0);
+    for (int i = 2; i + 2 < n; ++i) sm[i] = (net[i - 2] + 2 * net[i - 1] + 3 * net[i] + 2 * net[i + 1] + net[i + 2]) / 9;
+    // a candidate is the highest smoothed point within ±0.15° (at least 3 steps) and stands minSnr σ above both the
+    // background and the lowest point within ±1° (so a noise wiggle on a peak's flank is not a peak)
+    const int w = std::max(3, int(std::lround(0.15 / step))), W = std::max(w + 1, int(std::lround(1.0 / step)));
+    QVector<int> cand;
+    for (int i = 3; i + 3 < n; ++i) {
+        if (sm[i] <= o.minSnr * sigma(i)) continue;
+        bool top = true;
+        for (int k = std::max(0, i - w); k <= std::min(n - 1, i + w) && top; ++k) top = sm[k] < sm[i] || (sm[k] == sm[i] && k >= i);
+        if (!top) continue;
+        double lowL = sm[i], lowR = sm[i];
+        for (int k = std::max(0, i - W); k < i; ++k) lowL = std::min(lowL, sm[k]);
+        for (int k = i + 1; k <= std::min(n - 1, i + W); ++k) lowR = std::min(lowR, sm[k]);
+        if (sm[i] - std::max(lowL, lowR) > o.minSnr * sigma(i) || sm[i] - std::min(lowL, lowR) > 2 * o.minSnr * sigma(i)) cand << i;
+    }
+    // a Kα2 shoulder of a stronger peak is not a peak of its own
+    QVector<int> keep;
+    for (int i : cand) {
+        bool shoulder = false;
+        for (int j : cand)
+            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < 1.5 * step
+                && sm[i] < 0.8 * pt.ratio * sm[j] + 3 * sigma(i))
+                shoulder = true;
+        if (!shoulder) keep << i;
+    }
+    for (int i : keep) {
+        Peak p;
+        p.tth = x[i];
+        p.height = net[i];
+        // width from the half-height crossings of the smoothed signal
+        int a = i, b = i;
+        while (a > 0 && sm[a] > sm[i] / 2) --a;
+        while (b + 1 < n && sm[b] > sm[i] / 2) ++b;
+        p.fwhm = std::max(2 * step, std::abs(x[b] - x[a]));
+        // fit a pseudo-Voigt Kα1 + Kα2 doublet (shared width and shape, Kα2 at ratio × height) on net counts
+        const double half = o.fitWindow * p.fwhm / 2;
+        QVector<double> fx, fy, fw;
+        for (int k = 0; k < n; ++k)
+            if (std::abs(x[k] - p.tth) <= half) fx << x[k], fy << net[k], fw << 1 / sqr(sigma(k));
+        // plus a local straight-line correction to the background (the tails must not absorb its error)
+        const double x0 = p.tth;
+        auto model = [&](double t, const std::array<double, 6> &q) {
+            double v = q[1] * pseudoVoigt(t, q[0], q[2], q[3]) + q[4] + q[5] * (t - x0);
+            if (std::isfinite(pt.l2)) v += pt.ratio * q[1] * pseudoVoigt(t, kAlpha2Position(q[0], pt.l1, pt.l2), q[2], q[3]);
+            return v;
+        };
+        const double hmax = 10 * std::max(p.height, 1.0) + 10;
+        std::array<double, 6> q{p.tth, std::max(p.height, 1.0), p.fwhm, 0.5, 0, 0}, se{};
+        const std::array<double, 6> lo{p.tth - p.fwhm, 0, step / 2, 0, -hmax, -hmax}, hi{p.tth + p.fwhm, hmax, 10 * p.fwhm, 1, hmax, hmax};
+        if (fx.size() >= 10 && fitLm<6>(fx, fy, fw, q, model, lo, hi, &se)) {
+            p.tth = q[0], p.height = q[1], p.fwhm = q[2], p.eta = q[3], p.sigmaTth = se[0], p.fitted = true;
+        }
+        // integrated intensity of the Kα1 line: pseudo-Voigt area
+        p.area = p.height * p.fwhm / 2 * (std::isfinite(p.eta) ? p.eta * kPi + (1 - p.eta) * std::sqrt(kPi / std::log(2.0)) : std::sqrt(kPi / std::log(2.0)));
+        int j = 0;
+        while (j + 1 < n && x[j] < p.tth) ++j;
+        p.snr = p.height / sigma(j);
+        p.d = dSpacing(p.tth, pt.l1);
+        if (p.snr < o.minSnr) continue;
+        if (p.fwhm > o.bgWindow) pt.broad << p;   // wider than the background window: amorphous part, not a reflection
+        else pt.peaks << p;
+    }
+    auto merge = [](QVector<Peak> &v) {   // two searches that converged on one reflection: keep the stronger
+        std::sort(v.begin(), v.end(), [](const Peak &a, const Peak &b) { return a.snr > b.snr; });
+        QVector<Peak> out;
+        for (const Peak &p : v) {
+            bool dup = false;
+            for (const Peak &q : out) dup |= std::abs(p.tth - q.tth) < 0.5 * std::max(p.fwhm, q.fwhm);
+            if (!dup) out << p;
+        }
+        std::sort(out.begin(), out.end(), [](const Peak &a, const Peak &b) { return a.tth < b.tth; });
+        v = out;
+    };
+    merge(pt.peaks);
+    // amorphous humps wider than the background window: the background itself bulges above a much wider one
+    {
+        const QVector<double> wide = snipBackground(y, std::max(4, int(std::lround(4 * o.bgWindow / step))));
+        QVector<double> hump(n);
+        for (int i = 0; i < n; ++i) hump[i] = pt.bg[i] - wide[i];
+        const int Wh = std::max(3, int(std::lround(o.bgWindow / step)));
+        for (int i = Wh; i + Wh < n; ++i) {
+            bool top = hump[i] > 0;
+            for (int k = i - Wh; k <= i + Wh && top; ++k) top = hump[k] < hump[i] || (hump[k] == hump[i] && k >= i);
+            // a hump must stand out of the counting noise summed over its width, not per point
+            if (!top || hump[i] < o.minSnr * sigma(i) / std::sqrt(double(Wh))) continue;
+            int a = i, b = i;
+            while (a > 0 && hump[a] > hump[i] / 2) --a;
+            while (b + 1 < n && hump[b] > hump[i] / 2) ++b;
+            Peak p;
+            p.tth = x[i], p.height = hump[i], p.fwhm = std::abs(x[b] - x[a]), p.snr = hump[i] / sigma(i) * std::sqrt(double(Wh));
+            p.d = dSpacing(p.tth, pt.l1);
+            if (p.fwhm > o.bgWindow) pt.broad << p;
+        }
+    }
+    merge(pt.broad);
+    if (std::isnan(scan.lambda1)) pt.notes << QStringLiteral("Cu Kα assumed (the file gives no wavelength)");
+    if (scan.countsPerSecond) pt.notes << QStringLiteral("counts per second in the file: the counting noise is estimated");
+    return pt;
+}
+
+Size scherrer(const Peak &p, double lambda, double instFwhm, double K) {
+    Size s;
+    if (!(p.fwhm > 0) || !std::isfinite(p.tth)) {
+        s.why = QStringLiteral("no width");
+        return s;
+    }
+    // integral breadth of the pseudo-Voigt (area / height), instrument part removed by the same rule as the shape
+    const double eta = std::isfinite(p.eta) ? p.eta : 0.5;
+    auto breadth = [&](double fwhm) { return fwhm / 2 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))); };
+    double beta = breadth(p.fwhm);
+    if (std::isfinite(instFwhm) && instFwhm > 0) {
+        const double bi = breadth(instFwhm);
+        if (beta <= bi * 1.05) {
+            s.why = QStringLiteral("the peak is no wider than the instrument's own width: size too large to measure");
+            return s;
+        }
+        // Lorentzian parts subtract linearly, Gaussian parts in quadrature: interpolate by η
+        beta = eta * (beta - bi) + (1 - eta) * std::sqrt(beta * beta - bi * bi);
+        s.lowerLimit = false;
+    } else s.why = QStringLiteral("instrument width unknown: the size is a lower limit");
+    s.nm = K * lambda / (beta * kDeg * std::cos(p.tth / 2 * kDeg)) / 10;
+    return s;
+}
+
+}  // namespace xrd
