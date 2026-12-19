@@ -1,0 +1,624 @@
+#include "gui/mainwindow.h"
+#include "app/plot.h"
+#include "app/theme.h"
+#include "core/demo.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDirIterator>
+#include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QPushButton>
+#include <QSaveFile>
+#include <QSettings>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QTextStream>
+#include <QVBoxLayout>
+
+namespace {
+QLabel *section(const QString &t, QWidget *p) {
+    auto *l = new QLabel(t.toUpper(), p);
+    l->setProperty("role", "section");
+    return l;
+}
+QString f(double v, int d) { return std::isfinite(v) ? QString::asprintf("%.*f", d, v) : QStringLiteral("–"); }
+QString withErr(double v, double e, int d) {   // 10.3223(30)
+    if (!std::isfinite(v)) return QStringLiteral("–");
+    if (!(e > 0) || !std::isfinite(e)) return f(v, d);
+    return f(v, d) + QStringLiteral("(%1)").arg(std::max(1LL, std::llround(e * std::pow(10, d))));
+}
+QString levelColour(xrd::Finding::Level l) {
+    return l == xrd::Finding::Stop ? QStringLiteral("#e5534b") : l == xrd::Finding::Warning ? QStringLiteral("#d4a72c") : QStringLiteral("#8b949e");
+}
+QString levelWord(xrd::Finding::Level l) {
+    return l == xrd::Finding::Stop ? QStringLiteral("Stop") : l == xrd::Finding::Warning ? QStringLiteral("Warning") : QStringLiteral("Note");
+}
+QString html(const QVector<xrd::Finding> &fs) {
+    QString h;
+    for (const auto &x : fs)
+        h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> <b>%3:</b> %4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
+                 .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
+    return h;
+}
+void setRow(QTableWidget *t, int r, const QStringList &v, const QColor &c = QColor()) {
+    for (int j = 0; j < v.size(); ++j) {
+        auto *it = new QTableWidgetItem(v[j]);
+        if (j) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (c.isValid()) it->setForeground(c);
+        t->setItem(r, j, it);
+    }
+}
+QTableWidget *table(const QStringList &head, QWidget *p) {
+    auto *t = new QTableWidget(0, head.size(), p);
+    t->setHorizontalHeaderLabels(head);
+    t->verticalHeader()->hide();
+    t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int j = 1; j < head.size(); ++j) t->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    t->setSelectionBehavior(QAbstractItemView::SelectRows);
+    return t;
+}
+}  // namespace
+
+MainWindow::MainWindow() {
+    setWindowTitle(QStringLiteral("LibreXRD · powder XRD analysis (analysis only)"));
+    setAcceptDrops(true);
+    auto *root = new QWidget(this);
+    auto *rl = new QVBoxLayout(root);
+    rl->setContentsMargins(0, 0, 0, 0);
+    rl->setSpacing(0);
+    auto *bar = new QFrame(root);
+    bar->setObjectName(QStringLiteral("header"));
+    auto *hl = new QHBoxLayout(bar);
+    hl->setContentsMargins(16, 8, 16, 8);
+    auto *brand = new QLabel(QStringLiteral("LibreXRD"), bar);
+    brand->setProperty("role", "brand");
+    auto *sub = new QLabel(QStringLiteral("Powder X-ray diffraction · analysis only"), bar);
+    sub->setProperty("role", "muted");
+    hl->addWidget(brand);
+    hl->addSpacing(10);
+    hl->addWidget(sub);
+    hl->addStretch(1);
+    rl->addWidget(bar);
+
+    auto *body = new QHBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(0);
+    rl->addLayout(body, 1);
+    // left: modes
+    auto *left = new QFrame(root);
+    left->setObjectName(QStringLiteral("sidePanel"));
+    left->setFixedWidth(200);
+    auto *lv = new QVBoxLayout(left);
+    lv->setContentsMargins(12, 12, 12, 12);
+    lv->addWidget(section(QStringLiteral("Mode"), left));
+    modes_ = new QListWidget(left);
+    modes_->addItems({QStringLiteral("Phases"), QStringLiteral("Peaks"), QStringLiteral("Cell and size"), QStringLiteral("Layer spacing"), QStringLiteral("Compare scans")});
+    modes_->setCurrentRow(0);
+    lv->addWidget(modes_, 1);
+    body->addWidget(left);
+    // centre: the pattern, then the mode's table
+    auto *centre = new QWidget(root);
+    auto *cv = new QVBoxLayout(centre);
+    cv->setContentsMargins(10, 10, 10, 10);
+    plot_ = new Plot(centre);
+    plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
+    plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
+    stack_ = new QStackedWidget(centre);
+    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("By chance"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
+    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (°)"), QStringLiteral("η"), QStringLiteral("Height"), QStringLiteral("Area"), QStringLiteral("Size (nm)")}, stack_);
+    cells_ = table({QStringLiteral("Phase"), QStringLiteral("a (Å)"), QStringLiteral("b (Å)"), QStringLiteral("c (Å)"), QStringLiteral("α β γ (°)"), QStringLiteral("V (Å³)"),
+                    QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
+    layers_ = table({QStringLiteral("Series"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders"), QStringLiteral("CV (%)"), QStringLiteral("χ²ν")}, stack_);
+    compare_ = table({QStringLiteral("Scan"), QStringLiteral("Verdict"), QStringLiteral("Phases present"), QStringLiteral("Unexplained peaks")}, stack_);
+    compare_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    cells_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);   // names in full; the numbers share the rest
+    for (int j = 1; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Stretch);
+    compare_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
+    auto *split = new QSplitter(Qt::Vertical, centre);
+    split->addWidget(plot_);
+    split->addWidget(stack_);
+    split->setSizes({470, 260});
+    cv->addWidget(split, 1);
+    body->addWidget(centre, 1);
+    // right: scan, open/clear, references, instrument width, summary
+    auto *right = new QFrame(root);
+    right->setObjectName(QStringLiteral("sidePanel"));
+    right->setFixedWidth(330);
+    auto *rv = new QVBoxLayout(right);
+    rv->setContentsMargins(16, 14, 16, 14);
+    rv->setSpacing(6);
+    rv->addWidget(section(QStringLiteral("Scan"), right));
+    scan_ = new QComboBox(right);
+    scan_->setEnabled(false);
+    rv->addWidget(scan_);
+    open_ = new QPushButton(QStringLiteral("Open scans…"), right);
+    open_->setObjectName(QStringLiteral("measure"));
+    rv->addWidget(open_);
+    auto *row = new QHBoxLayout;
+    clear_ = new QPushButton(QStringLiteral("Clear"), right);
+    clear_->setObjectName(QStringLiteral("clear"));
+    again_ = new QPushButton(QStringLiteral("Analyse again"), right);
+    again_->setObjectName(QStringLiteral("clear"));
+    row->addWidget(clear_);
+    row->addWidget(again_);
+    rv->addLayout(row);
+    rv->addSpacing(8);
+    rv->addWidget(section(QStringLiteral("References"), right));
+    refList_ = new QListWidget(right);
+    refList_->setMinimumHeight(150);
+    rv->addWidget(refList_, 2);
+    auto *rrow = new QHBoxLayout;
+    addRef_ = new QPushButton(QStringLiteral("Add…"), right);
+    removeRef_ = new QPushButton(QStringLiteral("Remove"), right);
+    removeRef_->setEnabled(false);
+    rrow->addWidget(addRef_);
+    rrow->addWidget(removeRef_);
+    rv->addLayout(rrow);
+    auto *irow = new QHBoxLayout;
+    auto *il = new QLabel(QStringLiteral("Instrument width (° 2θ)"), right);
+    inst_ = new QDoubleSpinBox(right);
+    inst_->setRange(0, 1);
+    inst_->setDecimals(3);
+    inst_->setSingleStep(0.005);
+    inst_->setSpecialValueText(QStringLiteral("unknown"));
+    inst_->setToolTip(QStringLiteral("FWHM of a standard (LaB₆, Si) measured with the same optics; removed from the peak widths for sizes"));
+    inst_->setValue(QSettings().value("instFwhm", 0.0).toDouble());
+    irow->addWidget(il, 1);
+    irow->addWidget(inst_);
+    rv->addLayout(irow);
+    rv->addSpacing(8);
+    rv->addWidget(section(QStringLiteral("Summary"), right));
+    verdict_ = new QLabel(right);
+    verdict_->setProperty("role", "title");
+    summary_ = new QTextBrowser(right);
+    summary_->setFrameShape(QFrame::NoFrame);
+    summary_->viewport()->setAutoFillBackground(false);
+    summary_->setStyleSheet(QStringLiteral("background: transparent"));
+    rv->addWidget(verdict_);
+    rv->addWidget(summary_, 3);
+    body->addWidget(right);
+    findings_ = summary_;
+    setCentralWidget(root);
+    status_ = new QLabel(this);
+    statusBar()->addWidget(status_, 1);
+
+    auto *file = menuBar()->addMenu(QStringLiteral("&File"));
+    file->addAction(QStringLiteral("Open scans…"), QKeySequence::Open, this, [this] { open_->click(); });
+    file->addAction(QStringLiteral("Open folder…"), this, [this] {
+        const QString d = QFileDialog::getExistingDirectory(this, QStringLiteral("Open folder"), QSettings().value("dir").toString());
+        if (!d.isEmpty()) openFiles({d});
+    });
+    file->addAction(QStringLiteral("Add references…"), this, [this] { addRef_->click(); });
+    file->addSeparator();
+    save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
+    copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
+        xrd::Options o;
+        o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+        QApplication::clipboard()->setText(xrd::reportText(results_, o));
+    });
+    file->addSeparator();
+    file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
+    Theme::addAppearanceMenu(menuBar(), this);
+    auto *help = menuBar()->addMenu(QStringLiteral("&Help"));
+    help->addAction(QStringLiteral("Instructions"), this, [this] { this->help(false); });
+    help->addAction(QStringLiteral("Methods and references"), this, [this] { this->help(true); });
+    help->addAction(QStringLiteral("Open example scan"), this, &MainWindow::openExample);
+    help->addSeparator();
+    help->addAction(QStringLiteral("About LibreXRD"), this, &MainWindow::about);
+
+    connect(open_, &QPushButton::clicked, this, [this] {
+        const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Open scans"), QSettings().value("dir").toString(), xrd::scanFilters().join(QStringLiteral(";;")));
+        if (!fs.isEmpty()) openFiles(fs);
+    });
+    connect(clear_, &QPushButton::clicked, this, &MainWindow::clearAll);
+    connect(again_, &QPushButton::clicked, this, &MainWindow::analyse);
+    connect(scan_, &QComboBox::currentIndexChanged, this, &MainWindow::showScan);
+    connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
+    connect(addRef_, &QPushButton::clicked, this, [this] {
+        const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Add references"), QSettings().value("refDir").toString(),
+                                                             QStringLiteral("Structures and cards (*.cif *.txt *.csv *.dif);;All files (*)"));
+        if (fs.isEmpty()) return;
+        QSettings().setValue("refDir", QFileInfo(fs.first()).path());
+        addReferences(fs);
+    });
+    connect(removeRef_, &QPushButton::clicked, this, [this] {
+        auto *it = refList_->currentItem();
+        if (!it || it->data(Qt::UserRole + 1).toString().isEmpty()) return;
+        refPaths_.removeAll(it->data(Qt::UserRole + 1).toString());
+        QSettings().setValue("refs", refPaths_);
+        loadReferences();
+        analyse();
+    });
+    connect(refList_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *it) {
+        removeRef_->setEnabled(it && !it->data(Qt::UserRole + 1).toString().isEmpty());
+    });
+    connect(refList_, &QListWidget::itemChanged, this, [this](QListWidgetItem *it) {
+        const QString key = it->data(Qt::UserRole).toString();
+        if (it->checkState() == Qt::Checked) off_.remove(key);
+        else off_.insert(key);
+        QSettings().setValue("refsOff", QStringList(off_.cbegin(), off_.cend()));
+        analyse();
+    });
+    connect(inst_, &QDoubleSpinBox::editingFinished, this, [this] {
+        QSettings().setValue("instFwhm", inst_->value());
+        analyse();
+    });
+    library_ = xrd::builtInPhases();
+    refPaths_ = QSettings().value("refs").toStringList();
+    const QStringList off = QSettings().value("refsOff").toStringList();
+    off_ = QSet<QString>(off.cbegin(), off.cend());
+    loadReferences();
+    clearAll();
+}
+
+void MainWindow::loadReferences() {
+    own_.clear();
+    QStringList bad;
+    for (const QString &p : refPaths_) {
+        QString e;
+        if (!xrd::readReference(p, &own_, &e)) bad << QFileInfo(p).fileName();
+    }
+    refreshRefList();
+    if (!bad.isEmpty()) status_->setText(QStringLiteral("References not read: ") + bad.join(QStringLiteral(", ")));
+}
+
+void MainWindow::addReferences(const QStringList &paths) {
+    QStringList bad;
+    for (const QString &p : paths) {
+        QVector<xrd::Phase> test;
+        QString e;
+        if (!xrd::readReference(p, &test, &e)) {
+            bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
+            continue;
+        }
+        if (!refPaths_.contains(p)) refPaths_ << p;
+    }
+    QSettings().setValue("refs", refPaths_);
+    loadReferences();
+    if (!bad.isEmpty()) status_->setText(QStringLiteral("Not read: ") + bad.join(QStringLiteral("; ")));
+    analyse();
+}
+
+void MainWindow::refreshRefList() {
+    const QSignalBlocker b(refList_);
+    refList_->clear();
+    auto add = [&](const xrd::Phase &p, const QString &file) {
+        auto *it = new QListWidgetItem(p.name, refList_);
+        const QString key = p.source + QLatin1Char('|') + p.name;
+        it->setData(Qt::UserRole, key);
+        it->setData(Qt::UserRole + 1, file);
+        it->setToolTip(p.source + (p.formula.isEmpty() ? QString() : QStringLiteral(" · ") + p.formula));
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(off_.contains(key) ? Qt::Unchecked : Qt::Checked);
+    };
+    for (const auto &p : own_) {
+        QString file;
+        for (const QString &q : refPaths_) if (p.source.startsWith(QFileInfo(q).fileName())) file = q;
+        add(p, file);
+    }
+    for (const auto &p : library_) add(p, QString());
+}
+
+QVector<xrd::Phase> MainWindow::referencesInUse() const {
+    QVector<xrd::Phase> v;
+    for (const auto *set : {&own_, &library_})
+        for (const auto &p : *set)
+            if (!off_.contains(p.source + QLatin1Char('|') + p.name)) v << p;
+    return v;
+}
+
+void MainWindow::openFiles(const QStringList &paths) {
+    QStringList files;
+    for (const QString &p : paths) {
+        const QFileInfo fi(p);
+        QSettings().setValue("dir", fi.isDir() ? fi.filePath() : fi.path());
+        if (!fi.isDir()) {
+            files << fi.absoluteFilePath();
+            continue;
+        }
+        QDirIterator it(p, {"*.brml", "*.raw", "*.xrdml", "*.xy", "*.xye", "*.csv", "*.txt", "*.dat"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) files << it.next();
+    }
+    QStringList bad;
+    for (const QString &p : files) {
+        if (paths_.contains(p)) continue;
+        xrd::Scan s;
+        QString e;
+        if (!xrd::readScan(p, &s, &e)) {
+            bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
+            continue;
+        }
+        paths_ << p;
+        scans_ << s;
+    }
+    analyse();
+    if (!bad.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · not read: ") + bad.join(QStringLiteral("; ")));
+}
+
+void MainWindow::openExample() {
+    if (!paths_.contains(QStringLiteral("example"))) {
+        paths_ << QStringLiteral("example");
+        scans_ << xrd::demoScan();
+    }
+    analyse();
+}
+
+void MainWindow::analyse() {
+    const int keep = scan_->currentIndex();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    xrd::Options o;
+    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    const QVector<xrd::Phase> refs = referencesInUse();
+    results_.clear();
+    for (const auto &s : scans_) results_ << xrd::analyseScan(s, refs, o);
+    QApplication::restoreOverrideCursor();
+    {
+        const QSignalBlocker b(scan_);
+        scan_->clear();
+        for (const auto &s : scans_) scan_->addItem(s.name);
+        scan_->setEnabled(!scans_.isEmpty());
+    }
+    clear_->setEnabled(!scans_.isEmpty());
+    again_->setEnabled(!scans_.isEmpty());
+    save_->setEnabled(!scans_.isEmpty());
+    copy_->setEnabled(!scans_.isEmpty());
+    status_->setText(scans_.isEmpty() ? QStringLiteral("No scans open")
+                                      : QStringLiteral("%1 scan(s) · %2 reference(s) in use").arg(scans_.size()).arg(refs.size()));
+    const int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
+    scan_->setCurrentIndex(k);
+    showScan(k);
+}
+
+void MainWindow::clearAll() {
+    paths_.clear();
+    scans_.clear();
+    results_.clear();
+    analyse();
+}
+
+void MainWindow::plotScan(const xrd::Result &r) {
+    const Theme &th = Theme::current();
+    const xrd::Scan &s = r.pt.scan;
+    QVector<Plot::Series> ser;
+    Plot::Series data, bg, tops;
+    double ymax = 0;
+    for (int i = 0; i < s.tth.size(); ++i) {
+        data.pts << QPointF(s.tth[i], s.counts[i]), ymax = std::max(ymax, s.counts[i]);
+        if (i < r.pt.bg.size()) bg.pts << QPointF(s.tth[i], r.pt.bg[i]);
+    }
+    data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Data");
+    bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background");
+    for (const auto &p : r.pt.peaks) {
+        int j = 0;
+        while (j + 1 < s.tth.size() && s.tth[j] < p.tth) ++j;
+        tops.pts << QPointF(p.tth, p.height + (j < r.pt.bg.size() ? r.pt.bg[j] : 0));
+    }
+    tops.color = th.accent, tops.ring = true, tops.size = 4, tops.label = QStringLiteral("Peaks");
+    ser << data << bg << tops;
+    // the phases found: their lines in bands under the pattern, tallest = band height
+    const double band = 0.12 * ymax;
+    int k = 0;
+    for (const auto &m : r.matches) {
+        if (m.verdict == xrd::Match::Absent || !m.twinOf.isEmpty()) continue;
+        Plot::Series st;
+        const double base = -(k + 1) * band * 1.1;
+        for (const auto &x : m.refl) {
+            if (x.intensity < 1) continue;
+            const double t = x.tth + m.shift;
+            st.pts << QPointF(t, base) << QPointF(t, base + band * x.intensity / 100) << QPointF(NAN, NAN);
+        }
+        st.color = th.series(2 + k % 6), st.line = true, st.markers = false;
+        st.label = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());
+        ser << st;
+        ++k;
+    }
+    plot_->resetView();
+    plot_->setSeries(ser);
+}
+
+void MainWindow::showScan(int k) {
+    for (auto *t : {phases_, peaks_, cells_, layers_}) t->setRowCount(0);
+    if (k < 0 || k >= results_.size()) {
+        plot_->clear();
+        verdict_->clear();
+        summary_->setHtml(QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>"));
+        fillCompare();
+        return;
+    }
+    const xrd::Result &r = results_[k];
+    const QString v = r.verdict();
+    verdict_->setText(v);
+    verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
+    QString top;   // the phases found first, then the findings
+    for (const auto &m : r.matches)
+        if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
+    for (const auto &b : r.basal)
+        top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
+    summary_->setHtml((top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings));
+    if (modes_->currentRow() != 4) plotScan(r);
+    fillPhases(r);
+    fillPeaks(r);
+    fillCells(r);
+    fillLayers(r);
+    fillCompare();
+}
+
+void MainWindow::showMode() {
+    const int m = modes_->currentRow();
+    stack_->setCurrentIndex(m);
+    const int k = scan_->currentIndex();
+    if (m == 4) {   // all scans, normalised and stacked
+        const Theme &th = Theme::current();
+        QVector<Plot::Series> ser;
+        for (int i = 0; i < scans_.size(); ++i) {
+            Plot::Series s;
+            double mx = 0;
+            for (double c : scans_[i].counts) mx = std::max(mx, c);
+            for (int j = 0; j < scans_[i].tth.size(); ++j) s.pts << QPointF(scans_[i].tth[j], i + scans_[i].counts[j] / std::max(mx, 1.0));
+            s.color = th.series(i % 8), s.line = true, s.markers = false, s.label = scans_[i].name;
+            ser << s;
+        }
+        plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts (each scan scaled to 1, stacked)"));
+        plot_->resetView();
+        plot_->setSeries(ser);
+    } else {
+        plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
+        if (k >= 0 && k < results_.size()) plotScan(results_[k]);
+    }
+}
+
+void MainWindow::fillPhases(const xrd::Result &r) {
+    phases_->setRowCount(r.matches.size());
+    const QColor muted = Theme::current().muted;
+    for (int i = 0; i < r.matches.size(); ++i) {
+        const auto &m = r.matches[i];
+        const QString verdict = m.verdict == xrd::Match::Present ? QStringLiteral("Present")
+                              : !m.twinOf.isEmpty() ? QStringLiteral("Not needed")
+                              : m.verdict == xrd::Match::Possible ? QStringLiteral("Possible") : QStringLiteral("Absent");
+        setRow(phases_, i, {m.cell.name, verdict, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
+                            m.chance < 1e-4 ? QStringLiteral("< 0.01 %") : QStringLiteral("%1 %").arg(f(100 * m.chance, 2)), QString::asprintf("%+.2f", m.shift), m.cell.source},
+               m.verdict == xrd::Match::Present ? QColor() : muted);
+        phases_->item(i, 0)->setToolTip(m.why);
+        phases_->item(i, 1)->setToolTip(m.why);
+    }
+}
+
+void MainWindow::fillPeaks(const xrd::Result &r) {
+    xrd::Options o;
+    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    QVector<QStringList> who(r.pt.peaks.size());
+    for (const auto &m : r.matches)
+        if (m.verdict != xrd::Match::Absent && m.twinOf.isEmpty())
+            for (int i = 0; i < m.refl.size(); ++i)
+                if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {   // "LiFePO₄ (olivine) 111, 201"
+                    QStringList &w = who[m.peakOf[i]];
+                    const QString hkl = QStringLiteral("%1%2%3").arg(m.refl[i].h).arg(m.refl[i].k).arg(m.refl[i].l);
+                    if (!w.isEmpty() && w.last().startsWith(m.cell.name + QLatin1Char(' '))) w.last() += QStringLiteral(", ") + hkl;
+                    else w << m.cell.name + QLatin1Char(' ') + hkl;
+                }
+    peaks_->setRowCount(r.pt.peaks.size());
+    for (int i = 0; i < r.pt.peaks.size(); ++i) {
+        const auto &p = r.pt.peaks[i];
+        const auto z = xrd::scherrer(p, r.pt.l1, o.instFwhm);
+        setRow(peaks_, i, {who[i].isEmpty() ? QStringLiteral("not explained") : who[i].join(QStringLiteral("; ")), f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
+                           f(p.height, 0), f(p.area, 0), std::isfinite(z.nm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.nm, 0) : QStringLiteral("–")});
+    }
+}
+
+void MainWindow::fillCells(const xrd::Result &r) {
+    int n = 0;
+    cells_->setRowCount(0);
+    for (int i = 0; i < r.matches.size(); ++i) {
+        const auto &m = r.matches[i];
+        if (m.verdict == xrd::Match::Absent || !m.twinOf.isEmpty()) continue;
+        const auto &c = r.cells[i];
+        const auto &z = r.sizes[i];
+        cells_->setRowCount(n + 1);
+        const QString ang = c.ok ? QStringLiteral("%1 %2 %3").arg(f(c.alpha, 2), f(c.beta, 2), f(c.gamma, 2)) : QStringLiteral("–");
+        setRow(cells_, n, {m.cell.name, c.ok ? withErr(c.a, c.sa, 4) : QStringLiteral("–"), c.ok ? withErr(c.b, c.sb, 4) : QStringLiteral("–"),
+                           c.ok ? withErr(c.c, c.sc, 4) : QStringLiteral("–"), ang, c.ok ? withErr(c.volume, c.svolume, 2) : QStringLiteral("–"),
+                           QString::number(c.used), f(c.rms, 4),
+                           std::isfinite(z.scherrerNm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.scherrerNm, 0) : QStringLiteral("–"),
+                           z.whR2 > 0.8 ? f(z.whNm, 0) : QStringLiteral("–"), z.whR2 > 0.8 ? f(100 * z.whStrain, 3) : QStringLiteral("–")});
+        if (!c.ok) cells_->item(n, 1)->setToolTip(c.why);
+        ++n;
+    }
+}
+
+void MainWindow::fillLayers(const xrd::Result &r) {
+    layers_->setRowCount(r.basal.size());
+    for (int i = 0; i < r.basal.size(); ++i) {
+        const auto &b = r.basal[i];
+        QStringList o;
+        for (int l : b.orders) o << QString::number(l);
+        setRow(layers_, i, {b.rational ? QStringLiteral("Rational") : QStringLiteral("Not rational (mixed layers, or a line that does not belong)"),
+                            withErr(b.d001, b.sigma, 3), o.join(QStringLiteral(", ")), f(b.cv, 2), f(b.chi2, 1)});
+    }
+}
+
+void MainWindow::fillCompare() {
+    compare_->setRowCount(results_.size());
+    for (int i = 0; i < results_.size(); ++i) {
+        QStringList present;
+        for (const auto &m : results_[i].matches) if (m.verdict == xrd::Match::Present) present << m.cell.name;
+        setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")), QString::number(results_[i].unexplained.size())});
+    }
+}
+
+void MainWindow::saveReport() {
+    const QString fn = QFileDialog::getSaveFileName(this, QStringLiteral("Save report"), QSettings().value("dir").toString() + QStringLiteral("/xrd-report.txt"),
+                                                    QStringLiteral("Text (*.txt)"));
+    if (fn.isEmpty()) return;
+    xrd::Options o;
+    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    QSaveFile out(fn);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        status_->setText(QStringLiteral("Not saved: ") + out.errorString());
+        return;
+    }
+    QTextStream ts(&out);
+    ts << QStringLiteral("LibreXRD %1 · instrument width %2\n").arg(QStringLiteral(LIBREXRD_VERSION), inst_->value() > 0 ? f(inst_->value(), 3) + QStringLiteral("°") : QStringLiteral("unknown"))
+       << xrd::reportText(results_, o);
+    ts.flush();
+    if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
+    else status_->setText(QStringLiteral("Report saved: ") + fn);
+}
+
+void MainWindow::help(bool methods) {
+    QDialog d(this);
+    d.setWindowTitle(methods ? QStringLiteral("Methods and references") : QStringLiteral("Instructions"));
+    d.resize(760, 620);
+    auto *l = new QVBoxLayout(&d);
+    auto *t = new QTextBrowser(&d);
+    t->setOpenExternalLinks(true);
+    QFile h(methods ? QStringLiteral(":/help/methods.html") : QStringLiteral(":/help/instructions.html"));
+    t->setHtml(h.open(QIODevice::ReadOnly) ? QString::fromUtf8(h.readAll()) : QString());
+    l->addWidget(t);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Close, &d);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    l->addWidget(bb);
+    d.exec();
+}
+
+void MainWindow::about() {
+    QMessageBox::about(this, QStringLiteral("About LibreXRD"),
+                       QStringLiteral("<h3>LibreXRD %1</h3><p>Powder X-ray diffraction: analysis only, no instrument control.</p>"
+                                      "<p>Reads diffraction scans (.brml, .raw, .xrdml, .xy) and finds the phases, cells, crystallite sizes and "
+                                      "layer spacings, with a plain verdict and what to do.</p>"
+                                      "<p>Built-in structures from the Crystallography Open Database (CC0).</p>"
+                                      "<p>C. André Ohlin, Umeå University</p><p>MIT licence · github.com/ohlincha/librexrd</p>")
+                           .arg(QStringLiteral(LIBREXRD_VERSION)));
+}
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *e) {
+    if (e->mimeData()->hasUrls()) e->acceptProposedAction();
+}
+
+void MainWindow::dropEvent(QDropEvent *e) {
+    QStringList scans, refs;
+    for (const QUrl &u : e->mimeData()->urls()) {
+        const QString p = u.toLocalFile();
+        (p.endsWith(QLatin1String(".cif"), Qt::CaseInsensitive) || p.endsWith(QLatin1String(".dif"), Qt::CaseInsensitive) ? refs : scans) << p;
+    }
+    if (!refs.isEmpty()) addReferences(refs);
+    if (!scans.isEmpty()) openFiles(scans);
+}

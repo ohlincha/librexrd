@@ -1,6 +1,7 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
 #include "core/peaks.h"
 #include "core/phase.h"
+#include "core/report.h"
 #include "core/scan.h"
 
 #include <QCoreApplication>
@@ -223,6 +224,28 @@ void testBasal() {
     check(!m.isEmpty() && !m[0].rational, "drifting series is not rational", m.isEmpty() ? NAN : m[0].cv, 0);
 }
 
+void testTubeLines() {
+    // Si without a Kβ filter: every strong line has a Kβ companion at 1/6 of its height
+    const double a = 5.431020;
+    QVector<Refl> refl;
+    for (auto h : QVector<QVector<int>>{{1, 1, 1}, {2, 2, 0}, {3, 1, 1}, {4, 0, 0}, {3, 3, 1}}) {
+        const double d = a / std::sqrt(double(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]));
+        const double hgt = h == QVector<int>{4, 0, 0} ? 1000 : 6000;
+        refl << Refl{d, hgt};
+        refl << Refl{d * 1.540598 / 1.39222, hgt / 6};   // a line at the Kβ position of the same reflection
+    }
+    QVector<xrd::Phase> ph;
+    QString e;
+    xrd::parseCif(QString::fromUtf8(kSiCif), &ph, &e);
+    const auto r = xrd::analyseScan(synthetic(refl, 80, 0.5, 31), ph);
+    check(r.kbeta.size() >= 3, "Kβ lines of Si recognised", r.kbeta.size(), 3);
+    QVector<Refl> clean;
+    for (int k = 0; k < refl.size(); k += 2) clean << refl[k];
+    clean << Refl{1.95, 800};   // one stray line, not a tube line
+    const auto c = xrd::analyseScan(synthetic(clean, 80, 0.5, 32), ph);
+    check(c.kbeta.isEmpty() && c.unexplained.size() == 1, "a single stray line is not called a tube line", c.kbeta.size(), 0);
+}
+
 void testCards() {
     const char *icdd = "PDF#04-015-0120\nName: Silicon\nFormula: Si\nRadiation: CuKa1  Wavelength: 1.54056\na=5.4309 b=5.4309 c=5.4309\n\n"
                        "d(A)\tI\th\tk\tl\n3.1355\t100\t1\t1\t1\n1.9201\t55\t2\t2\t0\n1.6375\t30\t3\t1\t1\n1.3577\t6\t4\t0\t0\n";
@@ -279,6 +302,7 @@ int main(int argc, char **argv) {
     testMatchAndRefine();
     testCards();
     testBasal();
+    testTubeLines();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

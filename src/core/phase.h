@@ -41,6 +41,8 @@ struct Match {
     int lines = 0, found = 0;   // resolvable lines expected in range (≥ 2 % of the strongest), and found
     double chance = 1;          // probability that this many lines fall on measured peaks by coincidence
     double cover = 0;           // the mean chance for one line to land on a measured peak
+    int peaksHit = 0;           // measured peaks its expected lines fall on
+    int consistent = 0;         // of those, the most whose observed/calculated intensity agree within 4×
     Phase cell;                 // the phase with the cell the match used (refined when the lines allowed it)
     QStringList missingStrong;  // strong calculated lines (≥ 30 %) without a measured peak, as "hkl 2θ"
     QString why;                // the verdict in words

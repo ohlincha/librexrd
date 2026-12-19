@@ -1,0 +1,64 @@
+#pragma once
+#include "core/report.h"
+
+#include <QMainWindow>
+
+class Plot;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QListWidget;
+class QPushButton;
+class QStackedWidget;
+class QTableWidget;
+class QTextBrowser;
+class QAction;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+public:
+    MainWindow();
+    void openFiles(const QStringList &paths);
+    void openExample();
+
+protected:
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
+
+private:
+    void analyse();        // every open scan against the references in use
+    void clearAll();
+    void showScan(int k);
+    void showMode();
+    void fillPhases(const xrd::Result &r);
+    void fillPeaks(const xrd::Result &r);
+    void fillCells(const xrd::Result &r);
+    void fillLayers(const xrd::Result &r);
+    void fillCompare();
+    void plotScan(const xrd::Result &r);
+    void addReferences(const QStringList &paths);
+    void loadReferences();   // the user's references from the settings
+    void refreshRefList();
+    QVector<xrd::Phase> referencesInUse() const;
+    void saveReport();
+    void about();
+    void help(bool methods);
+
+    QListWidget *modes_ = nullptr, *refList_ = nullptr;
+    QStackedWidget *stack_ = nullptr;
+    Plot *plot_ = nullptr;
+    QTableWidget *phases_ = nullptr, *peaks_ = nullptr, *cells_ = nullptr, *layers_ = nullptr, *compare_ = nullptr;
+    QTextBrowser *findings_ = nullptr, *summary_ = nullptr;
+    QComboBox *scan_ = nullptr;
+    QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr, *addRef_ = nullptr, *removeRef_ = nullptr;
+    QDoubleSpinBox *inst_ = nullptr;
+    QLabel *verdict_ = nullptr, *status_ = nullptr;
+    QAction *save_ = nullptr, *copy_ = nullptr;
+
+    QStringList paths_;
+    QVector<xrd::Scan> scans_;
+    QVector<xrd::Result> results_;
+    QVector<xrd::Phase> library_, own_;   // built-in, and the user's (files in refPaths_)
+    QStringList refPaths_;
+    QSet<QString> off_;                   // references switched off (by source)
+};

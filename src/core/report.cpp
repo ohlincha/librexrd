@@ -128,22 +128,27 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     r.unexplained = unexplainedPeaks(pt, r.matches);
     r.stronger = strongerThanPredicted(pt, r.matches);
 
-    // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å) of a strong peak
-    QVector<int> left;
+    // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å). Such a line comes
+    // with every strong peak, so it is claimed only when at least two of the five strongest peaks show it (≤ 30 % as high)
+    QVector<int> left = r.unexplained;
     if (std::abs(pt.l1 - 1.540598) < 1e-3) {
-        for (int k : r.unexplained) {
-            QString what;
-            for (const Peak &q : pt.peaks) {
-                if (q.height < 4 * pt.peaks[k].height) continue;
-                for (const auto &[lam, name] : {std::pair{1.39222, "Cu Kβ"}, std::pair{1.47642, "W Lα"}}) {
-                    const double t = twoTheta(q.d, lam);
-                    if (std::isfinite(t) && std::abs(t - pt.peaks[k].tth) < 0.1) what = QStringLiteral("%1° is the %2 line of the %3° peak").arg(f(pt.peaks[k].tth, 2), QLatin1String(name), f(q.tth, 2));
-                }
+        QVector<int> strongest;
+        for (int k = 0; k < pt.peaks.size(); ++k) strongest << k;
+        std::sort(strongest.begin(), strongest.end(), [&](int a, int b) { return pt.peaks[a].height > pt.peaks[b].height; });
+        strongest.resize(std::min(5, int(strongest.size())));
+        for (const auto &[lam, name] : {std::pair{1.39222, "Cu Kβ"}, std::pair{1.47642, "W Lα"}}) {
+            QMap<int, int> companion;   // peak index -> its parent
+            for (int q : strongest) {
+                const double t = twoTheta(pt.peaks[q].d, lam);
+                for (int k = 0; k < pt.peaks.size() && std::isfinite(t); ++k)
+                    if (std::abs(pt.peaks[k].tth - t) < 0.1 && pt.peaks[k].height <= 0.3 * pt.peaks[q].height) companion[k] = q;
             }
-            if (what.isEmpty()) left << k;
-            else r.kbeta << what;
+            if (companion.size() < 2) continue;
+            for (auto it = companion.cbegin(); it != companion.cend(); ++it)
+                if (left.removeAll(it.key()))
+                    r.kbeta << QStringLiteral("%1° is the %2 line of the %3° peak").arg(f(pt.peaks[it.key()].tth, 2), QString::fromUtf8(name), f(pt.peaks[it.value()].tth, 2));
         }
-    } else left = r.unexplained;
+    }
     if (!r.kbeta.isEmpty())
         add(F, Finding::Warning, QStringLiteral("tube lines"), r.kbeta.join(QStringLiteral("; ")) + QLatin1Char('.'),
             QStringLiteral("Check the Kβ filter or monochromator (W lines: an aged tube); these are not phases."));
@@ -200,6 +205,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     if (anySize && !(o.instFwhm > 0))
         add(F, Finding::Note, QStringLiteral("sizes"), QStringLiteral("Sizes are lower limits: the instrument's own width is not removed."),
             QStringLiteral("Measure a standard (LaB₆ or Si) with the same optics and enter its peak width."));
+    std::stable_sort(F.begin(), F.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });   // stops, then warnings, then notes
     return r;
 }
 

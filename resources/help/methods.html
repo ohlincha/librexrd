@@ -1,0 +1,24 @@
+<h2>Methods and references</h2>
+<h3>Background and peaks</h3>
+<p>The background comes from SNIP peak clipping on log-log-square-root counts, over a window of 2° 2θ (Ryan et al. 1988; Morháč et al. 1997). Peaks are local maxima of the smoothed net counts that stand at least 5 σ of the counting noise above the background. Each peak is fitted as a pseudo-Voigt Kα1 + Kα2 pair: same width and shape, Kα2 at the file's intensity ratio, plus a local straight-line background. Positions, d-spacings (Bragg's law) and sizes refer to Kα1. Features wider than 2° are reported as broad humps.</p>
+<h3>Phases</h3>
+<p>A powder pattern is calculated for each CIF. The cell is filled from the symmetry operators. Structure factors use neutral-atom scattering factors (Waasmaier &amp; Kirfel 1995), site occupancies and isotropic displacement factors; intensities include multiplicity and the Lorentz-polarisation factor (1 + cos² 2θ)/(sin² θ cos θ). The tube is assumed to have no monochromator, and absorption and texture are not modelled. Cards are used as listed.</p>
+<p>Lines of at least 2 % of the strongest are compared with the measured peaks within 0.12° (lines closer than that count as one), trying zero shifts within ±0.3°. The chance that as many lines fall on peaks by coincidence is binomial, with the share of the scan covered by peaks as the probability. A phase is <i>present</i> when at least three lines are found, the chance is below 0.1 % and the lines found carry 60 % of its intensity. The cell is then refined on its lines, allowing up to 0.8 % mismatch in d on a first pass, and matched again. Each refined parameter takes one line off the chance test. A peak counts as explained when it is at most three times as strong as the phase predicts there. A phase whose lines are already accounted for by stronger phases is <i>not needed</i>. An unexplained peak is checked against the Cu Kβ and W Lα lines of strong peaks.</p>
+<h3>Cell</h3>
+<p>Least squares on 2θ: the reciprocal-metric terms the crystal system leaves free, plus a zero shift. The zero shift is held at the matched shift when there are too few lines. Errors come from the covariance, scaled by the scatter of the fit. A zero shift also absorbs sample-height error only approximately; use an internal standard for accurate cells.</p>
+<h3>Size and strain</h3>
+<p>Scherrer: τ = Kλ/(β cos θ), with K = 0.9 and β the integral breadth of the fitted pseudo-Voigt, from the phase's own, unshared lines (Scherrer 1918; Langford &amp; Wilson 1978). The instrument's breadth is removed linearly for the Lorentzian part and in quadrature for the Gaussian part. Without it the size is a lower limit. Above about 100 nm the width no longer measures size. Williamson–Hall: β cos θ = Kλ/D + 4ε sin θ over three or more lines, shown when the line fits (R² &gt; 0.8) (Williamson &amp; Hall 1953). These are volume-weighted apparent sizes, not particle sizes.</p>
+<h3>Layer spacing</h3>
+<p>Peaks with d ≥ 5 Å are tried as 001 or 002 of a series. Orders are collected within 0.15° plus 3 % in d. d001 is the weighted mean of l × d(00l). The series is called rational when the scatter of l × d agrees with the position errors (reduced χ² test); otherwise the layers are mixed (interstratified), or a line does not belong. The coefficient of variation is shown alongside. A series is reported only where the phases found do not already explain its lines.</p>
+<h3>Built-in structures</h3>
+<p>24 structures from the Crystallography Open Database (Gražulis et al. 2009), which is public domain (CC0). Each file keeps its original publication. Cite those authors when a result relies on the structure.</p>
+<h3>References</h3>
+<ul>
+<li>Gražulis S. et al. (2009) Crystallography Open Database – an open-access collection of crystal structures. <i>J. Appl. Cryst.</i> 42, 726–729.</li>
+<li>Langford J. I., Wilson A. J. C. (1978) Scherrer after sixty years. <i>J. Appl. Cryst.</i> 11, 102–113.</li>
+<li>Morháč M., Kliman J., Matoušek V., Veselský M., Turzo I. (1997) Background elimination methods for multidimensional coincidence γ-ray spectra. <i>Nucl. Instrum. Methods A</i> 401, 113–132.</li>
+<li>Ryan C. G., Clayton E., Griffin W. L., Sie S. H., Cousens D. R. (1988) SNIP, a statistics-sensitive background treatment for the quantitative analysis of PIXE spectra in geoscience applications. <i>Nucl. Instrum. Methods B</i> 34, 396–402.</li>
+<li>Scherrer P. (1918) Bestimmung der Größe und der inneren Struktur von Kolloidteilchen mittels Röntgenstrahlen. <i>Nachr. Ges. Wiss. Göttingen</i>, 98–100.</li>
+<li>Waasmaier D., Kirfel A. (1995) New analytical scattering-factor functions for free atoms and ions. <i>Acta Cryst.</i> A51, 416–431.</li>
+<li>Williamson G. K., Hall W. H. (1953) X-ray line broadening from filed aluminium and wolfram. <i>Acta Metall.</i> 1, 22–31.</li>
+</ul>

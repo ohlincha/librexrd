@@ -241,7 +241,11 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
             Peak p;
             p.tth = x[i], p.height = hump[i], p.fwhm = std::abs(x[b] - x[a]), p.snr = hump[i] / sigma(i) * std::sqrt(double(Wh));
             p.d = dSpacing(p.tth, pt.l1);
-            if (p.fwhm > o.bgWindow && p.fwhm < 15) pt.broad << p;   // wider still is the background's own shape
+            // the tails of crowded peaks also lift the narrow background: a hump must not be mostly under peaks
+            double under = 0;
+            for (const Peak &q : pt.peaks)
+                if (std::abs(q.tth - p.tth) < p.fwhm / 2) under += 3 * q.fwhm;
+            if (p.fwhm > o.bgWindow && p.fwhm < 15 && under < 0.3 * p.fwhm) pt.broad << p;   // wider than 15°: the background's own shape
         }
     }
     merge(pt.broad);

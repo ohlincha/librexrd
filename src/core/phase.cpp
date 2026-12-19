@@ -447,11 +447,50 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
     }
     Match &m = best;
     if (m.score < 0) m.score = 0;
+    // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
+    // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
+    // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
+    // so the two groups are judged each on its own
+    {
+        QMap<int, double> calc;
+        QMap<int, bool> basal;
+        for (int i = 0; i < m.refl.size(); ++i)
+            if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {
+                const int k = m.peakOf[i];
+                const bool b = m.refl[i].h == 0 && m.refl[i].k == 0 && m.refl[i].l != 0;
+                calc[k] += m.refl[i].intensity;
+                basal[k] = (basal.contains(k) ? basal[k] : true) && b;
+            }
+        QVector<double> lr[2];
+        for (auto it = calc.cbegin(); it != calc.cend(); ++it)
+            if (pt.peaks[it.key()].area > 0) lr[basal[it.key()] ? 1 : 0] << std::log(pt.peaks[it.key()].area / it.value());
+        m.consistent = 0, m.peaksHit = 0;
+        for (auto &g : lr) {
+            std::sort(g.begin(), g.end());
+            int bestN = 0;
+            for (int a = 0, b = 0; a < g.size(); ++a) {
+                while (b < g.size() && g[b] - g[a] <= std::log(4.0)) ++b;
+                bestN = std::max(bestN, b - a);
+            }
+            m.consistent += bestN;
+            m.peaksHit += g.size();
+        }
+    }
+    const bool fits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit;
     const QString missing = m.missingStrong.isEmpty() ? QString()
         : QStringLiteral("; strong line(s) missing (%1): preferred orientation, or another phase").arg(m.missingStrong.join(QStringLiteral(", ")));
-    if (m.found >= 3 && m.chance < 1e-3 && m.score >= 0.6) {
+    if (m.found >= 3 && m.score >= 0.6 && m.consistent >= 3 && fits
+        && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit))) {
         m.verdict = Match::Present;
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
+    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
+        m.verdict = Match::Absent;
+        m.why = QStringLiteral("%1 of %2 lines fall on peaks, but their intensities do not fit this phase (%3 of %4 agree)")
+                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit);
+    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05) {
+        m.verdict = Match::Possible;
+        m.why = QStringLiteral("%1 of %2 lines found, but their intensities agree only in part (%3 of %4): other phases may share its lines")
+                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit) + missing;
     } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
         m.verdict = Match::Possible;
         m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
@@ -646,7 +685,12 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     std::sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
     // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
     for (Match &m : out) m.explains = explainedBy(pt, m);
-    auto peaksOf = [](const Match &m) { return QSet<int>(m.explains.cbegin(), m.explains.cend()); };
+    auto peaksOf = [](const Match &m) {   // the peaks it accounts for; by position alone when its intensities fix none
+        QSet<int> s(m.explains.cbegin(), m.explains.cend());
+        if (s.isEmpty())
+            for (int i = 0; i < m.peakOf.size(); ++i) if (m.peakOf[i] >= 0 && m.refl[i].intensity >= 2) s << m.peakOf[i];
+        return s;
+    };
     for (int j = 1; j < out.size(); ++j) {
         if (out[j].verdict == Match::Absent) continue;
         const QSet<int> sj = peaksOf(out[j]);

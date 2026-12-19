@@ -21,6 +21,14 @@ target_link_libraries(xrd_core PUBLIC Qt6::Core)
 add_executable(librexrd-cli src/cli/main.cpp)
 target_link_libraries(librexrd-cli PRIVATE xrd_core)
 
+file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h src/app/*.cpp src/app/*.h)
+qt_add_executable(librexrd WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
+target_link_libraries(librexrd PRIVATE xrd_core Qt6::Widgets)
+set_target_properties(librexrd PROPERTIES OUTPUT_NAME LibreXRD)
+qt_add_resources(librexrd res PREFIX "/" BASE resources FILES resources/theme.qss resources/icon.png resources/help/instructions.html resources/help/methods.html
+                 resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
+                 resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf resources/fonts/JetBrainsMono-SemiBold.ttf)
+
 enable_testing()
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
