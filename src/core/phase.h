@@ -1,0 +1,50 @@
+#pragma once
+// Reference phases: a crystal structure read from a CIF (COD, ICSD or your own), its calculated powder pattern,
+// matching against a measured pattern, and refinement of the cell from the measured peak positions.
+#include "core/peaks.h"
+
+#include <array>
+
+namespace xrd {
+
+struct Atom { QString label, element; double x = 0, y = 0, z = 0, occ = 1, B = 0.5; };
+struct SymOp { std::array<std::array<double, 3>, 3> r{}; std::array<double, 3> t{}; };
+
+struct Phase {
+    QString name, formula, source;   // source: file (and the database id when the CIF gives one)
+    double a = NAN, b = NAN, c = NAN, alpha = 90, beta = 90, gamma = 90;
+    QString system;                  // cubic, tetragonal, hexagonal, orthorhombic, monoclinic, triclinic (from the cell)
+    QVector<SymOp> ops;
+    QVector<Atom> atoms;             // the asymmetric unit as the CIF gives it
+    QStringList notes;
+    double volume() const;
+    double d(int h, int k, int l) const;
+};
+
+struct Reflection { int h, k, l, mult; double d, tth, intensity; };   // intensity: strongest = 100
+
+bool readCif(const QString &path, QVector<Phase> *phases, QString *error);   // every data block with a cell
+bool parseCif(const QString &text, QVector<Phase> *phases, QString *error);
+QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
+
+struct Match {
+    int phase = -1;
+    double score = 0;         // 0…1: share of the calculated intensity (in range) found among the measured peaks
+    double explained = 0;     // share of the measured peaks this phase accounts for
+    double shift = 0;         // common 2θ offset applied (°)
+    QVector<int> peakOf;      // per calculated reflection in range: index of the measured peak, or -1
+    QVector<Reflection> refl; // the calculated reflections in the measured range
+};
+QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol = 0.12);
+
+struct CellFit {
+    bool ok = false;
+    double a = NAN, b = NAN, c = NAN, alpha = NAN, beta = NAN, gamma = NAN, zero = 0, volume = NAN;
+    double sa = NAN, sb = NAN, sc = NAN, salpha = NAN, sbeta = NAN, sgamma = NAN, szero = NAN, svolume = NAN;
+    int used = 0;             // reflections used
+    double rms = NAN;         // °2θ, observed − calculated
+    QString why;
+};
+CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m);
+
+}  // namespace xrd

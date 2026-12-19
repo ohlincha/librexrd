@@ -1,5 +1,6 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
 #include "core/peaks.h"
+#include "core/phase.h"
 #include "core/scan.h"
 
 #include <QCoreApplication>
@@ -21,7 +22,7 @@ constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 struct Refl { double d, height; };
 
 // a cubic cell's reflections (allowed hkl given), Kα1 + Kα2, pseudo-Voigt with the width a crystallite size gives
-xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200) {
+xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0) {
     const double l1 = 1.540598, l2 = 1.544426;
     xrd::Scan s;
     s.lambda1 = l1, s.lambda2 = l2, s.ratio = 0.5;
@@ -29,7 +30,7 @@ xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsign
     for (double t = 10; t <= 90.0001; t += 0.02) {
         double y = bg + 300 * std::exp(-(t - 10) / 30);
         for (const Refl &r : refl) {
-            const double t1 = xrd::twoTheta(r.d, l1);
+            const double t1 = xrd::twoTheta(r.d, l1) + zero;
             if (!std::isfinite(t1)) continue;
             // integral breadth from Scherrer, converted to FWHM for the pseudo-Voigt shape
             const double beta = 0.9 * l1 / (sizeNm * 10 * std::cos(t1 / 2 * kDeg)) / kDeg;
@@ -114,12 +115,122 @@ void testColumnsReader() {
 }
 }  // namespace
 
+const char *kSiCif = R"(data_si
+_chemical_name_mineral 'Silicon'
+_chemical_formula_sum 'Si'
+_cell_length_a 5.4300(2)
+_cell_length_b 5.4300(2)
+_cell_length_c 5.4300(2)
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+Si1 0 0 0 0.006
+Si2 0 0.5 0.5 0.006
+Si3 0.5 0 0.5 0.006
+Si4 0.5 0.5 0 0.006
+Si5 0.25 0.25 0.25 0.006
+Si6 0.25 0.75 0.75 0.006
+Si7 0.75 0.25 0.75 0.006
+Si8 0.75 0.75 0.25 0.006
+)";
+
+const char *kNaClCif = R"(# comment line
+data_nacl
+_symmetry_Int_Tables_number 225
+_chemical_formula_sum 'Cl Na'
+_cell_length_a 5.6402
+_cell_length_b 5.6402
+_cell_length_c 5.6402
+loop_
+_symmetry_equiv_pos_as_xyz
+x,y,z
+'x, y+1/2, z+1/2'
+"1/2+x,y,1/2+z"
+x+1/2,y+1/2,+z
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+Na1 Na1+ 0 0 0 1
+Cl1 Cl1- 0.5 0.5 0.5 1.0
+)";
+
+const xrd::Reflection *find(const QVector<xrd::Reflection> &v, int h, int k, int l) {
+    for (const auto &r : v) {
+        int a[3] = {std::abs(r.h), std::abs(r.k), std::abs(r.l)}, b[3] = {h, k, l};
+        std::sort(a, a + 3), std::sort(b, b + 3);
+        if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) return &r;
+    }
+    return nullptr;
+}
+
+void testCif() {
+    QVector<xrd::Phase> ph;
+    QString e;
+    check(xrd::parseCif(QString::fromUtf8(kSiCif), &ph, &e) && ph.size() == 1, "Si CIF read");
+    if (ph.size() != 1) return;
+    check(ph[0].system == "cubic" && ph[0].atoms.size() == 8, "Si: cubic from the cell, 8 atoms");
+    const auto r = xrd::powderPattern(ph[0], 1.540598, 90);
+    // expected: an independent NumPy calculation (same f0 table, U 0.006, LP (1+cos²2θ)/(sin²θ cosθ)):
+    // 111 100, 220 64.42, 311 37.44, 400 9.64, 331 14.24, 422 19.55
+    const auto *a = find(r, 1, 1, 1), *b = find(r, 2, 2, 0), *c = find(r, 3, 1, 1), *d = find(r, 4, 0, 0), *z = find(r, 2, 0, 0);
+    check(a && std::abs(a->intensity - 100) < 1e-9 && a->mult == 8, "Si 111 strongest, multiplicity 8");
+    check(b && std::abs(b->intensity - 64.42) < 0.01, "Si 220 64.42", b ? b->intensity : NAN, 64.42);
+    check(c && std::abs(c->intensity - 37.44) < 0.01, "Si 311 37.44", c ? c->intensity : NAN, 37.44);
+    check(d && std::abs(d->intensity - 9.64) < 0.01 && d->mult == 6, "Si 400 9.64, multiplicity 6", d ? d->intensity : NAN, 9.64);
+    const auto *e2 = find(r, 4, 2, 2);
+    check(e2 && std::abs(e2->intensity - 19.55) < 0.01 && e2->mult == 24, "Si 422 19.55, multiplicity 24", e2 ? e2->intensity : NAN, 19.55);
+    check(!z && !find(r, 1, 0, 0) && !find(r, 2, 2, 2), "Si 100, 200, 222 absent (diamond glide)");
+    check(a && std::abs(a->tth - 28.44) < 0.03, "Si 111 at 28.44°", a ? a->tth : NAN, 28.44);
+
+    ph.clear();
+    check(xrd::parseCif(QString::fromUtf8(kNaClCif), &ph, &e) && ph.size() == 1 && ph[0].ops.size() == 4, "NaCl CIF read with quoted operators");
+    if (ph.size() != 1) return;
+    const auto n = xrd::powderPattern(ph[0], 1.540598, 80);
+    const auto *n200 = find(n, 2, 0, 0), *n111 = find(n, 1, 1, 1), *n220 = find(n, 2, 2, 0);
+    check(n200 && n200->intensity == 100, "NaCl 200 strongest");
+    check(n111 && n111->intensity > 3 && n111->intensity < 20, "NaCl 111 weak (~13)", n111 ? n111->intensity : NAN, 13);
+    check(n220 && std::abs(n220->intensity - 55) < 12, "NaCl 220 ~55", n220 ? n220->intensity : NAN, 55);
+    check(!find(n, 1, 0, 0) && !find(n, 1, 1, 0) && !find(n, 2, 1, 0), "NaCl mixed-parity reflections absent (F centring)");
+}
+
+void testMatchAndRefine() {
+    const double a = 5.431020;
+    QVector<Refl> refl;
+    for (auto h : QVector<QVector<int>>{{1, 1, 1}, {2, 2, 0}, {3, 1, 1}, {4, 0, 0}, {3, 3, 1}, {4, 2, 2}, {5, 1, 1}})
+        refl << Refl{a / std::sqrt(double(h[0] * h[0] + h[1] * h[1] + h[2] * h[2])), 4000.0};
+    const xrd::Pattern pt = xrd::analyse(synthetic(refl, 80, 0.5, 11, 200, 0.06));
+    QVector<xrd::Phase> ph;
+    QString e;
+    xrd::parseCif(QString::fromUtf8(kSiCif), &ph, &e);
+    xrd::parseCif(QString::fromUtf8(kNaClCif), &ph, &e);
+    const auto m = xrd::matchPhases(pt, ph);
+    check(m.size() == 2 && m[0].phase == 0 && m[0].score > 0.95, "Si matched first", m.value(0).score, 1);
+    check(m.size() == 2 && m[1].score < 0.5, "NaCl not matched", m.value(1).score, 0);
+    if (m.isEmpty() || m[0].phase != 0) return;
+    const auto f = xrd::refineCell(pt, ph[0], m[0]);
+    check(f.ok && std::abs(f.a - a) < 5e-4, "Si a refined to 5.4310 from 5.4300", f.a, a);
+    check(f.ok && std::abs(f.zero - 0.06) < 0.01, "zero shift 0.06° found", f.zero, 0.06);
+    check(f.ok && f.sa > 0 && f.sa < 1e-3 && f.used >= 6, "Si a error small, ≥6 reflections", f.sa, f.used);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
     testWeakAndBroad();
     testScherrerInstrument();
     testColumnsReader();
+    testCif();
+    testMatchAndRefine();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }
