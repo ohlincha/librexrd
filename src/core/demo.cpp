@@ -13,7 +13,7 @@ Scan demoScan() {
     s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5, s.anode = QStringLiteral("Cu");
     const QVector<Phase> lib = builtInPhases();
     struct Part { QString start; double scale, size, shift; };
-    const QVector<Part> parts{{QStringLiteral("LiFePO"), 9000, 60, 0}, {QStringLiteral("Graphite"), 2500, 25, 0}, {QStringLiteral("Al "), 1800, 80, -0.08}};
+    const QVector<Part> parts{{QStringLiteral("LiFePO"), 9000, 60, 0}, {QStringLiteral("Graphite"), 6000, 25, 0}, {QStringLiteral("Al "), 1800, 80, -0.08}};
     QVector<QPair<Reflection, Part>> lines;
     for (const Part &p : parts)
         for (const Phase &ph : lib)

@@ -124,13 +124,13 @@ MainWindow::MainWindow() {
     stack_ = new QStackedWidget(centre);
     phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("By chance"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
     peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (°)"), QStringLiteral("η"), QStringLiteral("Height"), QStringLiteral("Area"), QStringLiteral("Size (nm)")}, stack_);
-    cells_ = table({QStringLiteral("Phase"), QStringLiteral("a (Å)"), QStringLiteral("b (Å)"), QStringLiteral("c (Å)"), QStringLiteral("α β γ (°)"), QStringLiteral("V (Å³)"),
+    cells_ = table({QStringLiteral("Phase"), QStringLiteral("Cell (Å, °)"), QStringLiteral("V (Å³)"),
                     QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
     layers_ = table({QStringLiteral("Series"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders"), QStringLiteral("CV (%)"), QStringLiteral("χ²ν")}, stack_);
     compare_ = table({QStringLiteral("Scan"), QStringLiteral("Verdict"), QStringLiteral("Phases present"), QStringLiteral("Unexplained peaks")}, stack_);
     compare_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    cells_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);   // names in full; the numbers share the rest
-    for (int j = 1; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Stretch);
+    for (int j = 0; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
+    cells_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);   // the cell takes the room left
     compare_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
@@ -533,18 +533,36 @@ void MainWindow::fillCells(const xrd::Result &r) {
         const auto &c = r.cells[i];
         const auto &z = r.sizes[i];
         cells_->setRowCount(n + 1);
-        const QString ang = c.ok ? QStringLiteral("%1 %2 %3").arg(f(c.alpha, 2), f(c.beta, 2), f(c.gamma, 2)) : QStringLiteral("–");
-        setRow(cells_, n, {m.cell.name, c.ok ? withErr(c.a, c.sa, 4) : QStringLiteral("–"), c.ok ? withErr(c.b, c.sb, 4) : QStringLiteral("–"),
-                           c.ok ? withErr(c.c, c.sc, 4) : QStringLiteral("–"), ang, c.ok ? withErr(c.volume, c.svolume, 2) : QStringLiteral("–"),
+        // only the parameters the crystal system leaves free
+        QString cell = QStringLiteral("–");
+        if (c.ok) {
+            const QString sys = m.cell.system;
+            QStringList p{QStringLiteral("a ") + withErr(c.a, c.sa, 4)};
+            if (sys == QLatin1String("orthorhombic") || sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic"))
+                p << QStringLiteral("b ") + withErr(c.b, c.sb, 4);
+            if (sys != QLatin1String("cubic") && sys != QLatin1String("rhombohedral")) p << QStringLiteral("c ") + withErr(c.c, c.sc, 4);
+            if (sys == QLatin1String("rhombohedral") || sys == QLatin1String("triclinic")) p << QStringLiteral("α ") + f(c.alpha, 2);
+            if (sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic")) p << QStringLiteral("β ") + f(c.beta, 2);
+            if (sys == QLatin1String("triclinic")) p << QStringLiteral("γ ") + f(c.gamma, 2);
+            cell = p.join(QStringLiteral(", "));
+        }
+        setRow(cells_, n, {m.cell.name, cell, c.ok ? withErr(c.volume, c.svolume, 2) : QStringLiteral("–"),
                            QString::number(c.used), f(c.rms, 4),
                            std::isfinite(z.scherrerNm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.scherrerNm, 0) : QStringLiteral("–"),
                            z.whR2 > 0.8 ? f(z.whNm, 0) : QStringLiteral("–"), z.whR2 > 0.8 ? f(100 * z.whStrain, 3) : QStringLiteral("–")});
         if (!c.ok) cells_->item(n, 1)->setToolTip(c.why);
+        cells_->item(n, 1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ++n;
     }
 }
 
 void MainWindow::fillLayers(const xrd::Result &r) {
+    if (r.basal.isEmpty()) {   // say so rather than show an empty table
+        layers_->setRowCount(1);
+        setRow(layers_, 0, {QStringLiteral("No basal (00l) series beyond the phases found"), QString(), QString(), QString(), QString()});
+        layers_->item(0, 0)->setForeground(palette().color(QPalette::PlaceholderText));
+        return;
+    }
     layers_->setRowCount(r.basal.size());
     for (int i = 0; i < r.basal.size(); ++i) {
         const auto &b = r.basal[i];

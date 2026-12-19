@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LibreXRD
+GenericName=Powder XRD analysis
+Comment=Phases, cells, crystallite sizes and layer spacings from powder diffraction scans (analysis only)
+Exec=LibreXRD %F
+Icon=io.github.ohlincha.librexrd
+Terminal=false
+Categories=Science;Chemistry;Physics;
+Keywords=XRD;diffraction;powder;phase;Scherrer;lattice;CIF;
+StartupWMClass=LibreXRD

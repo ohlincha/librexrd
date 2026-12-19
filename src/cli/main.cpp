@@ -4,6 +4,7 @@
 #include "core/peaks.h"
 #include "core/phase.h"
 #include "core/report.h"
+#include "core/demo.h"
 
 #include <QCoreApplication>
 #include <cstdio>
@@ -21,6 +22,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--report")) report = true;
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
         else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases();
+        else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
             QString e;
             if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e));
@@ -29,7 +31,10 @@ int main(int argc, char **argv) {
     for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
-        if (!xrd::readScan(p, &s, &e)) {
+        if (p == QLatin1String(":example")) {   // the calculated example, against the built-in library
+            s = xrd::demoScan();
+            if (phases.isEmpty()) phases = xrd::builtInPhases();
+        } else if (!xrd::readScan(p, &s, &e)) {
             std::printf("%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
             ++bad;
             continue;

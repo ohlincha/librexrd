@@ -1,0 +1,67 @@
+# LibreXRD
+
+**Powder X-ray diffraction, analysis only.** It controls no instrument. It reads diffraction scans and says
+which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
+sizes and strain, and layer spacings.
+
+![LibreXRD on its calculated example scan](docs/screenshot.png)
+
+The screenshot shows the calculated example (Help ▸ Open example scan).
+
+## What it reads
+
+- Scans: .brml, .raw (RAW1.01 and RAW4), .xrdml, and two-column text (.xy, .csv, .txt).
+- References:
+  - CIFs: COD downloads, ICSD exports, your own.
+  - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
+    intensity.
+  - 24 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
+
+## What it reports
+
+- **Phases.** Each reference gets a verdict: present, possible, not needed or absent. The verdict comes from
+  three things:
+  - how often its lines fall on peaks compared with chance;
+  - how much of its intensity is found;
+  - whether the observed intensities agree with the calculated ones.
+
+  Phases that only coincide with lines of a phase already found are called "not needed".
+- **Peaks.** Positions, d-spacings and widths from pseudo-Voigt Kα1 + Kα2 fits, and the phase line(s) each
+  peak belongs to.
+- **Cell and size.** The cell of each phase, refined on its own lines, with errors. Scherrer and
+  Williamson–Hall sizes come from lines that no other phase shares. Without the instrument width, sizes are
+  lower limits.
+- **Layer spacing.** 00l series (clays, graphite, intercalates), with d001 and whether the series is rational.
+- **Findings,** each with what to do:
+  - peaks no phase explains;
+  - Cu Kβ or W lines;
+  - texture;
+  - amorphous humps;
+  - weak or coarse scans;
+  - sizes too large to measure.
+
+The methods and references are in Help ▸ Methods and references.
+
+## Use
+
+Open scans or a folder, or drag them onto the window. Add your own references with **Add…** and enter the
+instrument width if you know it. The window has five modes: Phases, Peaks, Cell and size, Layer spacing, and
+Compare scans. File ▸ Save report writes the results as text.
+
+On the command line:
+
+    librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...
+    librexrd-cli --peaks SCAN...
+    librexrd-cli --report --example
+
+## Build
+
+C++17 and Qt 6:
+
+    cmake -B build -G Ninja && cmake --build build
+    ctest --test-dir build      # synthetic tests
+
+Status: tested on synthetic patterns and group scans. The ICDD card reader has not yet been tried on real ICDD
+exports.
+
+C. André Ohlin, Umeå University.

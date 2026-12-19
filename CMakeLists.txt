@@ -33,3 +33,5 @@ enable_testing()
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
 add_test(NAME core COMMAND test_core)
+
+include(cmake/Install.cmake)

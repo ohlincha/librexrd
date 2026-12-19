@@ -397,6 +397,64 @@ struct Cover {   // the share of the scan within ±t of some measured peak: the 
 
 // one phase against the peaks. dTol: relative d mismatch allowed on top of tol (a loose first pass for a cell that
 // differs from the reference); refined: cell parameters already fitted to these peaks (taken off the chance test)
+// The verdict from the lines found, the chance test and the intensities. Peaks in `shared` belong to phases already
+// found: their areas include those phases, so they are left out of the intensity test (they still count as found).
+void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
+    // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
+    // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
+    // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
+    // so the two groups are judged each on its own
+    {
+        QMap<int, double> calc;
+        QMap<int, bool> basal;
+        for (int i = 0; i < m.refl.size(); ++i)
+            if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2 && !shared.contains(m.peakOf[i])) {
+                const int k = m.peakOf[i];
+                const bool b = m.refl[i].h == 0 && m.refl[i].k == 0 && m.refl[i].l != 0;
+                calc[k] += m.refl[i].intensity;
+                basal[k] = (basal.contains(k) ? basal[k] : true) && b;
+            }
+        QVector<double> lr[2];
+        for (auto it = calc.cbegin(); it != calc.cend(); ++it)
+            if (pt.peaks[it.key()].area > 0) lr[basal[it.key()] ? 1 : 0] << std::log(pt.peaks[it.key()].area / it.value());
+        m.consistent = 0, m.peaksHit = 0;
+        for (auto &g : lr) {
+            std::sort(g.begin(), g.end());
+            int bestN = 0;
+            for (int a = 0, b = 0; a < g.size(); ++a) {
+                while (b < g.size() && g[b] - g[a] <= std::log(4.0)) ++b;
+                bestN = std::max(bestN, b - a);
+            }
+            m.consistent += bestN;
+            m.peaksHit += g.size();
+        }
+    }
+    const bool fits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit;
+    const QString missing = m.missingStrong.isEmpty() ? QString()
+        : QStringLiteral("; strong line(s) missing (%1): preferred orientation, or another phase").arg(m.missingStrong.join(QStringLiteral(", ")));
+    if (m.found >= 3 && m.score >= 0.6 && m.consistent >= 3 && fits
+        && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit))) {
+        m.verdict = Match::Present;
+        m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
+    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
+        m.verdict = Match::Absent;
+        m.why = QStringLiteral("%1 of %2 lines fall on peaks, but their intensities do not fit this phase (%3 of %4 agree)")
+                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit);
+    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05) {
+        m.verdict = Match::Possible;
+        m.why = QStringLiteral("%1 of %2 lines found, but their intensities agree only in part (%3 of %4): other phases may share its lines")
+                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit) + missing;
+    } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
+        m.verdict = Match::Possible;
+        m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
+                 : m.found < 3 ? QStringLiteral("only %1 of %2 lines found: cannot confirm").arg(m.found).arg(m.lines)
+                               : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
+    } else {
+        m.verdict = Match::Absent;
+        m.why = QStringLiteral("%1 of %2 lines found (%3 % expected by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
+    }
+}
+
 Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, double shiftLo, double shiftHi, double tol, double dTol,
                const Cover &cov, int refined) {
     const double lo = cov.lo, hi = cov.hi;
@@ -447,59 +505,7 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
     }
     Match &m = best;
     if (m.score < 0) m.score = 0;
-    // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
-    // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
-    // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
-    // so the two groups are judged each on its own
-    {
-        QMap<int, double> calc;
-        QMap<int, bool> basal;
-        for (int i = 0; i < m.refl.size(); ++i)
-            if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {
-                const int k = m.peakOf[i];
-                const bool b = m.refl[i].h == 0 && m.refl[i].k == 0 && m.refl[i].l != 0;
-                calc[k] += m.refl[i].intensity;
-                basal[k] = (basal.contains(k) ? basal[k] : true) && b;
-            }
-        QVector<double> lr[2];
-        for (auto it = calc.cbegin(); it != calc.cend(); ++it)
-            if (pt.peaks[it.key()].area > 0) lr[basal[it.key()] ? 1 : 0] << std::log(pt.peaks[it.key()].area / it.value());
-        m.consistent = 0, m.peaksHit = 0;
-        for (auto &g : lr) {
-            std::sort(g.begin(), g.end());
-            int bestN = 0;
-            for (int a = 0, b = 0; a < g.size(); ++a) {
-                while (b < g.size() && g[b] - g[a] <= std::log(4.0)) ++b;
-                bestN = std::max(bestN, b - a);
-            }
-            m.consistent += bestN;
-            m.peaksHit += g.size();
-        }
-    }
-    const bool fits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit;
-    const QString missing = m.missingStrong.isEmpty() ? QString()
-        : QStringLiteral("; strong line(s) missing (%1): preferred orientation, or another phase").arg(m.missingStrong.join(QStringLiteral(", ")));
-    if (m.found >= 3 && m.score >= 0.6 && m.consistent >= 3 && fits
-        && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit))) {
-        m.verdict = Match::Present;
-        m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
-    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
-        m.verdict = Match::Absent;
-        m.why = QStringLiteral("%1 of %2 lines fall on peaks, but their intensities do not fit this phase (%3 of %4 agree)")
-                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit);
-    } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05) {
-        m.verdict = Match::Possible;
-        m.why = QStringLiteral("%1 of %2 lines found, but their intensities agree only in part (%3 of %4): other phases may share its lines")
-                    .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit) + missing;
-    } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
-        m.verdict = Match::Possible;
-        m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
-                 : m.found < 3 ? QStringLiteral("only %1 of %2 lines found: cannot confirm").arg(m.found).arg(m.lines)
-                               : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
-    } else {
-        m.verdict = Match::Absent;
-        m.why = QStringLiteral("%1 of %2 lines found (%3 % expected by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
-    }
+    judge(pt, m, {});
     return best;
 }
 }  // namespace
@@ -683,6 +689,50 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         out << m;
     }
     std::sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
+    // a phase whose lines overlap those of a phase already found: judge its intensities on its own peaks only
+    {
+        QSet<int> taken;
+        for (Match &m : out) {
+            if (m.verdict != Match::Present && m.found >= 3) {
+                QSet<int> mine;
+                for (int i = 0; i < m.peakOf.size(); ++i) if (m.peakOf[i] >= 0) mine << m.peakOf[i];
+                if (mine.intersects(taken)) judge(pt, m, taken);
+            }
+            if (m.verdict == Match::Present) for (int k : explainedBy(pt, m)) taken << k;
+        }
+        // a strong peak no phase found explains, on the strongest line of one candidate only: that candidate is present.
+        // Two candidates for the same peak stay possible: the scan cannot choose between them.
+        QMap<int, QVector<int>> claim;   // peak -> candidate matches
+        QSet<int> near;   // peaks on any line of a phase found
+        for (const Match &m : out)
+            if (m.verdict == Match::Present)
+                for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf[i] >= 0 && m.refl[i].intensity >= 2) near << m.peakOf[i];
+        for (int j = 0; j < out.size(); ++j) {
+            const Match &m = out[j];
+            if (m.verdict != Match::Possible || m.found < 3 || m.score < 0.6 || m.chance >= 0.05 || !m.twinOf.isEmpty()) continue;
+            if (m.peaksHit < 2 || m.consistent < 0.6 * m.peaksHit) continue;
+            for (int i = 0; i < m.refl.size(); ++i) {
+                const int k = m.peakOf[i];
+                if (k >= 0 && m.refl[i].intensity >= 50 && !near.contains(k) && pt.peaks[k].snr >= 20) claim[k] << j;
+            }
+        }
+        for (auto it = claim.cbegin(); it != claim.cend(); ++it) {
+            const double t = pt.peaks[it.key()].tth;
+            if (it.value().size() == 1) {
+                Match &m = out[it.value().first()];
+                if (m.verdict == Match::Present) continue;
+                m.verdict = Match::Present;
+                m.why = QStringLiteral("%1 of %2 lines found; its strongest line is the only explanation of the peak at %3°")
+                            .arg(m.found).arg(m.lines).arg(t, 0, 'f', 2);
+            } else {
+                QStringList names;
+                for (int j : it.value()) names << phases[out[j].phase].name;
+                for (int j : it.value())
+                    out[j].why += QStringLiteral("; the peak at %1° is either %2").arg(t, 0, 'f', 2).arg(names.join(QStringLiteral(" or ")));
+            }
+        }
+        std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
+    }
     // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
     for (Match &m : out) m.explains = explainedBy(pt, m);
     auto peaksOf = [](const Match &m) {   // the peaks it accounts for; by position alone when its intensities fix none
@@ -754,8 +804,25 @@ QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &ms, doubl
         if (m.verdict == Match::Absent) continue;
         for (int i = 0; i < m.refl.size(); ++i)
             if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) hit[m.peakOf[i]] = true;
+        // a weak peak on a weak calculated line (below the 2 % used for matching) is that line
+        for (const Reflection &r : m.refl)
+            for (int k = 0; k < pt.peaks.size(); ++k)
+                if (r.intensity >= 0.3 && pt.peaks[k].snr < 10 && std::abs(r.tth + m.shift - pt.peaks[k].tth) <= tol) hit[k] = true;
     }
-    (void)tol;
+    // a peak much wider than the rest holds unresolved lines: a line anywhere under its excess width explains it
+    QVector<double> widths;
+    for (const Peak &p : pt.peaks) widths << p.fwhm;
+    std::sort(widths.begin(), widths.end());
+    const double typical = widths.isEmpty() ? 0 : widths[widths.size() / 2];
+    for (int k = 0; k < hit.size(); ++k) {
+        const double reach = 0.5 * (pt.peaks[k].fwhm - typical);
+        if (hit[k] || reach <= tol) continue;
+        for (const Match &m : ms) {
+            if (m.verdict == Match::Absent) continue;
+            for (const Reflection &r : m.refl)
+                if (r.intensity >= 2 && std::abs(r.tth + m.shift - pt.peaks[k].tth) <= reach) hit[k] = true;
+        }
+    }
     QVector<int> out;
     for (int k = 0; k < hit.size(); ++k) if (!hit[k]) out << k;
     return out;
