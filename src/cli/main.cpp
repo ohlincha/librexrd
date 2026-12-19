@@ -36,6 +36,12 @@ int main(int argc, char **argv) {
                     s.notes.join("; ").toUtf8().constData());
         if (!peaks && phases.isEmpty()) continue;
         const xrd::Pattern pt = xrd::analyse(s);
+        for (const auto &b : xrd::basalSeries(pt)) {
+            QStringList o;
+            for (int l : b.orders) o << QString::number(l);
+            std::printf("  layer series d001 %.3f ± %.3f Å  orders %s  CV %.2f %%  χ²ν %.1f  %s\n", b.d001, b.sigma, qPrintable(o.join(',')), b.cv, b.chi2,
+                        b.rational ? "rational" : "not rational (mixed layers, or a line that does not belong)");
+        }
         if (peaks) {
             for (const auto &k : pt.broad) std::printf("  broad %8.2f fwhm %.1f snr %.0f\n", k.tth, k.fwhm, k.snr);
             for (const auto &k : pt.peaks) {

@@ -250,6 +250,60 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     return pt;
 }
 
+QVector<Basal> basalSeries(const Pattern &pt, double dMin, int minOrders) {
+    QVector<Basal> out;
+    const auto &P = pt.peaks;
+    const double lam = pt.l1;
+    for (int i = 0; i < P.size(); ++i) {
+        if (!(P[i].d >= dMin)) continue;
+        for (int l0 = 1; l0 <= 2; ++l0) {   // the peak may be 001 or 002 of a longer spacing
+            const double d0 = P[i].d * l0;
+            Basal b;
+            for (int l = 1; l <= 20; ++l) {
+                const double t = twoTheta(d0 / l, lam);
+                if (!std::isfinite(t)) break;
+                int best = -1;
+                for (int k = 0; k < P.size(); ++k) {   // 0.15° plus 3 % in d (a mixed-layer series drifts)
+                    const double tol = 0.15 + 2 * std::tan(t / 2 * 3.14159265358979 / 180) * 0.03 * 180 / 3.14159265358979;
+                    if (std::abs(P[k].tth - t) <= tol && (best < 0 || std::abs(P[k].tth - t) < std::abs(P[best].tth - t))) best = k;
+                }
+                if (best >= 0) b.orders << l, b.peaks << best;
+            }
+            if (b.orders.size() < minOrders || !b.orders.contains(l0)) continue;
+            // weighted mean of l × d; σ(d) from σ(2θ): dd = d cot θ dθ
+            double sw = 0, swx = 0;
+            QVector<double> x, s;
+            for (int k = 0; k < b.orders.size(); ++k) {
+                const Peak &p = P[b.peaks[k]];
+                const double th = p.tth / 2 * 3.14159265358979 / 180;
+                const double st = std::max(std::isfinite(p.sigmaTth) ? p.sigmaTth : 0.01, 0.005) / 2 * 3.14159265358979 / 180;
+                const double sd = b.orders[k] * p.d * st / std::tan(th);
+                x << b.orders[k] * p.d, s << sd;
+                sw += 1 / (sd * sd), swx += x.last() / (sd * sd);
+            }
+            b.d001 = swx / sw;
+            double chi = 0, m = 0, v = 0;
+            for (int k = 0; k < x.size(); ++k) chi += std::pow((x[k] - b.d001) / s[k], 2), m += x[k];
+            m /= x.size();
+            for (double y : x) v += (y - m) * (y - m);
+            b.chi2 = chi / std::max(1, int(x.size()) - 1);
+            b.cv = 100 * std::sqrt(v / std::max(1, int(x.size()) - 1)) / m;
+            b.sigma = std::sqrt(1 / sw) * std::max(1.0, std::sqrt(b.chi2));
+            // rational: the spread fits the errors (χ² below its 99.9 % point, ≈ 1 + 3.3 √(2/ν) for small ν), with a 0.002 Å floor per order
+            const int nu = std::max(1, int(x.size()) - 1);
+            bool small = true;
+            for (int k = 0; k < x.size(); ++k) small = small && std::abs(x[k] - b.d001) < 3 * std::hypot(s[k], 0.002 * b.orders[k]);
+            b.rational = small || b.chi2 < 1 + 3.3 * std::sqrt(2.0 / nu);
+            b.ok = true;
+            bool dup = false;   // the same series found from another of its peaks
+            for (const Basal &o : out) dup |= std::abs(o.d001 - b.d001) < 0.02 * b.d001;
+            if (!dup) out << b;
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const Basal &a, const Basal &b) { return a.orders.size() > b.orders.size(); });
+    return out;
+}
+
 Size scherrer(const Peak &p, double lambda, double instFwhm, double K) {
     Size s;
     if (!(p.fwhm > 0) || !std::isfinite(p.tth)) {

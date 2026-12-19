@@ -203,6 +203,52 @@ void testCif() {
     check(!find(n, 1, 0, 0) && !find(n, 1, 1, 0) && !find(n, 2, 1, 0), "NaCl mixed-parity reflections absent (F centring)");
 }
 
+void testBasal() {
+    // a 12.5 Å layer spacing with orders 1-5 (and a stray reflection); then a mixed-layer series (orders drift)
+    QVector<Refl> refl;
+    for (int l = 1; l <= 5; ++l) refl << Refl{12.5 / l, 3000.0 / l};
+    refl << Refl{2.55, 900};
+    const xrd::Pattern pt = xrd::analyse(synthetic(refl, 30, 0.5, 21, 300));
+    const auto b = xrd::basalSeries(pt);
+    check(!b.isEmpty() && std::abs(b[0].d001 - 12.5) < 0.02 && b[0].orders.size() >= 4 && b[0].rational, "12.5 Å series, rational",
+          b.isEmpty() ? NAN : b[0].d001, 12.5);
+    QVector<Refl> mixed;   // 001 at 8.0, then 4.10, 2.72, 2.02 Å: 2.5, 2.0, 1.0 % off integral (mixed layers)
+    for (double d : {8.0, 4.10, 2.72, 2.02}) mixed << Refl{d, 2500};
+    const xrd::Pattern pm = xrd::analyse(synthetic(mixed, 30, 0.5, 22, 300));
+    const auto m = xrd::basalSeries(pm);
+    if (m.isEmpty() || m[0].rational) {
+        for (const auto &p : pm.peaks) std::printf("  peak %.3f d %.3f\n", p.tth, p.d);
+        for (const auto &b : m) std::printf("  series %.3f n %d cv %.2f chi2 %.1f\n", b.d001, int(b.orders.size()), b.cv, b.chi2);
+    }
+    check(!m.isEmpty() && !m[0].rational, "drifting series is not rational", m.isEmpty() ? NAN : m[0].cv, 0);
+}
+
+void testCards() {
+    const char *icdd = "PDF#04-015-0120\nName: Silicon\nFormula: Si\nRadiation: CuKa1  Wavelength: 1.54056\na=5.4309 b=5.4309 c=5.4309\n\n"
+                       "d(A)\tI\th\tk\tl\n3.1355\t100\t1\t1\t1\n1.9201\t55\t2\t2\t0\n1.6375\t30\t3\t1\t1\n1.3577\t6\t4\t0\t0\n";
+    QVector<xrd::Phase> ph;
+    QString e;
+    check(xrd::parseCard(QString::fromUtf8(icdd), "file", &ph, &e) && ph.size() == 1, "ICDD-style card read");
+    if (ph.size() == 1) {
+        check(ph[0].name == "Silicon" && ph[0].source == "PDF 04-015-0120" && ph[0].sticks.size() == 4 && ph[0].system == "cubic", "card: name, PDF number, 4 lines, cubic");
+        const auto r = xrd::powderPattern(ph[0], 1.540598, 90);
+        check(r.size() == 4 && std::abs(r[0].tth - 28.44) < 0.02 && r[0].intensity == 100, "card: 111 at 28.44°", r.value(0).tth, 28.44);
+    }
+    const char *dif = "      Quartz\n      Levien L, Prewitt C T, Weidner D J\n      CELL PARAMETERS:   4.9160   4.9160   5.4054   90.000   90.000  120.000\n"
+                      "      SPACE GROUP: P3221\n      X-RAY WAVELENGTH:     1.541838\n"
+                      "               2-THETA      INTENSITY    D-SPACING   H   K   L\n"
+                      "                 20.85         21.75       4.2575    1   0   0\n                 26.62        100.00       3.3460    1   0   1\n"
+                      "                 36.53          8.06       2.4580    1   1   0\n";
+    ph.clear();
+    check(xrd::parseCard(QString::fromUtf8(dif), "file", &ph, &e) && ph.size() == 1, "AMCSD .dif read");
+    if (ph.size() == 1) {
+        check(ph[0].name == "Quartz" && ph[0].sticks.size() == 3 && ph[0].system == "hexagonal" && std::abs(ph[0].c - 5.4054) < 1e-9, "dif: name, 3 lines, hexagonal cell");
+        check(std::abs(ph[0].sticks[1].d - 3.3460) < 1e-9 && ph[0].sticks[1].l == 1, "dif: d and hkl columns");
+    }
+    ph.clear();
+    check(!xrd::parseCard(QStringLiteral("just some text\n1 2 3\n"), "x", &ph, &e), "text without a d/I table refused");
+}
+
 void testMatchAndRefine() {
     const double a = 5.431020;
     QVector<Refl> refl;
@@ -231,6 +277,8 @@ int main(int argc, char **argv) {
     testColumnsReader();
     testCif();
     testMatchAndRefine();
+    testCards();
+    testBasal();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

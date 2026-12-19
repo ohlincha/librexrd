@@ -7,6 +7,8 @@
 
 namespace xrd {
 
+struct Reflection { int h, k, l, mult; double d, tth, intensity; };   // intensity: strongest = 100
+
 struct Atom { QString label, element; double x = 0, y = 0, z = 0, occ = 1, B = 0.5; };
 struct SymOp { std::array<std::array<double, 3>, 3> r{}; std::array<double, 3> t{}; };
 
@@ -16,15 +18,20 @@ struct Phase {
     QString system;                  // cubic, tetragonal, hexagonal, orthorhombic, monoclinic, triclinic (from the cell)
     QVector<SymOp> ops;
     QVector<Atom> atoms;             // the asymmetric unit as the CIF gives it
+    QVector<Reflection> sticks;      // a reference card's lines (d, I, hkl; hkl 0 0 0 when the card gives none)
     QStringList notes;
     double volume() const;
     double d(int h, int k, int l) const;
 };
 
-struct Reflection { int h, k, l, mult; double d, tth, intensity; };   // intensity: strongest = 100
 
 bool readCif(const QString &path, QVector<Phase> *phases, QString *error);   // every data block with a cell
 bool parseCif(const QString &text, QVector<Phase> *phases, QString *error);
+// a reference card as a table of lines: ICDD PDF card exports (text/CSV), AMCSD .dif, or your own list.
+// Columns found by their headers (d, 2θ, I, h k l); cell and PDF number read from the lines above the table.
+bool readCard(const QString &path, QVector<Phase> *phases, QString *error);
+bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> *phases, QString *error);
+bool readReference(const QString &path, QVector<Phase> *phases, QString *error);   // by content: CIF or card
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 
 struct Match {

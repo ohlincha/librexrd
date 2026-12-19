@@ -278,6 +278,19 @@ bool readCif(const QString &path, QVector<Phase> *phases, QString *error) {
 
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) {
     QVector<Reflection> out;
+    if (p.atoms.isEmpty() && !p.sticks.isEmpty()) {   // a card: its lines at this wavelength (the cell, when refined, moves them)
+        const bool cell = p.a > 0 && std::all_of(p.sticks.cbegin(), p.sticks.cend(), [](const Reflection &r) { return r.h || r.k || r.l; });
+        double top = 0;
+        for (const Reflection &r : p.sticks) {
+            Reflection q = r;
+            if (cell) q.d = p.d(r.h, r.k, r.l);
+            q.tth = twoTheta(q.d, lambda);
+            if (std::isfinite(q.tth) && q.tth >= tthMin && q.tth <= tthMax) out << q, top = std::max(top, q.intensity);
+        }
+        for (auto &r : out) r.intensity = top > 0 ? 100 * r.intensity / top : 100;
+        std::sort(out.begin(), out.end(), [](const Reflection &a, const Reflection &b) { return a.tth < b.tth; });
+        return out;
+    }
     if (!(p.a > 0) || !(lambda > 0)) return out;
     const M3 gs = inv(metric(p.a, p.b, p.c, p.alpha, p.beta, p.gamma));
     const double smax = std::sin(std::min(tthMax, 179.0) / 2 * kDeg) / lambda * 2;   // 1/d max
@@ -448,6 +461,133 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
     return best;
 }
 }  // namespace
+
+bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> *phases, QString *error) {
+    const QStringList lines = text.split(QRegularExpression(QStringLiteral("\r?\n")));
+    static const QRegularExpression sep(QStringLiteral("[\\s,;\\t]+")), pdf(QStringLiteral("\\b(\\d{2}-\\d{3}-\\d{4}|\\d{2}-\\d{4})\\b"));
+    Phase p;
+    p.name = fallbackName;
+    // the table: a header with d or 2θ and an intensity, then rows of numbers
+    int head = -1, cd = -1, ct = -1, ci = -1, ch = -1, ck = -1, cl = -1;
+    for (int k = 0; k < lines.size() && head < 0; ++k) {
+        const QStringList w = lines[k].trimmed().toLower().split(sep, Qt::SkipEmptyParts);
+        int d = -1, t = -1, i = -1, h = -1, kk = -1, l = -1;
+        for (int j = 0; j < w.size(); ++j) {
+            const QString &x = w[j];
+            if (d < 0 && (x == "d" || x.startsWith("d(") || x.startsWith("d-sp") || x == "d-spacing" || x == "dspacing" || x == "d(a)" || x == "d(å)")) d = j;
+            else if (t < 0 && (x.contains("2theta") || x.contains("2-theta") || x.contains("2θ") || x == "2th" || x == "2t")) t = j;
+            else if (i < 0 && (x == "i" || x.startsWith("int") || x.startsWith("i/i") || x.startsWith("i(") || x == "irel" || x == "i-rel")) i = j;
+            else if (x == "h") h = j;
+            else if (x == "k") kk = j;
+            else if (x == "l") l = j;
+        }
+        if ((d >= 0 || t >= 0) && i >= 0) head = k, cd = d, ct = t, ci = i, ch = h, ck = kk, cl = l;
+    }
+    if (head < 0) {
+        if (error) *error = QStringLiteral("no table with d (or 2θ) and intensity columns");
+        return false;
+    }
+    // above the table: name, PDF number, cell, wavelength
+    auto value = [&](const QString &key) {
+        const QRegularExpression re(QStringLiteral("(?:^|[\\s,;])") + key + QStringLiteral("\\s*[=:]\\s*([0-9]+\\.?[0-9]*)"), QRegularExpression::CaseInsensitiveOption);
+        for (int k = 0; k < head; ++k) {
+            const auto m = re.match(lines[k]);
+            if (m.hasMatch()) return m.captured(1).toDouble();
+        }
+        return double(NAN);
+    };
+    for (int k = 0; k < head; ++k) {
+        const QString l = lines[k].trimmed();
+        const auto m = pdf.match(l);
+        if (m.hasMatch() && p.source.isEmpty()) p.source = QStringLiteral("PDF ") + m.captured(1);
+        for (const char *key : {"name:", "chemical name:", "mineral name:", "compound name:", "formula:", "chemical formula:"})
+            if (l.startsWith(QLatin1String(key), Qt::CaseInsensitive)) {
+                const QString v = l.mid(int(qstrlen(key))).trimmed();
+                if (!v.isEmpty() && (p.name == fallbackName || QLatin1String(key).contains(QLatin1String("name")))) p.name = v;
+                if (QLatin1String(key).contains(QLatin1String("formula"))) p.formula = v;
+            }
+    }
+    p.a = value(QStringLiteral("a")), p.b = value(QStringLiteral("b")), p.c = value(QStringLiteral("c"));
+    double al = value(QStringLiteral("alpha")), be = value(QStringLiteral("beta")), ga = value(QStringLiteral("gamma"));
+    for (int k = 0; k < head; ++k)   // AMCSD: "CELL PARAMETERS: a b c alpha beta gamma"
+        if (lines[k].contains(QLatin1String("CELL PARAMETERS"), Qt::CaseInsensitive)) {
+            const QStringList w = lines[k].section(QLatin1Char(':'), 1).trimmed().split(sep, Qt::SkipEmptyParts);
+            if (w.size() >= 6) p.a = w[0].toDouble(), p.b = w[1].toDouble(), p.c = w[2].toDouble(), al = w[3].toDouble(), be = w[4].toDouble(), ga = w[5].toDouble();
+        }
+    if (p.name == fallbackName)   // AMCSD: the first non-empty line is the name
+        for (int k = 0; k < head; ++k)
+            if (!lines[k].trimmed().isEmpty()) {
+                if (!lines[k].contains(QLatin1Char(':')) && !lines[k].contains(QLatin1Char('='))) p.name = lines[k].trimmed();
+                break;
+            }
+    p.alpha = std::isfinite(al) ? al : 90, p.beta = std::isfinite(be) ? be : 90, p.gamma = std::isfinite(ga) ? ga : 90;
+    if (std::isfinite(p.a) && !std::isfinite(p.b)) p.b = p.a;
+    if (std::isfinite(p.a) && !std::isfinite(p.c)) p.c = p.a;
+    double lam = value(QStringLiteral("wavelength"));
+    if (!std::isfinite(lam)) lam = value(QStringLiteral("lambda"));
+    bool assumed = false;
+    for (int k = head + 1; k < lines.size(); ++k) {
+        const QStringList w = lines[k].trimmed().split(sep, Qt::SkipEmptyParts);
+        auto num = [&](int c) {
+            if (c < 0 || c >= w.size()) return double(NAN);
+            bool ok = false;
+            const double v = QString(w[c]).remove(QLatin1Char('*')).toDouble(&ok);
+            return ok ? v : double(NAN);
+        };
+        double d = num(cd);
+        const double I = num(ci);
+        if (!std::isfinite(d) && ct >= 0 && std::isfinite(num(ct))) {
+            if (!std::isfinite(lam)) lam = 1.540598, assumed = true;
+            d = dSpacing(num(ct), lam);
+        }
+        if (!(d > 0) || !std::isfinite(I) || I < 0) {
+            if (!p.sticks.isEmpty() && w.isEmpty()) break;   // the table ends at a blank line
+            continue;
+        }
+        Reflection r{0, 0, 0, 1, d, NAN, I};
+        if (ch >= 0 && ck >= 0 && cl >= 0 && std::isfinite(num(ch) + num(ck) + num(cl))) r.h = int(num(ch)), r.k = int(num(ck)), r.l = int(num(cl));
+        p.sticks << r;
+    }
+    if (p.sticks.isEmpty()) {
+        if (error) *error = QStringLiteral("no lines in the table");
+        return false;
+    }
+    if (assumed) p.notes << QStringLiteral("2θ converted to d with Cu Kα1 (the card gives no wavelength)");
+    p.system = std::isfinite(p.a) ? crystalSystem(0, p) : QString();
+    if (!std::isfinite(p.a)) p.a = p.b = p.c = NAN;
+    phases->push_back(p);
+    return true;
+}
+
+bool readCard(const QString &path, QVector<Phase> *phases, QString *error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error) *error = f.errorString();
+        return false;
+    }
+    if (f.size() > 16 << 20) {
+        if (error) *error = QStringLiteral("larger than 16 MB");
+        return false;
+    }
+    const int before = phases->size();
+    if (!parseCard(QString::fromUtf8(f.readAll()), QFileInfo(path).completeBaseName(), phases, error)) return false;
+    Phase &p = (*phases)[before];
+    p.source = p.source.isEmpty() ? QFileInfo(path).fileName() : QFileInfo(path).fileName() + QStringLiteral(" (") + p.source + QStringLiteral(")");
+    return true;
+}
+
+bool readReference(const QString &path, QVector<Phase> *phases, QString *error) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error) *error = f.errorString();
+        return false;
+    }
+    const QByteArray head = f.read(65536);
+    static const QRegularExpression cif(QStringLiteral("(^|\\n)\\s*data_\\S*"));
+    if (path.endsWith(QLatin1String(".cif"), Qt::CaseInsensitive) || (cif.match(QString::fromUtf8(head)).hasMatch() && head.contains("_cell_length_a")))
+        return readCif(path, phases, error);
+    return readCard(path, phases, error);
+}
 
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol) {
     QVector<Match> out;

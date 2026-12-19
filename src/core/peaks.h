@@ -40,6 +40,19 @@ double dSpacing(double tth, double lambda);                   // Å
 double twoTheta(double d, double lambda);                     // °, NaN when the reflection is out of reach
 double pseudoVoigt(double x, double x0, double fwhm, double eta);   // unit height
 
+// a series of basal reflections 00l (layered materials: clays, graphite, layered oxides, intercalates):
+// d001 from l × d(00l) over the orders found. Rational when the spread of l × d is what the position errors
+// allow (χ² test); otherwise mixed layers (interstratification) or a line that does not belong.
+struct Basal {
+    bool ok = false;
+    double d001 = NAN, sigma = NAN;   // Å, weighted mean of l × d and its error
+    QVector<int> orders, peaks;       // l, and the index into Pattern::peaks of each order
+    double cv = NAN;                  // % (standard deviation of l × d over its mean)
+    double chi2 = NAN;                // reduced χ² of l × d about d001, from the position errors
+    bool rational = false;
+};
+QVector<Basal> basalSeries(const Pattern &pt, double dMin = 5.0, int minOrders = 3);   // candidates from peaks with d ≥ dMin Å
+
 // crystallite size from the integral breadth, Scherrer: τ = K λ / (β cos θ). instFwhm (°): the instrument's own
 // width at that angle (NaN: unknown, then the size is a lower limit). Returns nm.
 struct Size { double nm = NAN; bool lowerLimit = true; QString why; };
