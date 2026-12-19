@@ -1,0 +1,210 @@
+#include "core/scan.h"
+#include "core/inflate.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QTextStream>
+#include <QXmlStreamReader>
+#include <cstring>
+
+namespace xrd {
+namespace {
+
+bool fail(QString *error, const QString &why) {
+    if (error) *error = why;
+    return false;
+}
+
+template <typename T> T get(const QByteArray &b, qint64 at) {
+    T v;
+    std::memcpy(&v, b.constData() + at, sizeof(T));   // little-endian files, little-endian hosts
+    return v;
+}
+
+void dropMissing(Scan *s) {   // unmeasured points (-9999 in unfinished scans), NaN
+    QVector<double> x, y;
+    for (int i = 0; i < s->tth.size(); ++i)
+        if (std::isfinite(s->tth[i]) && std::isfinite(s->counts[i]) && s->counts[i] > -9998) x << s->tth[i], y << s->counts[i];
+    if (x.size() < s->tth.size()) s->notes << QStringLiteral("%1 points without data left out (scan not finished?)").arg(s->tth.size() - x.size());
+    s->tth = x, s->counts = y;
+}
+
+// ---- .xrdml -----------------------------------------------------------------------------------------------
+bool readXrdml(const QByteArray &data, Scan *s, QString *error) {
+    QXmlStreamReader x(data);
+    double start = NAN, end = NAN, time = NAN;
+    QVector<double> list, y;
+    bool inScan = false, done = false, cps = false;
+    QString axis;
+    while (!x.atEnd() && !done) {
+        x.readNext();
+        if (x.isEndElement() && x.name() == QLatin1String("scan") && inScan && !y.isEmpty()) done = true;
+        if (!x.isStartElement()) continue;
+        const auto n = x.name();
+        if (n == QLatin1String("kAlpha1")) s->lambda1 = x.readElementText().toDouble();
+        else if (n == QLatin1String("kAlpha2")) s->lambda2 = x.readElementText().toDouble();
+        else if (n == QLatin1String("ratioKAlpha2KAlpha1")) s->ratio = x.readElementText().toDouble();
+        else if (n == QLatin1String("anodeMaterial")) s->anode = x.readElementText().trimmed();
+        else if (n == QLatin1String("scan")) inScan = true;
+        else if (n == QLatin1String("positions")) axis = x.attributes().value(QLatin1String("axis")).toString();
+        else if (n == QLatin1String("startPosition") && axis == QLatin1String("2Theta")) start = x.readElementText().toDouble();
+        else if (n == QLatin1String("endPosition") && axis == QLatin1String("2Theta")) end = x.readElementText().toDouble();
+        else if (n == QLatin1String("listPositions") && axis == QLatin1String("2Theta"))
+            for (const QString &v : x.readElementText().split(QLatin1Char(' '), Qt::SkipEmptyParts)) list << v.toDouble();
+        else if (n == QLatin1String("commonCountingTime")) time = x.readElementText().toDouble();
+        else if ((n == QLatin1String("intensities") || n == QLatin1String("counts")) && y.isEmpty()) {
+            cps = x.attributes().value(QLatin1String("unit")).toString() == QLatin1String("cps");
+            for (const QString &v : x.readElementText().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) y << v.toDouble();
+        }
+    }
+    if (x.hasError() && y.isEmpty()) return fail(error, QStringLiteral("XML: %1").arg(x.errorString()));
+    if (y.size() < 2) return fail(error, QStringLiteral("no 2θ scan in the file"));
+    s->counts = y;
+    if (list.size() == y.size()) s->tth = list;
+    else if (std::isfinite(start) && std::isfinite(end))
+        for (int i = 0; i < y.size(); ++i) s->tth << start + (end - start) * i / (y.size() - 1);
+    else return fail(error, QStringLiteral("no 2θ positions in the file"));
+    s->timePerStep = time;
+    s->countsPerSecond = cps;
+    if (!done && inScan) s->notes << QStringLiteral("first scan of several read");
+    return true;
+}
+
+// ---- .brml: zip of XML; the scan is Experiment0/RawData0.xml, one <Datum> per step ---------------------------
+bool readBrml(const QString &path, Scan *s, QString *error) {
+    ZipReader z;
+    QString e;
+    if (!z.open(path, &e)) return fail(error, QStringLiteral("not a readable .brml (%1)").arg(e));
+    QString raw;
+    for (const QString &n : z.names())
+        if (n.contains(QLatin1String("RawData")) && n.endsWith(QLatin1String(".xml"))) { raw = n; break; }
+    QByteArray data;
+    if (raw.isEmpty() || !z.read(raw, &data, &e)) return fail(error, QStringLiteral("no scan data in the .brml%1").arg(e.isEmpty() ? QString() : ": " + e));
+    QXmlStreamReader x(data);
+    int axisIndex = -1, axes = 0, column2T = -1;
+    while (!x.atEnd()) {
+        x.readNext();
+        if (!x.isStartElement()) continue;
+        const auto n = x.name();
+        const auto attr = [&](const char *a) { return x.attributes().value(QLatin1String(a)).toString(); };
+        if (n == QLatin1String("ScanAxisInfo")) {
+            if (attr("AxisId") == QLatin1String("TwoTheta") && axisIndex < 0) axisIndex = axes;
+            ++axes;
+        } else if (n == QLatin1String("WaveLengthAlpha1")) s->lambda1 = attr("Value").toDouble();
+        else if (n == QLatin1String("WaveLengthAlpha2")) s->lambda2 = attr("Value").toDouble();
+        else if (n == QLatin1String("WaveLengthRatio")) s->ratio = attr("Value").toDouble();
+        else if (n == QLatin1String("TubeMaterial") && s->anode.isEmpty()) s->anode = x.readElementText().trimmed();
+        else if (n == QLatin1String("Datum")) {
+            const QStringList f = x.readElementText().split(QLatin1Char(','));
+            // time per step, a flag, then one column per scan axis, then the counts
+            if (column2T < 0) column2T = axisIndex >= 0 && f.size() >= 2 + axes + 1 ? 2 + axisIndex : (f.size() >= 5 ? 2 : -1);
+            if (column2T < 0 || f.size() <= column2T) continue;
+            s->tth << f[column2T].toDouble();
+            s->counts << f.last().toDouble();
+            if (std::isnan(s->timePerStep)) s->timePerStep = f[0].toDouble();
+        }
+    }
+    if (s->tth.size() < 2) return fail(error, QStringLiteral("no 2θ scan in the .brml"));
+    return true;
+}
+
+// ---- .raw: RAW1.01 (ranges after a 712-byte header) and RAW4.00 (tagged records; the counts end the file) -----
+bool readRaw1(const QByteArray &b, Scan *s, QString *error) {
+    qint64 at = 712;
+    const int ranges = std::max(1, get<qint32>(b, 12));
+    for (int r = 0; r < ranges && at + 304 <= b.size(); ++r) {
+        const qint32 head = get<qint32>(b, at), steps = get<qint32>(b, at + 4);
+        const double start = get<double>(b, at + 16), inc = get<double>(b, at + 176), lambda = get<double>(b, at + 240);
+        const qint32 extra = get<qint32>(b, at + 256);
+        const qint64 data = at + head + std::max(0, extra);
+        if (head < 304 || steps < 2 || steps > 1000000 || !(inc > 0) || data + 4LL * steps > b.size())
+            return fail(error, QStringLiteral("RAW1.01 range %1 is not readable").arg(r + 1));
+        if (r == 0) {
+            for (int i = 0; i < steps; ++i) s->tth << start + i * inc, s->counts << get<float>(b, data + 4LL * i);
+            if (lambda > 0.3 && lambda < 3) s->lambda1 = lambda;
+        } else if (r == 1) s->notes << QStringLiteral("%1 ranges in the file; the first is read").arg(ranges);
+        at = data + 4LL * steps;
+    }
+    return s->tth.size() >= 2 || fail(error, QStringLiteral("no scan in the RAW1.01 file"));
+}
+
+bool readRaw4(const QByteArray &b, Scan *s, QString *error) {
+    // the scan record: start 2θ and step (doubles) and the number of steps (int32); its counts (float32) end the
+    // file. The first such record is 2θ (θ follows). Checked against the .brml twins of the same scans.
+    const qint64 L = b.size();
+    for (qint64 p = 8; p + 20 <= L; ++p) {
+        const double start = get<double>(b, p), inc = get<double>(b, p + 8);
+        if (!(start >= 0 && start <= 170 && inc >= 1e-4 && inc <= 2)) continue;
+        const qint32 n = get<qint32>(b, p + 16);
+        if (n < 10 || n > 1000000 || L - 4LL * n <= p + 20 || start + inc * (n - 1) > 180) continue;
+        for (int i = 0; i < n; ++i) s->tth << start + i * inc, s->counts << get<float>(b, L - 4LL * n + 4LL * i);
+        break;
+    }
+    if (s->tth.size() < 2) return fail(error, QStringLiteral("no scan found in the RAW4 file"));
+    for (qint64 q = 8; q + 40 <= L; ++q) {   // wavelengths: average, Kα1, Kα2, Kβ, ratio (doubles)
+        const double avg = get<double>(b, q), a1 = get<double>(b, q + 8), a2 = get<double>(b, q + 16), ratio = get<double>(b, q + 32);
+        if (a1 > 0.3 && a1 < 3 && a2 > a1 && a2 < a1 * 1.01 && std::abs(avg - (2 * a1 + a2) / 3) < 2e-4 && ratio > 0 && ratio < 1) {
+            s->lambda1 = a1, s->lambda2 = a2, s->ratio = ratio;
+            break;
+        }
+    }
+    return true;
+}
+
+// ---- two columns: 2θ, counts (comment lines and a header line skipped; , ; tab or space) --------------------
+bool readColumns(const QByteArray &data, Scan *s, QString *error) {
+    QTextStream in(data);
+    static const QRegularExpression sep(QStringLiteral("[\\s,;]+"));
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';')) || line.startsWith(QLatin1Char('\''))) continue;
+        const QStringList f = line.split(sep, Qt::SkipEmptyParts);
+        bool ok1 = false, ok2 = false;
+        const double a = f.value(0).toDouble(&ok1), c = f.value(1).toDouble(&ok2);
+        if (!ok1 || !ok2) {
+            if (s->tth.isEmpty()) continue;   // a header
+            break;
+        }
+        s->tth << a, s->counts << c;
+    }
+    if (s->tth.size() < 2) return fail(error, QStringLiteral("no two numeric columns (2θ, intensity)"));
+    return true;
+}
+
+}  // namespace
+
+QStringList scanFilters() {
+    return {QStringLiteral("Diffraction scans (*.xrdml *.brml *.raw *.xy *.csv *.txt *.dat)"), QStringLiteral("All files (*)")};
+}
+
+bool readScan(const QString &path, Scan *s, QString *error) {
+    *s = Scan();
+    s->path = path;
+    s->name = QFileInfo(path).completeBaseName();
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return fail(error, f.errorString());
+    if (f.size() > 512LL * 1024 * 1024) return fail(error, QStringLiteral("file too large for a scan"));
+    if (f.size() == 0) return fail(error, QStringLiteral("empty file (0 bytes)"));
+    const QByteArray head = f.peek(16);
+    bool ok = false;
+    if (head.startsWith("PK")) {
+        f.close();
+        s->format = QStringLiteral("brml");
+        ok = readBrml(path, s, error);
+    } else {
+        const QByteArray b = f.readAll();
+        if (b.startsWith("RAW4.00")) s->format = QStringLiteral("RAW4"), ok = readRaw4(b, s, error);
+        else if (b.startsWith("RAW1.01")) s->format = QStringLiteral("RAW1.01"), ok = b.size() > 712 + 304 ? readRaw1(b, s, error) : fail(error, QStringLiteral("RAW1.01 file too short"));
+        else if (b.startsWith("RAW")) return fail(error, QStringLiteral("this RAW version (%1) is not read yet").arg(QString::fromLatin1(b.left(7))));
+        else if (b.left(512).contains("<xrdMeasurements")) s->format = QStringLiteral("xrdml"), ok = readXrdml(b, s, error);
+        else s->format = QStringLiteral("columns"), ok = readColumns(b, s, error);
+    }
+    if (!ok) return false;
+    dropMissing(s);
+    if (s->tth.size() < 2) return fail(error, QStringLiteral("the scan holds no measured points"));
+    if (std::isnan(s->lambda1)) s->notes << QStringLiteral("no wavelength in the file: Cu Kα assumed");
+    return true;
+}
+
+}  // namespace xrd
