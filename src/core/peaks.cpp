@@ -241,7 +241,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
             Peak p;
             p.tth = x[i], p.height = hump[i], p.fwhm = std::abs(x[b] - x[a]), p.snr = hump[i] / sigma(i) * std::sqrt(double(Wh));
             p.d = dSpacing(p.tth, pt.l1);
-            if (p.fwhm > o.bgWindow) pt.broad << p;
+            if (p.fwhm > o.bgWindow && p.fwhm < 15) pt.broad << p;   // wider still is the background's own shape
         }
     }
     merge(pt.broad);

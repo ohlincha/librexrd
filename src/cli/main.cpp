@@ -1,5 +1,8 @@
-// librexrd-cli FILE...   reads diffraction scans and prints what was read (format, range, wavelength)
+// librexrd-cli [--peaks] [--cif FILE]... SCAN...
+//   prints what was read (format, range, wavelength); --peaks the reflections; with --cif the phase matches
+//   and the refined cell of each matched phase
 #include "core/peaks.h"
+#include "core/phase.h"
 
 #include <QCoreApplication>
 #include <cstdio>
@@ -7,7 +10,18 @@
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     int bad = 0;
-    for (const QString &p : app.arguments().mid(1)) {
+    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS");
+    QVector<xrd::Phase> phases;
+    QStringList scans;
+    const QStringList a = app.arguments().mid(1);
+    for (int i = 0; i < a.size(); ++i) {
+        if (a[i] == QLatin1String("--peaks")) peaks = true;
+        else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
+            QString e;
+            if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e));
+        } else scans << a[i];
+    }
+    for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
         if (!xrd::readScan(p, &s, &e)) {
@@ -20,14 +34,40 @@ int main(int argc, char **argv) {
         std::printf("%s\t%s\t%d pts\t%.4f-%.4f step %.5f\tλ1 %.5f λ2 %.5f ratio %.3f\tt %.3g\tmax %.0f\t%s\n", p.toUtf8().constData(), s.format.toUtf8().constData(),
                     int(s.tth.size()), s.tth.first(), s.tth.last(), s.step(), s.lambda1, s.lambda2, s.ratio, s.timePerStep, mx,
                     s.notes.join("; ").toUtf8().constData());
-        if (qEnvironmentVariableIsSet("LIBREXRD_PEAKS")) {
-            const xrd::Pattern pt = xrd::analyse(s);
+        if (!peaks && phases.isEmpty()) continue;
+        const xrd::Pattern pt = xrd::analyse(s);
+        if (peaks) {
             for (const auto &k : pt.broad) std::printf("  broad %8.2f fwhm %.1f snr %.0f\n", k.tth, k.fwhm, k.snr);
             for (const auto &k : pt.peaks) {
                 const auto sz = xrd::scherrer(k, pt.l1);
                 std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  size %.1f nm%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
                             k.fitted ? "fit" : "---", sz.nm, sz.lowerLimit ? " (≥)" : "");
             }
+        }
+        const auto ms = xrd::matchPhases(pt, phases);
+        for (const auto &m : ms) {
+            const xrd::Phase &ph = phases[m.phase];
+            std::printf("  %-8s %-24s %-12s score %.2f  p %.1e  %s  shift %+.2f°", m.verdict == xrd::Match::Present ? "PRESENT" : m.verdict == xrd::Match::Possible ? "possible" : "absent",
+                        qPrintable(ph.name), qPrintable(ph.system), m.score, m.chance, qPrintable(m.why), m.shift);
+            if (m.verdict != xrd::Match::Absent) {
+                const auto f = xrd::refineCell(pt, m.cell, m);
+                if (f.ok) std::printf("  a %.5f(%.0f) b %.5f c %.5f  V %.2f  zero %+.3f  n %d rms %.4f°", f.a, 1e5 * f.sa, f.b, f.c, f.volume, f.zero, f.used, f.rms);
+                else std::printf("  cell: %s", qPrintable(f.why));
+            }
+            std::printf("\n");
+            if (qEnvironmentVariableIsSet("LIBREXRD_LINES") && m.verdict != xrd::Match::Absent)
+                for (int i = 0; i < m.refl.size(); ++i)
+                    if (m.refl[i].intensity >= 2)
+                        std::printf("      %d%d%d %7.3f I %5.1f -> %s\n", m.refl[i].h, m.refl[i].k, m.refl[i].l, m.refl[i].tth + m.shift, m.refl[i].intensity,
+                                    m.peakOf[i] >= 0 ? qPrintable(QString::number(pt.peaks[m.peakOf[i]].tth, 'f', 3)) : "-");
+        }
+        if (!phases.isEmpty()) {
+            QStringList u;
+            for (int k : xrd::unexplainedPeaks(pt, ms)) u << QString::number(pt.peaks[k].tth, 'f', 2);
+            if (!u.isEmpty()) std::printf("  unexplained peaks: %s\n", qPrintable(u.join(QStringLiteral(", "))));
+            QStringList x;
+            for (int k : xrd::strongerThanPredicted(pt, ms)) x << QString::number(pt.peaks[k].tth, 'f', 2);
+            if (!x.isEmpty()) std::printf("  stronger than predicted: %s\n", qPrintable(x.join(QStringLiteral(", "))));
         }
     }
     return bad ? 1 : 0;

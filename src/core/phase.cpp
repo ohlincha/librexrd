@@ -4,9 +4,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QRegularExpression>
 #include <algorithm>
 #include <complex>
+#include <tuple>
 
 namespace xrd {
 namespace {
@@ -197,7 +199,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         if (!(p.a > 0 && p.b > 0 && p.c > 0)) continue;
         p.alpha = std::isfinite(al) ? al : 90, p.beta = std::isfinite(be) ? be : 90, p.gamma = std::isfinite(ga) ? ga : 90;
         p.formula = str(item({"_chemical_formula_sum", "_chemical_formula_structural"})).simplified();
-        QString nm = str(item({"_chemical_name_mineral", "_chemical_name_common", "_chemical_name_systematic"})).simplified();
+        QString nm = str(item({"_chemical_name_mineral", "_chemical_name_common"})).simplified();
         if (nm.isEmpty() || nm == QLatin1String("?")) nm = p.formula;
         if (nm.isEmpty()) nm = b.name;
         p.name = nm;
@@ -351,39 +353,205 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
     return out;
 }
 
+namespace {
+double binomTail(int n, int k, double p) {   // P(X ≥ k), X ~ Bin(n, p)
+    if (k <= 0) return 1;
+    double sum = 0, lg = 0;
+    for (int j = 0; j <= n; ++j) {
+        if (j > 0) lg += std::log(double(n - j + 1) / j);
+        if (j >= k) sum += std::exp(lg + j * std::log(std::max(p, 1e-300)) + (n - j) * std::log(std::max(1 - p, 1e-300)));
+    }
+    return std::min(1.0, sum);
+}
+
+struct Cover {   // the share of the scan within ±t of some measured peak: the chance a random line lands on one
+    QVector<double> tt;
+    double lo, hi;
+    double at(double t) const {
+        QVector<QPair<double, double>> iv;
+        for (double p : tt) iv << qMakePair(std::max(lo, p - t), std::min(hi, p + t));
+        double covered = 0, end = -1e9;
+        for (const auto &v : iv) {   // tt is sorted
+            if (v.second <= end) continue;
+            covered += v.second - std::max(v.first, end);
+            end = v.second;
+        }
+        return std::clamp(covered / std::max(hi - lo, 1e-9), 1e-6, 0.999);
+    }
+};
+
+// one phase against the peaks. dTol: relative d mismatch allowed on top of tol (a loose first pass for a cell that
+// differs from the reference); refined: cell parameters already fitted to these peaks (taken off the chance test)
+Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, double shiftLo, double shiftHi, double tol, double dTol,
+               const Cover &cov, int refined) {
+    const double lo = cov.lo, hi = cov.hi;
+    Match best;
+    best.phase = ip;
+    best.score = -1;
+    for (double shift = shiftLo; shift <= shiftHi + 1e-9; shift += 0.01) {
+        Match m;
+        m.phase = ip, m.shift = shift;
+        double total = 0, got = 0, pSum = 0;
+        QVector<bool> hit(pt.peaks.size(), false);
+        // lines: reflections closer than the tolerance merge into one (they cannot be told apart)
+        struct Line { double tth, I, tol; int peak; QString hkl; };
+        QVector<Line> lines;
+        for (const Reflection &r : refl) {
+            const double t = r.tth + shift;
+            if (t < lo || t > hi) continue;
+            const double tl = tol + 2 * std::tan(t / 2 * kDeg) * dTol / kDeg;
+            int bi = -1;
+            for (int k = 0; k < pt.peaks.size(); ++k)
+                if (std::abs(pt.peaks[k].tth - t) <= tl && (bi < 0 || std::abs(pt.peaks[k].tth - t) < std::abs(pt.peaks[bi].tth - t))) bi = k;
+            m.refl << r;
+            m.peakOf << bi;
+            const QString hkl = QStringLiteral("%1%2%3").arg(r.h).arg(r.k).arg(r.l);
+            if (!lines.isEmpty() && t - lines.last().tth < tol) {
+                Line &L = lines.last();
+                L.tth = (L.tth * L.I + t * r.intensity) / std::max(L.I + r.intensity, 1e-12), L.I += r.intensity;
+                if (L.peak < 0) L.peak = bi;
+            } else lines.push_back({t, r.intensity, tl, bi, hkl});
+        }
+        double top = 0;
+        for (const Line &L : lines) top = std::max(top, L.I);
+        for (const Line &L : lines) {
+            if (L.I < 0.02 * top) continue;   // too weak to be expected
+            ++m.lines;
+            total += L.I;
+            pSum += cov.at(L.tol);
+            if (L.peak >= 0) got += L.I, ++m.found, hit[L.peak] = true;
+            else if (L.I >= 0.3 * top) m.missingStrong << QStringLiteral("%1 at %2°").arg(L.hkl).arg(L.tth, 0, 'f', 2);
+        }
+        m.score = total > 0 ? got / total : 0;
+        m.explained = pt.peaks.isEmpty() ? 0 : double(std::count(hit.begin(), hit.end(), true)) / pt.peaks.size();
+        m.cover = m.lines ? pSum / m.lines : 0;
+        // parameters fitted to these peaks buy their matches: each takes one line off the test
+        m.chance = binomTail(std::max(0, m.lines - refined), m.found - refined, m.cover);
+        auto key = [](const Match &x) { return std::make_tuple(-std::log10(std::max(x.chance, 1e-300)), x.score, -std::abs(x.shift)); };
+        if (best.score < 0 || key(m) > key(best)) best = m;
+    }
+    Match &m = best;
+    if (m.score < 0) m.score = 0;
+    const QString missing = m.missingStrong.isEmpty() ? QString()
+        : QStringLiteral("; strong line(s) missing (%1): preferred orientation, or another phase").arg(m.missingStrong.join(QStringLiteral(", ")));
+    if (m.found >= 3 && m.chance < 1e-3 && m.score >= 0.6) {
+        m.verdict = Match::Present;
+        m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
+    } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
+        m.verdict = Match::Possible;
+        m.why = (m.lines <= 2 || m.found < 3 ? QStringLiteral("only %1 of its lines in range or found: cannot confirm").arg(m.found)
+                                              : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
+    } else {
+        m.verdict = Match::Absent;
+        m.why = QStringLiteral("%1 of %2 lines found (%3 % expected by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
+    }
+    return best;
+}
+}  // namespace
+
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol) {
     QVector<Match> out;
-    if (pt.scan.tth.isEmpty()) return out;
-    const double lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
+    if (pt.scan.tth.isEmpty() || phases.isEmpty()) return out;
+    Cover cov;
+    cov.lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), cov.hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
+    for (const Peak &p : pt.peaks) cov.tt << p.tth;
+    std::sort(cov.tt.begin(), cov.tt.end());
+    auto rank = [](const Match &x) { return std::make_tuple(int(x.verdict), -std::log10(std::max(x.chance, 1e-300)), x.score); };
     for (int ip = 0; ip < phases.size(); ++ip) {
-        Match best;
-        best.phase = ip;
-        const QVector<Reflection> refl = powderPattern(phases[ip], pt.l1, hi + 0.5, std::max(0.0, lo - 0.5));
-        for (double shift = -0.30; shift <= 0.30001; shift += 0.01) {
-            Match m;
-            m.phase = ip, m.shift = shift;
-            double total = 0, found = 0;
-            QVector<bool> hit(pt.peaks.size(), false);
-            for (const Reflection &r : refl) {
-                const double t = r.tth + shift;
-                if (t < lo || t > hi) continue;
-                int bi = -1;
-                for (int k = 0; k < pt.peaks.size(); ++k)
-                    if (std::abs(pt.peaks[k].tth - t) <= tol && (bi < 0 || std::abs(pt.peaks[k].tth - t) < std::abs(pt.peaks[bi].tth - t))) bi = k;
-                m.refl << r;
-                m.peakOf << bi;
-                if (r.intensity < 1) continue;   // too weak to be expected
-                total += r.intensity;
-                if (bi >= 0) found += r.intensity, hit[bi] = true;
-            }
-            m.score = total > 0 ? found / total : 0;
-            m.explained = pt.peaks.isEmpty() ? 0 : double(std::count(hit.begin(), hit.end(), true)) / pt.peaks.size();
-            // prefer the smaller shift on a tie
-            if (m.score > best.score + 1e-9 || (std::abs(m.score - best.score) <= 1e-9 && std::abs(m.shift) < std::abs(best.shift))) best = m;
+        const QVector<Reflection> refl = powderPattern(phases[ip], pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1));
+        Match m = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0, cov, 0);
+        m.cell = phases[ip];
+        // the sample's cell differs from the reference's (temperature, composition, intercalation): a loose pass that
+        // allows 0.8 % in d, the cell refined on its lines (each axis within 1.5 % of the reference), then a strict pass
+        const Match loose = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0.008, cov, 0);
+        for (const Match &start : {loose, m}) {
+            if (start.found < 3) continue;
+            const CellFit f = refineCell(pt, phases[ip], start);
+            const Phase &r = phases[ip];
+            if (!f.ok || std::abs(f.a / r.a - 1) > 0.015 || std::abs(f.b / r.b - 1) > 0.015 || std::abs(f.c / r.c - 1) > 0.015
+                || std::abs(f.alpha - r.alpha) > 1 || std::abs(f.beta - r.beta) > 1 || std::abs(f.gamma - r.gamma) > 1)
+                continue;
+            Phase q = r;
+            q.a = f.a, q.b = f.b, q.c = f.c, q.alpha = f.alpha, q.beta = f.beta, q.gamma = f.gamma;
+            Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), ip, f.zero - 0.03, f.zero + 0.03, tol, 0, cov,
+                               f.parameters);
+            s.cell = q;
+            if (rank(s) > rank(m)) m = s;
+            break;
         }
-        out << best;
+        out << m;
     }
-    std::sort(out.begin(), out.end(), [](const Match &a, const Match &b) { return a.score > b.score; });
+    std::sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
+    // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
+    for (Match &m : out) m.explains = explainedBy(pt, m);
+    auto peaksOf = [](const Match &m) { return QSet<int>(m.explains.cbegin(), m.explains.cend()); };
+    for (int j = 1; j < out.size(); ++j) {
+        if (out[j].verdict == Match::Absent) continue;
+        const QSet<int> sj = peaksOf(out[j]);
+        if (sj.isEmpty()) continue;
+        QSet<int> before;   // what the stronger, not absent, phases already account for
+        QVector<QPair<int, int>> share;   // (shared peaks, match index)
+        for (int i = 0; i < j; ++i) {
+            if (out[i].verdict == Match::Absent || !out[i].twinOf.isEmpty()) continue;
+            const QSet<int> si = peaksOf(out[i]);
+            before += si;
+            const int n = QSet<int>(sj).intersect(si).size();
+            if (n) share << qMakePair(n, i);
+        }
+        if (QSet<int>(sj).intersect(before).size() < 0.8 * sj.size()) continue;
+        std::sort(share.begin(), share.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        QStringList names;
+        for (int k = 0; k < std::min(2, int(share.size())); ++k) names << phases[out[share[k].second].phase].name;
+        out[j].twinOf = names.join(QStringLiteral(" and "));
+        if (out[j].verdict == Match::Present) out[j].verdict = Match::Possible;
+        out[j].why += QStringLiteral("; its lines are accounted for by %1: the data cannot tell it apart").arg(out[j].twinOf);
+    }
+    std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return int(a.verdict) > int(b.verdict); });
+    return out;
+}
+
+QVector<int> strongerThanPredicted(const Pattern &pt, const QVector<Match> &ms) {
+    QSet<int> at, ok;
+    for (const Match &m : ms) {
+        if (m.verdict == Match::Absent) continue;
+        for (int i = 0; i < m.refl.size(); ++i)
+            if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) at << m.peakOf[i];
+        for (int k : explainedBy(pt, m)) ok << k;
+    }
+    QVector<int> out;
+    for (int k : at) if (!ok.contains(k)) out << k;
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+QVector<int> explainedBy(const Pattern &pt, const Match &m) {
+    // the phase's scale: median of observed area / calculated intensity over its lines; a peak is explained when it
+    // is no more than 3× what the phase predicts there (texture changes intensities, but not by that much as a rule)
+    QMap<int, double> calc;
+    for (int i = 0; i < m.refl.size(); ++i)
+        if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) calc[m.peakOf[i]] += m.refl[i].intensity;
+    QVector<double> ratio;
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it)
+        if (pt.peaks[it.key()].area > 0) ratio << pt.peaks[it.key()].area / it.value();
+    QVector<int> out;
+    if (ratio.isEmpty()) return out;
+    std::sort(ratio.begin(), ratio.end());
+    const double scale = ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it)
+        if (pt.peaks[it.key()].area <= 3 * scale * it.value()) out << it.key();
+    return out;
+}
+
+QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &ms, double tol) {
+    QVector<bool> hit(pt.peaks.size(), false);   // no line of a found phase there at all
+    for (const Match &m : ms) {
+        if (m.verdict == Match::Absent) continue;
+        for (int i = 0; i < m.refl.size(); ++i)
+            if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) hit[m.peakOf[i]] = true;
+    }
+    (void)tol;
+    QVector<int> out;
+    for (int k = 0; k < hit.size(); ++k) if (!hit[k]) out << k;
     return out;
 }
 
@@ -405,7 +573,7 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
         e[free] = 1;
         basis << e;
     } else for (int k = 0; k < 6; ++k) { std::array<double, 6> e{}; e[k] = 1; basis << e; }
-    const int np = basis.size() + 1;
+    int np = basis.size() + 1;   // + the zero shift
     // observations: each calculated reflection matched to a peak that no other, distinguishable reflection claims
     struct Obs { int h, k, l; double tth; };
     QVector<Obs> obs;
@@ -421,20 +589,24 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
         if (!shared && !again) obs.push_back({m.refl[i].h, m.refl[i].k, m.refl[i].l, pt.peaks[pk].tth});
     }
     f.used = obs.size();
-    if (obs.size() < np + 2) {
-        f.why = QStringLiteral("%1 resolved reflections for %2 parameters: too few to refine").arg(obs.size()).arg(np);
+    bool fitZero = obs.size() >= np + 1;   // too few lines: the zero shift stays at the matched one
+    if (!fitZero) np -= 1;
+    if (obs.size() < np + 1) {
+        f.why = QStringLiteral("%1 resolved reflections for %2 cell parameters: too few to refine").arg(obs.size()).arg(np);
         return f;
     }
+    f.zeroFixed = !fitZero;
+    f.parameters = np;
     // start from the reference cell
     const M3 g0 = inv(metric(p.a, p.b, p.c, p.alpha, p.beta, p.gamma));
     const std::array<double, 6> T0{g0[0][0], g0[1][1], g0[2][2], 2 * g0[1][2], 2 * g0[0][2], 2 * g0[0][1]};
-    QVector<double> par(np, 0);
+    QVector<double> par(basis.size() + 1, 0);
     for (int j = 0; j < basis.size(); ++j) {   // least-squares projection of T0 on the basis (exact when the cell obeys the system)
         double num = 0, den = 0;
         for (int k = 0; k < 6; ++k) num += basis[j][k] * T0[k], den += basis[j][k] * basis[j][k];
         par[j] = num / den;
     }
-    par[np - 1] = m.shift;
+    par[basis.size()] = m.shift;
     const double lam = pt.l1;
     auto terms = [&](const QVector<double> &pp) {
         std::array<double, 6> T{};
@@ -460,7 +632,7 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
             double dt = 0;
             const double c = calc(T, o, &dt);
             if (!std::isfinite(c)) { bad = true; break; }
-            const double r = o.tth - (c + par[np - 1]);
+            const double r = o.tth - (c + par[basis.size()]);
             rss += r * r;
             QVector<double> J(np);
             const std::array<double, 6> hk{double(o.h * o.h), double(o.k * o.k), double(o.l * o.l), double(o.k * o.l), double(o.h * o.l), double(o.h * o.k)};
@@ -469,7 +641,7 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
                 for (int k = 0; k < 6; ++k) dq += basis[j][k] * hk[k];
                 J[j] = dt * dq;
             }
-            J[np - 1] = 1;
+            if (fitZero) J[np - 1] = 1;
             for (int a = 0; a < np; ++a) {
                 g[a] += J[a] * r;
                 for (int b = 0; b < np; ++b) N[a * np + b] += J[a] * J[b];
@@ -527,9 +699,9 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
     }
     for (int k = 0; k < 7; ++k)
         for (int a = 0; a < np; ++a) for (int b = 0; b < np; ++b) var[k] += J[a][k] * J[b][k] * cov[a * np + b] * s2;
-    f.a = c0[0], f.b = c0[1], f.c = c0[2], f.alpha = c0[3], f.beta = c0[4], f.gamma = c0[5], f.volume = c0[6], f.zero = par[np - 1];
+    f.a = c0[0], f.b = c0[1], f.c = c0[2], f.alpha = c0[3], f.beta = c0[4], f.gamma = c0[5], f.volume = c0[6], f.zero = par[basis.size()];
     f.sa = std::sqrt(var[0]), f.sb = std::sqrt(var[1]), f.sc = std::sqrt(var[2]), f.salpha = std::sqrt(var[3]), f.sbeta = std::sqrt(var[4]), f.sgamma = std::sqrt(var[5]);
-    f.svolume = std::sqrt(var[6]), f.szero = std::sqrt(cov[(np - 1) * np + np - 1] * s2);
+    f.svolume = std::sqrt(var[6]), f.szero = fitZero ? std::sqrt(cov[(np - 1) * np + np - 1] * s2) : 0.0;
     f.ok = std::isfinite(f.a + f.b + f.c + f.volume);
     if (!f.ok) f.why = QStringLiteral("no valid cell");
     return f;

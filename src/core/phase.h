@@ -28,20 +28,36 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error);
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 
 struct Match {
+    enum Verdict { Absent, Possible, Present } verdict = Absent;
     int phase = -1;
+    int lines = 0, found = 0;   // resolvable lines expected in range (≥ 2 % of the strongest), and found
+    double chance = 1;          // probability that this many lines fall on measured peaks by coincidence
+    double cover = 0;           // the mean chance for one line to land on a measured peak
+    Phase cell;                 // the phase with the cell the match used (refined when the lines allowed it)
+    QStringList missingStrong;  // strong calculated lines (≥ 30 %) without a measured peak, as "hkl 2θ"
+    QString why;                // the verdict in words
+    QString twinOf;             // a stronger match that accounts for the same peaks
+    QVector<int> explains;      // the measured peaks this phase accounts for (position and intensity)
     double score = 0;         // 0…1: share of the calculated intensity (in range) found among the measured peaks
     double explained = 0;     // share of the measured peaks this phase accounts for
     double shift = 0;         // common 2θ offset applied (°)
     QVector<int> peakOf;      // per calculated reflection in range: index of the measured peak, or -1
     QVector<Reflection> refl; // the calculated reflections in the measured range
 };
+// every phase is tried with one zero shift for the whole scan (taken from the clearest phase, within ±0.3°)
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol = 0.12);
+QVector<int> explainedBy(const Pattern &pt, const Match &m);   // peaks the phase accounts for, intensity included
+// peaks on a line of a found phase but over 3× stronger than it predicts (texture, or a second phase there)
+QVector<int> strongerThanPredicted(const Pattern &pt, const QVector<Match> &ms);
+QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &m, double tol = 0.12);   // indices into pt.peaks
 
 struct CellFit {
     bool ok = false;
     double a = NAN, b = NAN, c = NAN, alpha = NAN, beta = NAN, gamma = NAN, zero = 0, volume = NAN;
     double sa = NAN, sb = NAN, sc = NAN, salpha = NAN, sbeta = NAN, sgamma = NAN, szero = NAN, svolume = NAN;
     int used = 0;             // reflections used
+    bool zeroFixed = false;
+    int parameters = 0;       // fitted (cell terms + zero)   // too few lines to fit the zero shift too: held at the matched one
     double rms = NAN;         // °2θ, observed − calculated
     QString why;
 };
