@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLocale>
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -164,9 +165,9 @@ MainWindow::MainWindow() {
     plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
     plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
     stack_ = new QStackedWidget(centre);
-    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("Confidence"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
-    phases_->horizontalHeaderItem(3)->setToolTip(QStringLiteral("Confidence that the lines found on measured peaks are not a coincidence. "
-                                                                "Over 99.9 %: confident. 95–99.9 %: some evidence. Under 95 %: no evidence."));
+    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("Evidence"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
+    phases_->horizontalHeaderItem(3)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
+                                                                "None: no support. Shared: its lines are another phase's. Hover a cell for the numbers."));
     peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (°)"), QStringLiteral("η"), QStringLiteral("Height"), QStringLiteral("Area"), QStringLiteral("Size (nm)")}, stack_);
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Cell (Å, °)"), QStringLiteral("V (Å³)"),
                     QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
@@ -621,11 +622,24 @@ void MainWindow::fillPhases(const xrd::Result &r) {
         const QString verdict = m.verdict == xrd::Match::Present ? QStringLiteral("Present")
                               : !m.twinOf.isEmpty() ? QStringLiteral("Not needed")
                               : m.verdict == xrd::Match::Possible ? QStringLiteral("Possible") : QStringLiteral("Absent");
+        // Evidence: one answer to "is it there?", from everything the verdict uses; never at odds with it. The chance of
+        // the line positions is corrected for the number of references tried (one of many fits well by luck more often)
+        const double pc = std::min(1.0, m.chance * std::max<qsizetype>(1, r.matches.size()));
+        const QString evidence = !m.twinOf.isEmpty() ? QStringLiteral("Shared")
+                               : m.verdict == xrd::Match::Present ? (pc < 1e-3 ? QStringLiteral("Strong") : QStringLiteral("Some"))
+                               : m.verdict == xrd::Match::Possible ? QStringLiteral("Weak") : QStringLiteral("None");
+        const QString odds = pc >= 0.5 ? QStringLiteral("easily by chance")
+                           : pc < 1e-6 ? QStringLiteral("less than 1 in a million by chance")
+                                       : QStringLiteral("about 1 in %1 by chance").arg(QLocale().toString(qRound64(1 / pc)));
+        QString tip = QStringLiteral("Lines on peaks: %1 of %2 (%3, allowing for the %4 references tried). Intensities: %5 of %6 lines agree.")
+                          .arg(m.found).arg(m.lines).arg(odds).arg(r.matches.size()).arg(m.consistent).arg(m.peaksHit);
+        if (!m.twinOf.isEmpty()) tip += QStringLiteral(" Its lines are those of %1, which explains them: it can be neither shown nor ruled out.").arg(m.twinOf);
         setRow(phases_, i, {m.cell.name, verdict, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
-                            m.chance < 1e-3 ? QStringLiteral("> 99.9 %") : m.chance > 0.05 ? QStringLiteral("< 95 %") : QStringLiteral("%1 %").arg(f(100 * (1 - m.chance), 1)), QString::asprintf("%+.2f", m.shift), m.cell.source},
+                            evidence, QString::asprintf("%+.2f", m.shift), m.cell.source},
                m.verdict == xrd::Match::Present ? QColor() : muted);
         phases_->item(i, 0)->setToolTip(m.why);
         phases_->item(i, 1)->setToolTip(m.why);
+        phases_->item(i, 3)->setToolTip(tip);
     }
 }
 

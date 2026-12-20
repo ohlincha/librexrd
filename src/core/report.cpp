@@ -23,7 +23,10 @@ QString Result::verdict() const {
 namespace {
 // a phase found: why some of its lines are not seen, and which lines are clearly stronger or weaker than in a powder
 void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVector<Finding> &F, const QSet<int> &others) {   // others: peaks other phases found share
-    auto hklOf = [](const Reflection &r) { return QStringLiteral("%1%2%3").arg(r.h).arg(r.k).arg(r.l); };
+    auto hklOf = [](const Reflection &r) {   // "104"; with an index of 10 or more, spaced: "1 0 10"
+        const bool wide = std::abs(r.h) > 9 || std::abs(r.k) > 9 || std::abs(r.l) > 9;
+        return wide ? QStringLiteral("%1 %2 %3").arg(r.h).arg(r.k).arg(r.l) : QStringLiteral("%1%2%3").arg(r.h).arg(r.k).arg(r.l);
+    };
     auto addF = [&](const QString &what, const QString &todo) { F.append(Finding{Finding::Note, name, what, todo}); };
     QStringList missing;
     double weakest = 0;   // the strongest of the lines not seen, % of the phase's strongest
