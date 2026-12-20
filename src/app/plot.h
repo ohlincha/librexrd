@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QPointF>
 #include <QVector>
+#include <QTimer>
 #include <QWidget>
 #include <cmath>
 #include <optional>
@@ -24,6 +25,7 @@ public:
         bool ring = false;       // markers as open rings (a point read off another series)
         bool rightAxis = false;  // use the secondary vertical scale
         QVector<QColor> pointColor;   // per point: its own colour (e.g. a gradient by order); empty: the series colour
+        int band = -1;           // >= 0: drawn in that reference band under the data (y 0..1 of the band), not on the y scale
     };
     explicit Plot(QWidget *parent = nullptr);
     void setSeries(const QVector<Series> &s);
@@ -87,11 +89,16 @@ private:
     void anchorView();
     void fitHeight(ViewBounds &v) const;
     double bottomFor(double top) const;
+    QRectF dataRect() const;
+    int bandCount() const;
+    static constexpr int kBandPx = 26;
     double m_belowShare = 0;   // share of the whole view under zero (a band for reference sticks)
     bool m_moved = false;      // the left button moved past the drag threshold   // baseline kept: bottom at the whole view's, top over the data in the x range
     bool m_freeZoom = false;   // false (spectra): the baseline stays, zoom picks the x range; Ctrl gives free zoom
     double m_baseY = 0;        // the whole view's bottom, kept while zoomed
     double m_markX = NAN;
+    double m_clickX = NAN;
+    QTimer m_clickTimer;       // a click is sent only when no double-click follows
     QString m_markLabel;
     QPointF m_pressAt{-1, -1};
     QVector<Series> m_s;

@@ -96,9 +96,17 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
     QByteArray data;
     if (raw.isEmpty() || !z.read(raw, &data, &e)) return fail(error, QStringLiteral("no scan data in the .brml%1").arg(e.isEmpty() ? QString() : ": " + e));
     QXmlStreamReader x(data);
-    int axisIndex = -1, axes = 0, column2T = -1;
+    int axisIndex = -1, axes = 0, column2T = -1, routes = 0, minCols = 0;
     while (!x.atEnd()) {
         x.readNext();
+        if (x.isEndElement() && x.name() == QLatin1String("DataRoute") && !s->tth.isEmpty()) {   // the first route only, as the other readers
+            while (!x.atEnd()) {
+                x.readNext();
+                if (x.isStartElement() && x.name() == QLatin1String("DataRoute")) ++routes;
+            }
+            if (routes) s->notes << QStringLiteral("The .brml holds %1 more scan range(s); only the first is read.").arg(routes);
+            break;
+        }
         if (!x.isStartElement()) continue;
         const auto n = x.name();
         const auto attr = [&](const char *a) { return x.attributes().value(QLatin1String(a)).toString(); };
@@ -112,9 +120,11 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
         else if (n == QLatin1String("Datum")) {
             const QStringList f = x.readElementText().split(QLatin1Char(','));
             // time per step, a flag, then one column per scan axis, then the counts
-            if (column2T < 0) column2T = axisIndex >= 0 && f.size() >= 2 + axes + 1 ? 2 + axisIndex : (f.size() >= 5 ? 2 : -1);
+            if (column2T < 0) {   // from the first step: every axis column plus the counts, or the plain 5-column layout
+                if (axisIndex >= 0 && f.size() >= 2 + axes + 1) column2T = 2 + axisIndex, minCols = 2 + axes + 1;
+                else if (f.size() >= 5) column2T = 2, minCols = 5;
+            }
             if (column2T < 0) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
-            const int minCols = axisIndex >= 0 ? 2 + axes + 1 : 5;   // every axis column plus the counts
             if (f.size() < minCols || f.size() <= column2T + 1) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
             bool ok1 = false, ok2 = false;
             const double t = f[column2T].toDouble(&ok1), c = f.last().toDouble(&ok2);

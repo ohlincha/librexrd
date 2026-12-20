@@ -64,7 +64,7 @@ struct Match {
 };
 // every phase is tried with one zero shift for the whole scan (taken from the clearest phase, within ±0.3°)
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol = 0.12);
-QVector<int> explainedBy(const Pattern &pt, const Match &m);   // peaks the phase accounts for, intensity included
+QVector<int> explainedBy(const Pattern &pt, const Match &m, const QSet<int> &shared = {});   // peaks the phase accounts for, intensity included; shared: peaks other phases hold (left out of its scale)
 // peaks on a line of a found phase but over 3× stronger than it predicts (texture, or a second phase there)
 QVector<int> strongerThanPredicted(const Pattern &pt, const QVector<Match> &ms);
 QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &m, double tol = 0.12);   // indices into pt.peaks

@@ -266,6 +266,7 @@ MainWindow::MainWindow() {
     connect(scanTabs_, &QTabBar::currentChanged, this, [this](int k) { if (k >= 0) scan_->setCurrentIndex(k); });
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     // Peaks table and plot point at each other: a row marks its peak; a click near a peak picks its row
+    peaks_->setSelectionMode(QAbstractItemView::SingleSelection);
     connect(peaks_, &QTableWidget::itemSelectionChanged, this, [this] {
         const int k = scan_->currentIndex(), row = peaks_->selectionModel()->hasSelection() ? peaks_->currentRow() : -1;
         if (k < 0 || k >= results_.size() || row < 0 || row >= results_[k].pt.peaks.size() || !peaks_->item(row, 0)) {
@@ -419,7 +420,7 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
         newPaths << p;
         newScans << s;
     }
-    if (!add && !newScans.isEmpty()) paths_.clear(), scans_.clear();   // Open starts afresh; Add scans to compare keeps them
+    if (!add && !newScans.isEmpty()) paths_.clear(), scans_.clear(), plotted_.clear();   // Open starts afresh; Add scans to compare keeps them
     const int before = scans_.size();
     paths_ += newPaths;
     scans_ += newScans;
@@ -433,6 +434,7 @@ void MainWindow::openExample() {
         paths_ << QStringLiteral("example");
         scans_ << xrd::demoScan();
     }
+    selectAfter_ = int(paths_.indexOf(QStringLiteral("example")));   // show it
     analyse();
 }
 
@@ -517,7 +519,9 @@ void MainWindow::plotScan(const xrd::Result &r) {
         double top = 0;
         for (int i = 0; i < s.tth.size(); ++i)
             if (std::abs(s.tth[i] - p.tth) <= half) top = std::max(top, s.counts[i]);
-        Plot::Series &t = ticks[owner[k] < 0 ? shown.size() : owner[k]];
+        const int cls = k < r.peakClass.size() ? r.peakClass[k] : xrd::Result::Unexplained;
+        const bool explained = cls == xrd::Result::ByPhase || cls == xrd::Result::ByPossible;
+        Plot::Series &t = ticks[owner[k] < 0 || !explained ? shown.size() : owner[k]];
         t.pts << QPointF(p.tth, top + lift) << QPointF(p.tth, top + lift + len) << QPointF(NAN, NAN);
     }
     ser << data << bg;
@@ -529,15 +533,14 @@ void MainWindow::plotScan(const xrd::Result &r) {
         t.label = q < shown.size() ? QString() : QStringLiteral("Peak not explained");
         ser << t;
     }
-    const double band = 0.12 * ymax;
-    for (int q = 0; q < shown.size(); ++q) {
+    for (int q = 0; q < shown.size(); ++q) {   // each phase's lines in its own band under the pattern (fixed height, not zoomed)
         const xrd::Match &m = *shown[q];
         Plot::Series st;
-        const double base = -(q + 1) * band * 1.1;
+        st.band = q;
         for (const auto &x : m.refl) {
             if (x.intensity < 1) continue;
             const double t = x.tth + m.shift;
-            st.pts << QPointF(t, base) << QPointF(t, base + band * x.intensity / 100) << QPointF(NAN, NAN);
+            st.pts << QPointF(t, 0) << QPointF(t, x.intensity / 100) << QPointF(NAN, NAN);
         }
         st.color = th.series(2 + q % 6), st.line = true, st.markers = false;
         st.label = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());
@@ -566,13 +569,18 @@ void MainWindow::showScan(int k) {
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
-    if (!r.pt.peaks.isEmpty()) {   // how much of the pattern the phases found account for, and what is left
-        QStringList at;
-        for (int k = 0; k < r.pt.peaks.size(); ++k)
-            if (!r.confirmed.contains(k)) at << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
-        top += at.isEmpty() ? QStringLiteral("<b>Peaks explained</b> all %1<br>").arg(r.pt.peaks.size())
-                            : QStringLiteral("<b>Peaks explained</b> %1 of %2 · <span style='color:#d4a72c'>not: %3</span><br>")
-                                  .arg(r.pt.peaks.size() - at.size()).arg(r.pt.peaks.size()).arg(at.join(QStringLiteral(", ")));
+    if (!r.pt.peaks.isEmpty()) {   // what accounts for each peak (one classification: Summary, plot, Peaks, Compare)
+        QMap<int, QStringList> at;
+        for (int k = 0; k < r.pt.peaks.size() && k < r.peakClass.size(); ++k) at[r.peakClass[k]] << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
+        const int ok = int(at.value(xrd::Result::ByPhase).size());
+        QStringList rest;
+        if (at.contains(xrd::Result::ByPossible)) rest << QStringLiteral("possible phases only: ") + at[xrd::Result::ByPossible].join(QStringLiteral(", "));
+        if (at.contains(xrd::Result::TubeLine)) rest << QStringLiteral("tube lines: ") + at[xrd::Result::TubeLine].join(QStringLiteral(", "));
+        if (at.contains(xrd::Result::TooStrong)) rest << QStringLiteral("stronger than predicted: ") + at[xrd::Result::TooStrong].join(QStringLiteral(", "));
+        if (at.contains(xrd::Result::Unexplained)) rest << QStringLiteral("no phase: ") + at[xrd::Result::Unexplained].join(QStringLiteral(", "));
+        top += rest.isEmpty() ? QStringLiteral("<b>Peaks explained</b> all %1<br>").arg(r.pt.peaks.size())
+                              : QStringLiteral("<b>Peaks explained</b> %1 of %2 · <span style='color:#d4a72c'>%3</span><br>")
+                                    .arg(ok).arg(r.pt.peaks.size()).arg(rest.join(QStringLiteral("; ")));
     }
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
@@ -604,9 +612,11 @@ void MainWindow::showMode() {
             ser << s;
         }
         plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts (each scan scaled to 1, stacked)"));
-        plot_->resetView();
+        const QString key = QStringLiteral(":compare:") + paths_.join(QLatin1Char('|'));
+        if (plotted_ != key) plot_->resetView();   // the same scans: the zoom stays while another row or tab is picked
+        plotted_ = key;
         plot_->setMark(NAN, QString());   // a peak mark belongs to one scan
-        plotted_.clear();
+        peaks_->clearSelection();
         plot_->setSeries(ser);
     } else {
         plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
@@ -653,14 +663,19 @@ void MainWindow::fillPeaks(const xrd::Result &r) {
                 if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {   // "LiFePO₄ (olivine) 111, 201"
                     QStringList &w = who[m.peakOf[i]];
                     const QString hkl = QStringLiteral("%1%2%3").arg(m.refl[i].h).arg(m.refl[i].k).arg(m.refl[i].l);
-                    if (!w.isEmpty() && w.last().startsWith(m.cell.name + QLatin1Char(' '))) w.last() += QStringLiteral(", ") + hkl;
-                    else w << m.cell.name + QLatin1Char(' ') + hkl;
+                    const QString who0 = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());
+                    if (!w.isEmpty() && w.last().startsWith(who0 + QLatin1Char(' '))) w.last() += QStringLiteral(", ") + hkl;
+                    else w << who0 + QLatin1Char(' ') + hkl;
                 }
     peaks_->setRowCount(r.pt.peaks.size());
     for (int i = 0; i < r.pt.peaks.size(); ++i) {
         const auto &p = r.pt.peaks[i];
         const auto z = xrd::scherrer(p, r.pt.l1, o.instFwhm);
-        setRow(peaks_, i, {who[i].isEmpty() ? QStringLiteral("not explained") : who[i].join(QStringLiteral("; ")), f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
+        const int cls = i < r.peakClass.size() ? r.peakClass[i] : xrd::Result::Unexplained;
+        const QString what = cls == xrd::Result::TubeLine ? QStringLiteral("tube line")
+                           : who[i].isEmpty() ? QStringLiteral("not explained")
+                           : who[i].join(QStringLiteral("; ")) + (cls == xrd::Result::TooStrong ? QStringLiteral(" — stronger than predicted") : QString());
+        setRow(peaks_, i, {what, f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
                            f(p.height, 0), f(p.area, 0), std::isfinite(z.nm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.nm, 0) : QStringLiteral("–")});
     }
 }
@@ -727,8 +742,9 @@ void MainWindow::fillCompare() {
         QStringList present;
         for (const auto &m : results_[i].matches) if (m.verdict == xrd::Match::Present) present << m.cell.name;
         QStringList at;   // where, not how many
-        for (int k : results_[i].unexplained)
-            if (k >= 0 && k < results_[i].pt.peaks.size()) at << f(results_[i].pt.peaks[k].tth, 2) + QStringLiteral("°");
+        const auto &R = results_[i];
+        for (int k = 0; k < R.pt.peaks.size() && k < R.peakClass.size(); ++k)
+            if (R.peakClass[k] == xrd::Result::Unexplained || R.peakClass[k] == xrd::Result::TooStrong) at << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
         setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")),
                              at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "))});
     }

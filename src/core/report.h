@@ -34,6 +34,8 @@ struct Result {
     QVector<Finding> findings;
     double assigned = NAN;     // share of the crystalline peak intensity (Kα1 areas) on peaks the phases explain
     QVector<int> confirmed;    // peaks the phases found (Present) explain
+    enum PeakClass { ByPhase, ByPossible, TubeLine, TooStrong, Unexplained };
+    QVector<int> peakClass;    // per peak: what accounts for it (one classification for every view)
     double detect = NAN;       // the weakest peak that would be found, as a share of the strongest peak's height
     QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al (aluminium)")
     QString verdict() const;   // Not reportable / Usable, with care / Usable

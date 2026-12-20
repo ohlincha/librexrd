@@ -15,6 +15,8 @@
 
 Plot::Plot(QWidget *parent) : QWidget(parent) {
     setMouseTracking(true);
+    m_clickTimer.setSingleShot(true);
+    connect(&m_clickTimer, &QTimer::timeout, this, [this] { emit clicked(m_clickX); });
     setAutoFillBackground(false);
 }
 
@@ -68,6 +70,17 @@ QRectF Plot::area() const {
     const int right = m_rightLabel.isEmpty() ? 18 : m_rightMargin;
     return QRectF(m_leftMargin, 16, std::max(10, width() - m_leftMargin - right), std::max(10, height() - 62));
 }
+int Plot::bandCount() const {
+    int n = 0;
+    for (const Series &s : m_s) n = std::max(n, s.band + 1);
+    return n;
+}
+QRectF Plot::dataRect() const {   // the area less the strip of reference bands at its bottom (fixed pixels, never zoomed)
+    QRectF r = area();
+    const double strip = std::min(r.height() * 0.4, bandCount() * double(kBandPx));
+    r.setBottom(r.bottom() - strip);
+    return r;
+}
 
 void Plot::updateMargins() {
     // room for the widest tick label beside the rotated axis title (long labels, e.g. -0.040018, need more than 78 px);
@@ -98,6 +111,7 @@ void Plot::bounds() {
             if (!usable(p, s.rightAxis) || (m_xMax > 0 && p.x() > m_xMax)) continue;
             a = std::min(a, tx(p.x()));
             b = std::max(b, tx(p.x()));
+            if (s.band >= 0) continue;   // band series: x only
             double &lo = s.rightAxis ? rightLo : c;
             double &hi = s.rightAxis ? rightHi : d;
             lo = std::min(lo, tyAxis(p.y(), s.rightAxis));
@@ -204,7 +218,7 @@ double Plot::px(double x) const {
     return r.left() + (m_reverseX ? 1 - f : f) * r.width();
 }
 double Plot::py(double y, bool right) const {
-    const QRectF r = area();
+    const QRectF r = dataRect();
     const double lo = right ? m_right0 : m_y0, hi = right ? m_right1 : m_y1;
     return r.bottom() - (tyAxis(y, right) - lo) / (hi - lo) * r.height();
 }
@@ -334,7 +348,8 @@ void Plot::paintEvent(QPaintEvent *) {
         }
         for (const auto &[v, lab] : t) {
             const double f = (v - lo) / (hi - lo);
-            const double pos = horizontal ? r.left() + (m_reverseX ? 1 - f : f) * r.width() : r.bottom() - f * r.height();
+            const QRectF rd = dataRect();
+            const double pos = horizontal ? r.left() + (m_reverseX ? 1 - f : f) * r.width() : rd.bottom() - f * rd.height();
             p.setPen(QPen(grid, lab ? 1 : 0.5));
             if (horizontal) p.drawLine(QPointF(pos, r.top()), QPointF(pos, r.bottom()));
             else p.drawLine(QPointF(r.left(), pos), QPointF(r.right(), pos));
@@ -360,7 +375,7 @@ void Plot::paintEvent(QPaintEvent *) {
         if (m_logY && !m_rightLinear) ticks = logTicks(m_right0, m_right1);
         else for (double v : linTicks(m_right0, m_right1, 5, decimals)) ticks << qMakePair(v, true);
         for (const auto &[v, labelled] : ticks) {
-            const double y = r.bottom() - (v - m_right0) / (m_right1 - m_right0) * r.height();
+            const double y = dataRect().bottom() - (v - m_right0) / (m_right1 - m_right0) * dataRect().height();
             p.drawLine(QPointF(r.right(), y), QPointF(r.right() + 4, y));
             if (labelled)
                 p.drawText(QRectF(r.right() + 7, y - 9, std::max(53.0, width() - r.right() - 37), 18), Qt::AlignLeft | Qt::AlignVCenter,
@@ -393,7 +408,23 @@ void Plot::paintEvent(QPaintEvent *) {
     }
     p.setClipRect(r.adjusted(-5, -5, 5, 5));
     const QColor bad(200, 30, 30);
+    const QRectF rdat = dataRect();
+    const double bandH = bandCount() ? (r.bottom() - rdat.bottom()) / bandCount() : 0;
     for (const Series &s : m_s) {
+        if (s.band >= 0) {   // reference sticks: y 0..1 of the band's height, band 0 at the top of the strip
+            const double b0 = rdat.bottom() + (s.band + 1) * bandH - 2, h = bandH - 5;
+            QPainterPath path;
+            bool started = false;
+            for (const QPointF &q : s.pts) {
+                if (!std::isfinite(q.x()) || !std::isfinite(q.y())) { started = false; continue; }
+                const QPointF z(px(q.x()), b0 - std::clamp(q.y(), 0.0, 1.0) * h);
+                if (!started) path.moveTo(z), started = true;
+                else path.lineTo(z);
+            }
+            p.setPen(QPen(s.color, 2));
+            p.drawPath(path);
+            continue;
+        }
         if (s.line && s.pts.size() > 1) {
             QPainterPath path;
             bool started = false;
@@ -507,9 +538,10 @@ void Plot::paintEvent(QPaintEvent *) {
     QPointF lo(r.left(), r.top());   // the legend's top left, less the inner margin
     if (lw > 0) {
         const QSizeF size(lw - 6, 8 + 22 * rows);
-        const QPointF corners[4] = {r.topLeft(), QPointF(r.right() - size.width(), r.top()),
-                                    QPointF(r.left(), r.bottom() - size.height()),
-                                    QPointF(r.right() - size.width(), r.bottom() - size.height())};
+        const QRectF rl = dataRect();   // never over the reference bands
+        const QPointF corners[4] = {rl.topLeft(), QPointF(rl.right() - size.width(), rl.top()),
+                                    QPointF(rl.left(), rl.bottom() - size.height()),
+                                    QPointF(rl.right() - size.width(), rl.bottom() - size.height())};
         int bestHits = -1;
         for (const QPointF &c : corners) {
             const QRectF box(c, size);
@@ -633,7 +665,7 @@ void Plot::mouseMoveEvent(QMouseEvent *e) {
         if (!delta.isNull()) {
             anchorView();
             auto &view = *m_view;
-            const double y = m_freeZoom ? delta.y() / r.height() : 0.0;   // spectra: sideways only, the baseline stays
+            const double y = m_freeZoom ? delta.y() / dataRect().height() : 0.0;   // spectra: sideways only, the baseline stays
             view.primary.translate((m_reverseX ? 1 : -1) * delta.x() * view.primary.width() / r.width(), y * view.primary.height());
             const double rightShift = y * (view.rightHi - view.rightLo);
             view.rightLo += rightShift;
@@ -668,12 +700,19 @@ void Plot::wheelEvent(QWheelEvent *e) {
         const double fxp = (e->position().x() - r.left()) / r.width();
         const double x = m_reverseX ? 1 - fxp : fxp;
         if (heightOnly) {
-            const double zero = m_belowShare > 0 ? 0.0 : m_baseY, hi = zero + (p.bottom() - zero) * factor;
-            view.primary = QRectF(QPointF(p.left(), bottomFor(hi)), QPointF(p.right(), hi));
+            const double zero = m_belowShare > 0 ? 0.0 : m_baseY;
+            if (p.bottom() > zero) {   // only above the baseline (not after a free zoom below it)
+                const double hi = zero + (p.bottom() - zero) * factor;
+                if (std::isfinite(hi) && hi > zero) view.primary = QRectF(QPointF(p.left(), bottomFor(hi)), QPointF(p.right(), hi));
+            } else {
+                fitHeight(view);
+            }
         } else {
             const double width = p.width() * factor;
-            view.primary = QRectF(QPointF(p.x() + x * (p.width() - width), p.top()), QSizeF(width, p.height()));
-            fitHeight(view);
+            if (std::isfinite(width) && width > 0) {
+                view.primary = QRectF(QPointF(p.x() + x * (p.width() - width), p.top()), QSizeF(width, p.height()));
+                fitHeight(view);
+            }
         }
         e->accept();
         update();
@@ -685,7 +724,7 @@ void Plot::wheelEvent(QWheelEvent *e) {
     const double rightSpan = view.rightHi - view.rightLo, rightHeight = rightSpan * fy;
     const double fxp = (e->position().x() - r.left()) / r.width();
     const double x = m_reverseX ? 1 - fxp : fxp;
-    const double y = (r.bottom() - e->position().y()) / r.height();
+    const double y = std::clamp((dataRect().bottom() - e->position().y()) / dataRect().height(), 0.0, 1.0);
     const QRectF next(p.x() + x * (p.width() - width), p.y() + y * (p.height() - height), width, height);
     const double rightLo = view.rightLo + y * (rightSpan - rightHeight), rightHi = rightLo + rightHeight;
     if (std::isfinite(next.right()) && std::isfinite(next.bottom()) && std::isfinite(rightHi) &&
@@ -743,14 +782,15 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
                 const double f = (x - r.left()) / r.width();
                 return v.primary.left() + (m_reverseX ? 1 - f : f) * v.primary.width();
             };
-            auto ky = [&](double y) { return (r.bottom() - y) / r.height(); };
+            const QRectF rd = dataRect();
+            auto ky = [&](double y) { return std::max(0.0, (rd.bottom() - y) / rd.height()); };
             const double rs = v.rightHi - v.rightLo;
             const double y0 = v.primary.top() + ky(b.bottom()) * v.primary.height(), y1 = v.primary.top() + ky(b.top()) * v.primary.height();
             if (m_freeZoom || (e->modifiers() & Qt::ControlModifier))
                 v = {QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), y0), QPointF(std::max(ax(b.left()), ax(b.right())), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
             else   // the box's x range, from the baseline up to the box's top
-            {
-                const double zero = m_belowShare > 0 ? 0.0 : m_baseY, hi = std::max(y1, zero + 1e-9);
+            if (y1 > (m_belowShare > 0 ? 0.0 : m_baseY)) {   // a box wholly under the baseline zooms nothing
+                const double zero = m_belowShare > 0 ? 0.0 : m_baseY, hi = y1;
                 v.primary = QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), bottomFor(hi)), QPointF(std::max(ax(b.left()), ax(b.right())), hi));
             }
         }
@@ -764,7 +804,8 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
             const QRectF r = area();
             const double f = (e->position().x() - r.left()) / r.width();
             const double x = m_x0 + (m_reverseX ? 1 - f : f) * (m_x1 - m_x0);
-            emit clicked(m_logX ? std::pow(10.0, x) : x);
+            m_clickX = m_logX ? std::pow(10.0, x) : x;   // sent once no double-click follows (a double-click resets the zoom only)
+            m_clickTimer.start(QApplication::doubleClickInterval());
         }
     } else {
         QWidget::mouseReleaseEvent(e);
@@ -772,6 +813,7 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
 }
 
 void Plot::mouseDoubleClickEvent(QMouseEvent *e) {
+    m_clickTimer.stop();
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) resetView();
     else QWidget::mouseDoubleClickEvent(e);
 }

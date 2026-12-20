@@ -859,7 +859,8 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             }
             for (auto it = onPeak.cbegin(); it != onPeak.cend(); ++it) {
                 const int k = it.key();
-                if (it.value() >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20 && !claim[k].contains(j)) claim[k] << j;
+                if (it.value() >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20 && !claim[k].contains(j)
+                    && explainedBy(pt, m).contains(k)) claim[k] << j;   // and its intensity fits the phase
             }
         }
         for (auto it = claim.cbegin(); it != claim.cend(); ++it) {
@@ -926,22 +927,40 @@ QVector<int> strongerThanPredicted(const Pattern &pt, const QVector<Match> &ms) 
     return out;
 }
 
-QVector<int> explainedBy(const Pattern &pt, const Match &m) {
-    // the phase's scale: median of observed area / calculated intensity over its lines; a peak is explained when it
-    // is no more than 3× what the phase predicts there (texture changes intensities, but not by that much as a rule)
+QVector<int> explainedBy(const Pattern &pt, const Match &m, const QSet<int> &shared) {
+    // the phase's scale: median of observed area / calculated intensity over its own lines (not those other phases share);
+    // a peak is explained when it is no more than 3× what the phase predicts there. A non-cubic phase's 00l lines take
+    // their own scale, as in judge() (plates lying flat); a cubic textured family its own (texScale)
+    const bool cubic = m.cell.system == QLatin1String("cubic");
     QMap<int, double> calc;
+    QMap<int, bool> basal;
     for (int i = 0; i < m.refl.size(); ++i)
-        if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) calc[m.peakOf[i]] += m.refl[i].intensity;
-    QVector<double> ratio;
-    for (auto it = calc.cbegin(); it != calc.cend(); ++it)
-        if (pt.peaks[it.key()].area > 0 && !m.texPeaks.contains(it.key())) ratio << pt.peaks[it.key()].area / it.value();
+        if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {
+            const int k = m.peakOf[i];
+            calc[k] += m.refl[i].intensity;
+            const bool b = !cubic && m.refl[i].h == 0 && m.refl[i].k == 0 && m.refl[i].l != 0;
+            basal[k] = (basal.contains(k) ? basal[k] : true) && b;
+        }
+    auto median = [](QVector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v.isEmpty() ? NAN : v.size() % 2 ? v[v.size() / 2] : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2;
+    };
+    QVector<double> r0, r1, all;   // r1: 00l lines (non-cubic)
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it) {
+        if (!(pt.peaks[it.key()].area > 0) || m.texPeaks.contains(it.key())) continue;
+        const double v = pt.peaks[it.key()].area / it.value();
+        all << v;
+        if (shared.contains(it.key())) continue;
+        (basal.value(it.key()) ? r1 : r0) << v;
+    }
     QVector<int> out;
-    if (ratio.isEmpty()) return out;
-    std::sort(ratio.begin(), ratio.end());
-    const double scale = m.texFamily && m.texBase > 0 ? m.texBase   // the scale judge() found on the non-family lines
-        : ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
-    for (auto it = calc.cbegin(); it != calc.cend(); ++it)   // the textured family on its own scale
-        if (pt.peaks[it.key()].area <= 3 * scale * (m.texPeaks.contains(it.key()) ? m.texScale : 1.0) * it.value()) out << it.key();
+    if (all.isEmpty()) return out;
+    double s0 = m.texFamily && m.texBase > 0 ? m.texBase : median(r0.isEmpty() && r1.isEmpty() ? all : r0.isEmpty() ? r1 : r0);
+    const double s1 = r1.isEmpty() ? s0 : median(r1);
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it) {
+        const double sc = m.texPeaks.contains(it.key()) ? s0 * m.texScale : basal.value(it.key()) ? s1 : s0;
+        if (pt.peaks[it.key()].area <= 3 * sc * it.value()) out << it.key();
+    }
     return out;
 }
 
