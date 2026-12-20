@@ -240,9 +240,47 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         if (m.verdict == Match::Present && std::isfinite(s.scherrerNm) && s.scherrerNm > 100)
             add(F, Finding::Note, name, QStringLiteral("Crystallites above ~100 nm: peak widths no longer measure size."), QStringLiteral("Report the size as > 100 nm."));
     }
-    if (!notNeeded.isEmpty())
-        add(F, Finding::Note, QStringLiteral("phases"), QStringLiteral("Not needed to explain the pattern: %1 (their lines coincide with those of the phases found).").arg(notNeeded.join(QStringLiteral(", "))),
-            QStringLiteral("Do not report them from this scan."));
+    for (const Match &m : r.matches)
+        if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) r.hidden << QStringLiteral("%1 under %2").arg(m.cell.name, m.twinOf);
+    if (!r.hidden.isEmpty())
+        add(F, Finding::Note, QStringLiteral("phases"),
+            QStringLiteral("Could be present, hidden: %1. Their lines fall on the lines of a phase already found, so this scan can neither "
+                           "show nor rule them out.").arg(r.hidden.join(QStringLiteral("; "))),
+            QStringLiteral("Do not report them from this scan. To check: a scan without the other phase (e.g. scraped off the foil), "
+                           "a slower scan of the high-angle lines where they separate, or another technique (XPS, NMR)."));
+    {   // how much of the pattern is assigned, and how weak a phase could be and still be missed
+        double all = 0, ok = 0;
+        QSet<int> notOk(r.unexplained.cbegin(), r.unexplained.cend());
+        for (int k = 0; k < pt.peaks.size(); ++k)
+            if (pt.peaks[k].area > 0) { all += pt.peaks[k].area; if (!notOk.contains(k)) ok += pt.peaks[k].area; }
+        if (all > 0) r.assigned = ok / all;
+        const auto &y = pt.scan.counts;
+        double net = 0;
+        const double st = pt.scan.step();
+        for (int i = 0; i < y.size() && i < pt.bg.size(); ++i) net += (y[i] - pt.bg[i]) * st;   // signed: noise averages out
+        const double k2 = std::isfinite(pt.ratio) ? 1 + pt.ratio : 1;
+        (void)net, (void)k2;   // r.unfitted left out: 21-37 % even on a clean foil standard (background and tail shape), so not a measure of hidden phases
+        QVector<double> sig;
+        double top = 0;
+        for (const Peak &q : pt.peaks) {
+            if (q.snr > 0 && q.height > 0) sig << q.height / q.snr;
+            top = std::max(top, q.height);
+        }
+        if (!sig.isEmpty() && top > 0) {
+            std::sort(sig.begin(), sig.end());
+            r.detect = PeakOptions().minSnr * sig[sig.size() / 2] / top;
+        }
+        if (std::isfinite(r.assigned))
+            add(F, Finding::Note, QStringLiteral("assigned"),
+                QStringLiteral("%1 % of the peak intensity is on peaks the phases explain.%2 A phase whose strongest line is under ~%3 % of "
+                               "the strongest peak would not show, and lines under other phases' peaks are not seen.")
+                    .arg(100 * r.assigned, 0, 'f', 0)
+                    .arg(std::isfinite(r.unfitted) && r.unfitted > 0.1
+                             ? QStringLiteral(" %1 % of the signal above the background is outside the peaks (broad humps, peaks too small to fit).").arg(100 * r.unfitted, 0, 'f', 0)
+                             : QString())
+                    .arg(std::isfinite(r.detect) ? f(100 * r.detect, r.detect < 0.01 ? 1 : 0) : QStringLiteral("?")),
+                QStringLiteral("For minor phases: count longer (the limit falls with the square root of the time)."));
+    }
     if (!offsets.isEmpty())
         add(F, Finding::Warning, QStringLiteral("positions"), QStringLiteral("Lines offset from the reference: %1 (sample height or zero error; a foil sits at its own height).").arg(offsets.join(QStringLiteral(", "))),
             QStringLiteral("Check the sample height; for accurate cells add an internal standard (Si, LaB₆)."));

@@ -32,6 +32,10 @@ struct Result {
     QVector<int> unexplained, stronger;
     QStringList kbeta;         // unexplained peaks that are Kβ or W Lα lines of strong peaks, as text
     QVector<Finding> findings;
+    double assigned = NAN;     // share of the crystalline peak intensity (Kα1 areas) on peaks the phases explain
+    double unfitted = NAN;     // share of the net signal (data − background) outside the fitted peaks: humps, small peaks
+    double detect = NAN;       // the weakest peak that would be found, as a share of the strongest peak's height
+    QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al (aluminium)")
     QString verdict() const;   // Not reportable / Usable, with care / Usable
 };
 
