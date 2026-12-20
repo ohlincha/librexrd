@@ -166,7 +166,21 @@ void Plot::bounds() {
 void Plot::anchorView() {
     if (m_view) return;
     bounds();
+    m_baseY = m_y0;
     m_view = ViewBounds{QRectF(QPointF(m_x0, m_y0), QPointF(m_x1, m_y1)), m_right0, m_right1};
+}
+
+void Plot::fitHeight(ViewBounds &v) const {
+    double top = -INFINITY;
+    for (const Series &se : m_s) {
+        if (se.rightAxis) continue;
+        for (const QPointF &q : se.pts) {
+            const double x = tx(q.x()), y = ty(q.y());
+            if (std::isfinite(x) && std::isfinite(y) && x >= v.primary.left() && x <= v.primary.right()) top = std::max(top, y);
+        }
+    }
+    if (!(top > m_baseY)) return;
+    v.primary = QRectF(QPointF(v.primary.left(), m_baseY), QPointF(v.primary.right(), top + 0.06 * (top - m_baseY)));
 }
 
 void Plot::setYBand(bool on, double lo, double hi, const QString &tip) {
@@ -570,6 +584,18 @@ void Plot::paintEvent(QPaintEvent *) {
         p.drawText(m_resetRect, Qt::AlignCenter, t);
         p.setBrush(Qt::NoBrush);
     }
+    // the mouse over the plot: how to zoom, in one faint line at the bottom left
+    if (m_interactive && m_mouse.x() >= 0 && !m_s.isEmpty()) {
+        const QRectF r = area();
+        p.setFont(Theme::ui(10));
+        p.setPen(Theme::current().muted);
+        p.drawText(QRectF(r.left() + 8, r.bottom() - 24, r.width() - (m_resetRect.isNull() ? 16 : m_resetRect.width() + 24), 20),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(m_freeZoom ? QStringLiteral("Wheel: zoom · Shift+wheel: up-down only · right-drag: zoom to a box · drag: move · double-click: back")
+                                                         : QStringLiteral("Wheel: zoom in on a range · Shift+wheel: taller/shorter · right-drag: zoom to a box · "
+                                                                          "drag: move sideways · Ctrl: free zoom · double-click: back"),
+                                              Qt::ElideRight, int(r.width() - 140)));
+    }
 }
 
 void Plot::mouseMoveEvent(QMouseEvent *e) {
@@ -579,7 +605,7 @@ void Plot::mouseMoveEvent(QMouseEvent *e) {
         if (!delta.isNull()) {
             anchorView();
             auto &view = *m_view;
-            const double y = delta.y() / r.height();
+            const double y = m_freeZoom ? delta.y() / r.height() : 0.0;   // spectra: sideways only, the baseline stays
             view.primary.translate((m_reverseX ? 1 : -1) * delta.x() * view.primary.width() / r.width(), y * view.primary.height());
             const double rightShift = y * (view.rightHi - view.rightLo);
             view.rightLo += rightShift;
@@ -607,7 +633,24 @@ void Plot::wheelEvent(QWheelEvent *e) {
     const auto &p = view.primary;
     const double factor = std::pow(0.8, steps / 120.0);
     // Ctrl: the x axis only; Shift: the y axis only; neither: both
-    const bool onlyX = e->modifiers() & Qt::ControlModifier, onlyY = e->modifiers() & Qt::ShiftModifier;
+    const bool free = m_freeZoom || (e->modifiers() & Qt::ControlModifier);
+    if (!free) {   // spectra: the wheel picks the x range around the pointer and the height follows the data, baseline kept;
+                   // Shift: the height only, from the baseline up (small peaks)
+        const bool heightOnly = e->modifiers() & Qt::ShiftModifier;
+        const double fxp = (e->position().x() - r.left()) / r.width();
+        const double x = m_reverseX ? 1 - fxp : fxp;
+        if (heightOnly) {
+            view.primary = QRectF(QPointF(p.left(), m_baseY), QPointF(p.right(), m_baseY + (p.bottom() - m_baseY) * factor));
+        } else {
+            const double width = p.width() * factor;
+            view.primary = QRectF(QPointF(p.x() + x * (p.width() - width), p.top()), QSizeF(width, p.height()));
+            fitHeight(view);
+        }
+        e->accept();
+        update();
+        return;
+    }
+    const bool onlyX = false, onlyY = e->modifiers() & Qt::ShiftModifier;
     const double fx = onlyY ? 1 : factor, fy = onlyX ? 1 : factor;
     const double width = p.width() * fx, height = p.height() * fy;
     const double rightSpan = view.rightHi - view.rightLo, rightHeight = rightSpan * fy;
@@ -672,7 +715,10 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
             auto ky = [&](double y) { return (r.bottom() - y) / r.height(); };
             const double rs = v.rightHi - v.rightLo;
             const double y0 = v.primary.top() + ky(b.bottom()) * v.primary.height(), y1 = v.primary.top() + ky(b.top()) * v.primary.height();
-            v = {QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), y0), QPointF(std::max(ax(b.left()), ax(b.right())), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
+            if (m_freeZoom || (e->modifiers() & Qt::ControlModifier))
+                v = {QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), y0), QPointF(std::max(ax(b.left()), ax(b.right())), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
+            else   // the box's x range, from the baseline up to the box's top
+                v.primary = QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), m_baseY), QPointF(std::max(ax(b.left()), ax(b.right())), std::max(y1, m_baseY + 1e-9)));
         }
         update();
         return;
