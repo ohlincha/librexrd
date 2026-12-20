@@ -4,6 +4,8 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
+**Latest release: [0.1.0](https://github.com/ohlincha/librexrd/releases/latest)** (20 December 2026): first release.
+
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
 The screenshot shows the calculated example (Help ▸ Open example scan).
