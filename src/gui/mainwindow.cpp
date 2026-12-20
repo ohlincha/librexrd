@@ -11,6 +11,7 @@
 #include <QDialogButtonBox>
 #include <QDirIterator>
 #include <QRegularExpression>
+#include <QTabBar>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -128,6 +129,11 @@ MainWindow::MainWindow() {
     auto *centre = new QWidget(root);
     auto *cv = new QVBoxLayout(centre);
     cv->setContentsMargins(10, 10, 10, 10);
+    scanTabs_ = new QTabBar(centre);   // one tab per open scan: every scan in view, one click away
+    scanTabs_->setExpanding(false);
+    scanTabs_->setDocumentMode(true);
+    scanTabs_->setElideMode(Qt::ElideRight);
+    cv->addWidget(scanTabs_);
     plot_ = new Plot(centre);
     plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
     plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
@@ -156,10 +162,8 @@ MainWindow::MainWindow() {
     auto *rv = new QVBoxLayout(right);
     rv->setContentsMargins(16, 14, 16, 14);
     rv->setSpacing(6);
-    rv->addWidget(section(QStringLiteral("Scan"), right));
-    scan_ = new QComboBox(right);
-    scan_->setEnabled(false);
-    rv->addWidget(scan_);
+    scan_ = new QComboBox(right);   // the model behind the tabs (kept for the code that reads the picked scan)
+    scan_->setVisible(false);
     open_ = new QPushButton(QStringLiteral("Open scans…"), right);
     open_->setObjectName(QStringLiteral("measure"));
     rv->addWidget(open_);
@@ -248,6 +252,11 @@ MainWindow::MainWindow() {
     connect(clear_, &QPushButton::clicked, this, &MainWindow::clearAll);
     connect(again_, &QPushButton::clicked, this, &MainWindow::analyse);
     connect(scan_, &QComboBox::currentIndexChanged, this, &MainWindow::showScan);
+    connect(scan_, &QComboBox::currentIndexChanged, this, [this](int k) {
+        const QSignalBlocker b(scanTabs_);
+        scanTabs_->setCurrentIndex(k);
+    });
+    connect(scanTabs_, &QTabBar::currentChanged, this, [this](int k) { if (k >= 0) scan_->setCurrentIndex(k); });
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     connect(compare_, &QTableWidget::cellClicked, this, [this](int row, int) {   // a row picks that scan
         if (row >= 0 && row < scan_->count()) scan_->setCurrentIndex(row);
@@ -410,6 +419,13 @@ void MainWindow::analyse() {
         const QSignalBlocker b(scan_);
         scan_->clear();
         for (const auto &s : scans_) scan_->addItem(s.name);
+        const QSignalBlocker bt(scanTabs_);
+        while (scanTabs_->count()) scanTabs_->removeTab(0);
+        for (int i = 0; i < scans_.size(); ++i) {
+            const int t = scanTabs_->addTab(scans_[i].name);
+            scanTabs_->setTabToolTip(t, paths_.value(i));
+        }
+        scanTabs_->setVisible(!scans_.isEmpty());
         scan_->setEnabled(!scans_.isEmpty());
     }
     clear_->setEnabled(!scans_.isEmpty());

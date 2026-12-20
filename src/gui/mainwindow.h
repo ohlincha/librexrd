@@ -12,6 +12,7 @@ class QPushButton;
 class QStackedWidget;
 class QTableWidget;
 class QTextBrowser;
+class QTabBar;
 class QAction;
 
 class MainWindow : public QMainWindow {
@@ -27,6 +28,7 @@ protected:
     void changeEvent(QEvent *e) override;   // a new theme: rebuild the plot and tables in its colours
 
 private:
+    QTabBar *scanTabs_ = nullptr;
     int selectAfter_ = -1;   // the scan to show after opening (the first new one)
     void analyse();        // every open scan against the references in use
     void clearAll();
