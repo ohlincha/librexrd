@@ -85,7 +85,10 @@ private:
         double rightLo, rightHi;
     };
     void anchorView();
-    void fitHeight(ViewBounds &v) const;   // baseline kept: bottom at the whole view's, top over the data in the x range
+    void fitHeight(ViewBounds &v) const;
+    double bottomFor(double top) const;
+    double m_belowShare = 0;   // share of the whole view under zero (a band for reference sticks)
+    bool m_moved = false;      // the left button moved past the drag threshold   // baseline kept: bottom at the whole view's, top over the data in the x range
     bool m_freeZoom = false;   // false (spectra): the baseline stays, zoom picks the x range; Ctrl gives free zoom
     double m_baseY = 0;        // the whole view's bottom, kept while zoomed
     double m_markX = NAN;

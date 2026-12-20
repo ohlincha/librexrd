@@ -67,6 +67,7 @@ bool numeric(const QString &v) {   // "12", "-0.3", "≥ 59", "< 0.01 %", "12 of
 void setRow(QTableWidget *t, int r, const QStringList &v, const QColor &c = QColor()) {
     for (int j = 0; j < v.size(); ++j) {
         auto *it = new QTableWidgetItem(v[j]);
+        it->setToolTip(v[j]);
         if (j && numeric(v[j])) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         else it->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         if (r == 0 && t->horizontalHeaderItem(j)) t->horizontalHeaderItem(j)->setTextAlignment(it->textAlignment());
@@ -175,6 +176,7 @@ MainWindow::MainWindow() {
     for (int j = 0; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
     cells_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);   // the cell takes the room left
     compare_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    compare_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
     for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
@@ -264,7 +266,7 @@ MainWindow::MainWindow() {
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
     // Peaks table and plot point at each other: a row marks its peak; a click near a peak picks its row
     connect(peaks_, &QTableWidget::itemSelectionChanged, this, [this] {
-        const int k = scan_->currentIndex(), row = peaks_->currentRow();
+        const int k = scan_->currentIndex(), row = peaks_->selectionModel()->hasSelection() ? peaks_->currentRow() : -1;
         if (k < 0 || k >= results_.size() || row < 0 || row >= results_[k].pt.peaks.size() || !peaks_->item(row, 0)) {
             plot_->setMark(NAN, QString());
             return;
@@ -403,20 +405,23 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
         QDirIterator it(p, {"*.brml", "*.raw", "*.xrdml", "*.xy", "*.xye", "*.csv", "*.txt", "*.dat"}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) files << it.next();
     }
-    QStringList bad;
-    if (!add && !files.isEmpty()) paths_.clear(), scans_.clear();   // Open starts afresh; Add scans to compare keeps them
-    const int before = scans_.size();
-    for (const QString &p : files) {
-        if (paths_.contains(p)) continue;
+    QStringList bad, newPaths;
+    QVector<xrd::Scan> newScans;
+    for (const QString &p : files) {   // read first: a file that cannot be read never clears what is open
+        if ((add && paths_.contains(p)) || newPaths.contains(p)) continue;
         xrd::Scan s;
         QString e;
         if (!xrd::readScan(p, &s, &e)) {
             bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
             continue;
         }
-        paths_ << p;
-        scans_ << s;
+        newPaths << p;
+        newScans << s;
     }
+    if (!add && !newScans.isEmpty()) paths_.clear(), scans_.clear();   // Open starts afresh; Add scans to compare keeps them
+    const int before = scans_.size();
+    paths_ += newPaths;
+    scans_ += newScans;
     selectAfter_ = scans_.size() > before ? before : -1;   // show what was just opened
     analyse();
     if (!bad.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · not read: ") + bad.join(QStringLiteral("; ")));
@@ -463,11 +468,19 @@ void MainWindow::analyse() {
     int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
     if (selectAfter_ >= 0 && selectAfter_ < scans_.size()) k = selectAfter_;
     selectAfter_ = -1;
-    scan_->setCurrentIndex(k);
+    {
+        const QSignalBlocker b(scan_);
+        scan_->setCurrentIndex(k);
+    }
+    {
+        const QSignalBlocker b(scanTabs_);
+        scanTabs_->setCurrentIndex(k);
+    }
     showScan(k);
 }
 
 void MainWindow::clearAll() {
+    plotted_.clear();
     paths_.clear();
     scans_.clear();
     results_.clear();
@@ -529,7 +542,8 @@ void MainWindow::plotScan(const xrd::Result &r) {
         st.label = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());
         ser << st;
     }
-    plot_->resetView();
+    if (plotted_ != r.pt.scan.path) plot_->resetView();   // another scan: the whole of it; the same scan in another mode keeps the zoom
+    plotted_ = r.pt.scan.path;
     plot_->setSeries(ser);
 }
 
@@ -551,9 +565,10 @@ void MainWindow::showScan(int k) {
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
-    if (!r.pt.peaks.isEmpty()) {   // how much of the pattern the phases account for, and what is left
+    if (!r.pt.peaks.isEmpty()) {   // how much of the pattern the phases found account for, and what is left
         QStringList at;
-        for (int k : r.unexplained) if (k >= 0 && k < r.pt.peaks.size()) at << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
+        for (int k = 0; k < r.pt.peaks.size(); ++k)
+            if (!r.confirmed.contains(k)) at << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
         top += at.isEmpty() ? QStringLiteral("<b>Peaks explained</b> all %1<br>").arg(r.pt.peaks.size())
                             : QStringLiteral("<b>Peaks explained</b> %1 of %2 · <span style='color:#d4a72c'>not: %3</span><br>")
                                   .arg(r.pt.peaks.size() - at.size()).arg(r.pt.peaks.size()).arg(at.join(QStringLiteral(", ")));
@@ -589,6 +604,8 @@ void MainWindow::showMode() {
         }
         plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts (each scan scaled to 1, stacked)"));
         plot_->resetView();
+        plot_->setMark(NAN, QString());   // a peak mark belongs to one scan
+        plotted_.clear();
         plot_->setSeries(ser);
     } else {
         plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
@@ -701,6 +718,8 @@ void MainWindow::fillCompare() {
         setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")),
                              at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "))});
     }
+    compare_->resizeColumnToContents(3);
+    compare_->setColumnWidth(3, std::min(compare_->columnWidth(3), 260));   // long lists: the rest on hover
     if (scan_->currentIndex() >= 0 && scan_->currentIndex() < compare_->rowCount()) {   // the picked scan's row stays marked
         const QSignalBlocker b(compare_);
         compare_->selectRow(scan_->currentIndex());

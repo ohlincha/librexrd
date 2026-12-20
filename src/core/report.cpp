@@ -22,8 +22,8 @@ QString Result::verdict() const {
 
 namespace {
 // a phase found: why some of its lines are not seen, and which lines are clearly stronger or weaker than in a powder
-void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVector<Finding> &F) {
-    auto hklOf = [](const Reflection &r) { return QStringLiteral("%1%2%3").arg(std::abs(r.h)).arg(std::abs(r.k)).arg(std::abs(r.l)); };
+void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVector<Finding> &F, const QSet<int> &others) {   // others: peaks other phases found share
+    auto hklOf = [](const Reflection &r) { return QStringLiteral("%1%2%3").arg(r.h).arg(r.k).arg(r.l); };
     auto addF = [&](const QString &what, const QString &todo) { F.append(Finding{Finding::Note, name, what, todo}); };
     QStringList missing;
     double weakest = 0;   // the strongest of the lines not seen, % of the phase's strongest
@@ -42,30 +42,32 @@ void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVecto
         } else {
             (basal ? basalFound : otherFound)++;
             calc[k] += r.intensity;
-            if (!hklAt.contains(k)) hklAt[k] = hklOf(r);
+            hklAt[k] = hklAt.contains(k) ? hklAt[k] + QStringLiteral("+") + hklOf(r) : hklOf(r);   // every line on that peak
         }
     }
     const int notSeen = std::max(0, m.lines - m.found);
     const bool cubic = m.cell.system == QLatin1String("cubic");
-    if (notSeen > 0 && !cubic && basalFound >= 1 && otherFound <= 1 && otherMissing > 0)
-        addF(QStringLiteral("Only its 00l lines are clear (%1 of %2 lines seen; not seen: %3). The crystals lie flat in the sample (flakes or "
-                            "plates), which strengthens the 00l lines and weakens the others: normal for graphite and layered materials in an "
-                            "electrode or a pressed sample.").arg(m.found).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", "))),
+    const bool layered = m.cell.system == QLatin1String("hexagonal") || m.cell.system == QLatin1String("trigonal")
+        || m.cell.system == QLatin1String("tetragonal") || m.cell.system == QLatin1String("monoclinic");
+    if (notSeen > 0 && layered && basalFound >= 2 && otherFound <= 1 && otherMissing >= 2)
+        addF(QStringLiteral("Mostly its 00l lines are seen (%1 of %2 lines seen; not seen: %3). This fits crystals lying flat in the sample "
+                            "(flakes or plates), which strengthens the 00l lines and weakens the others, as is usual for graphite and "
+                            "layered materials in an electrode or a pressed sample.").arg(m.found).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", "))),
              QStringLiteral("Nothing to do for an electrode. For a powder, grind finer and side-load to see the other lines."));
     else if (notSeen > 0 && weakest <= 15)
-        addF(QStringLiteral("%1 of its %2 lines not seen (%3): all weak (at most %4 % of its strongest line), lost in the noise.")
+        addF(QStringLiteral("%1 of its %2 lines not seen (%3): all weak (at most %4 % of its strongest line), probably too weak to show.")
                  .arg(notSeen).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", "))).arg(weakest, 0, 'f', 0),
              QStringLiteral("Nothing to do; a longer scan would show them."));
     // intensities: each line against the phase's own scale (median observed/calculated); over 2× off is named
     QVector<double> ratio;
     for (auto it = calc.cbegin(); it != calc.cend(); ++it)
-        if (pt.peaks[it.key()].area > 0 && !m.texPeaks.contains(it.key())) ratio << pt.peaks[it.key()].area / it.value();
+        if (pt.peaks[it.key()].area > 0 && !m.texPeaks.contains(it.key()) && !others.contains(it.key())) ratio << pt.peaks[it.key()].area / it.value();
     if (ratio.size() < 3) return;
     std::sort(ratio.begin(), ratio.end());
     const double scale = ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
     QStringList off;
     for (auto it = calc.cbegin(); it != calc.cend(); ++it) {
-        if (m.texPeaks.contains(it.key()) || !(pt.peaks[it.key()].area > 0)) continue;
+        if (m.texPeaks.contains(it.key()) || others.contains(it.key()) || !(pt.peaks[it.key()].area > 0)) continue;
         const double x = pt.peaks[it.key()].area / it.value() / scale;
         if (x >= 2 || x <= 0.5)
             off << QStringLiteral("%1 %2× %3").arg(hklAt[it.key()]).arg(x >= 1 ? x : 1 / x, 0, 'f', 1)
@@ -182,6 +184,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         }
     }
     r.unexplained = unexplainedPeaks(pt, r.matches);
+    const QVector<int> beforeTube = r.unexplained;
     r.stronger = strongerThanPredicted(pt, r.matches);
 
     // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å). Such a line comes
@@ -228,7 +231,13 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled foil or sheet "
                                                            "gives (a current collector, a disc or a spacer), or with another phase on those lines.").arg(m.textured),
                     QStringLiteral("Expected for foil; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
-            explainPhase(pt, m, name, F);
+            {
+                QSet<int> others;
+                for (const Match &o2 : r.matches)
+                    if (&o2 != &m && o2.verdict == Match::Present && o2.twinOf.isEmpty())
+                        for (int q = 0; q < o2.refl.size(); ++q) if (o2.peakOf.value(q, -1) >= 0 && o2.refl[q].intensity >= 2) others << o2.peakOf[q];
+                explainPhase(pt, m, name, F, others);
+            }
         } else if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) {
             notNeeded << name;
             continue;
@@ -248,38 +257,51 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                            "show nor rule them out.").arg(r.hidden.join(QStringLiteral("; "))),
             QStringLiteral("Do not report them from this scan. To check: a scan without the other phase (e.g. scraped off the foil), "
                            "a slower scan of the high-angle lines where they separate, or another technique (XPS, NMR)."));
-    {   // how much of the pattern is assigned, and how weak a phase could be and still be missed
-        double all = 0, ok = 0;
-        QSet<int> notOk(r.unexplained.cbegin(), r.unexplained.cend());
-        for (int k = 0; k < pt.peaks.size(); ++k)
-            if (pt.peaks[k].area > 0) { all += pt.peaks[k].area; if (!notOk.contains(k)) ok += pt.peaks[k].area; }
-        if (all > 0) r.assigned = ok / all;
-        const auto &y = pt.scan.counts;
-        double net = 0;
-        const double st = pt.scan.step();
-        for (int i = 0; i < y.size() && i < pt.bg.size(); ++i) net += (y[i] - pt.bg[i]) * st;   // signed: noise averages out
-        const double k2 = std::isfinite(pt.ratio) ? 1 + pt.ratio : 1;
-        (void)net, (void)k2;   // r.unfitted left out: 21-37 % even on a clean foil standard (background and tail shape), so not a measure of hidden phases
-        QVector<double> sig;
+    {   // how much of the pattern is assigned: by phases found (Present), only by possible ones, tube lines, the rest
+        QSet<int> conf, tent;
+        for (const Match &m : r.matches) {
+            if (!m.twinOf.isEmpty()) continue;
+            if (m.verdict == Match::Present) for (int k : explainedBy(pt, m)) conf << k;
+        }
+        for (const Match &m : r.matches)
+            if (m.twinOf.isEmpty() && m.verdict == Match::Possible) for (int k : explainedBy(pt, m)) if (!conf.contains(k)) tent << k;
+        QSet<int> tube;
+        for (int k : beforeTube) if (!r.unexplained.contains(k)) tube << k;
+        double all = 0, a = 0, t = 0, u = 0;
+        for (int k = 0; k < pt.peaks.size(); ++k) {
+            const double A = pt.peaks[k].area;
+            if (!(A > 0)) continue;
+            all += A;
+            if (conf.contains(k)) a += A, r.confirmed << k;
+            else if (tent.contains(k)) t += A;
+            else if (tube.contains(k)) u += A;
+        }
+        if (all > 0) r.assigned = a / all;
+        // the smallest isolated peak the search would find: minSnr × the counting noise of the background
+        QVector<double> b = pt.bg;
+        std::sort(b.begin(), b.end());
+        const double bgMed = b.isEmpty() ? NAN : b[b.size() / 2];
+        double sigma = NAN;
+        if (bgMed > 0 && !pt.scan.countsPerSecond) sigma = std::sqrt(bgMed);
+        else if (bgMed > 0 && pt.scan.timePerStep > 0) sigma = std::sqrt(bgMed / pt.scan.timePerStep);
         double top = 0;
-        for (const Peak &q : pt.peaks) {
-            if (q.snr > 0 && q.height > 0) sig << q.height / q.snr;
-            top = std::max(top, q.height);
-        }
-        if (!sig.isEmpty() && top > 0) {
-            std::sort(sig.begin(), sig.end());
-            r.detect = PeakOptions().minSnr * sig[sig.size() / 2] / top;
-        }
-        if (std::isfinite(r.assigned))
+        for (const Peak &q : pt.peaks) top = std::max(top, q.height);
+        if (sigma > 0 && top > 0) r.detect = o.minSnr * sigma / top;
+        if (std::isfinite(r.assigned)) {
+            QString extra;
+            if (t > 0) extra += QStringLiteral(" %1 % only by possible phases.").arg(100 * t / all, 0, 'f', 0);
+            if (u > 0) extra += QStringLiteral(" %1 % tube lines.").arg(100 * u / all, 0, 'f', 0);
+            const double rest = 1 - r.assigned - (t + u) / all;
+            if (rest > 0.005) extra += QStringLiteral(" %1 % not explained, or stronger than the phases predict.").arg(100 * rest, 0, 'f', 0);
             add(F, Finding::Note, QStringLiteral("assigned"),
-                QStringLiteral("%1 % of the peak intensity is on peaks the phases explain.%2 A phase whose strongest line is under ~%3 % of "
-                               "the strongest peak would not show, and lines under other phases' peaks are not seen.")
-                    .arg(100 * r.assigned, 0, 'f', 0)
-                    .arg(std::isfinite(r.unfitted) && r.unfitted > 0.1
-                             ? QStringLiteral(" %1 % of the signal above the background is outside the peaks (broad humps, peaks too small to fit).").arg(100 * r.unfitted, 0, 'f', 0)
-                             : QString())
-                    .arg(std::isfinite(r.detect) ? f(100 * r.detect, r.detect < 0.01 ? 1 : 0) : QStringLiteral("?")),
-                QStringLiteral("For minor phases: count longer (the limit falls with the square root of the time)."));
+                QStringLiteral("%1 % of the peak intensity is explained by the phases found.%2%3 Weaker phases, and lines under other "
+                               "phases' peaks, cannot be seen.")
+                    .arg(100 * r.assigned, 0, 'f', 0).arg(extra)
+                    .arg(std::isfinite(r.detect) ? QStringLiteral(" An isolated peak under about %1 % of the strongest peak's height would not be found.")
+                                                       .arg(f(100 * r.detect, r.detect < 0.01 ? 1 : 0))
+                                                 : QString()),
+                QStringLiteral("To see minor phases: count longer (the limit falls with the square root of the counting time)."));
+        }
     }
     if (!offsets.isEmpty())
         add(F, Finding::Warning, QStringLiteral("positions"), QStringLiteral("Lines offset from the reference: %1 (sample height or zero error; a foil sits at its own height).").arg(offsets.join(QStringLiteral(", "))),

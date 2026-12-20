@@ -847,8 +847,16 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             const Match &m = out[j];
             if (m.verdict != Match::Possible || m.found < 3 || m.score < 0.6 || m.chance >= 0.05) continue;
             if (m.peaksHit < 2 || m.consistent < 0.6 * m.peaksHit) continue;
-            QMap<int, double> onPeak;   // calculated intensity per measured peak: inequivalent lines at one spacing count together
-            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf[i] >= 0) onPeak[m.peakOf[i]] += m.refl[i].intensity;
+            // the strongest calculated line: inequivalent reflections at one spacing (same d) count together, but
+            // different lines that merely fall on one measured peak do not
+            QMap<int, double> onPeak;
+            for (int i = 0; i < m.refl.size(); ++i) {
+                if (m.peakOf[i] < 0) continue;
+                double same = 0;
+                for (int q = 0; q < m.refl.size(); ++q)
+                    if (std::abs(m.refl[q].d - m.refl[i].d) < 1e-4 * m.refl[i].d) same += m.refl[q].intensity;
+                onPeak[m.peakOf[i]] = std::max(onPeak.value(m.peakOf[i]), same);
+            }
             for (auto it = onPeak.cbegin(); it != onPeak.cend(); ++it) {
                 const int k = it.key();
                 if (it.value() >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20 && !claim[k].contains(j)) claim[k] << j;

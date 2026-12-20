@@ -168,20 +168,29 @@ void Plot::anchorView() {
     if (m_view) return;
     bounds();
     m_baseY = m_y0;
+    m_belowShare = m_y1 > m_y0 && m_y0 < 0 ? -m_y0 / (m_y1 - m_y0) : 0;   // the band under zero (reference sticks) keeps its share
     m_view = ViewBounds{QRectF(QPointF(m_x0, m_y0), QPointF(m_x1, m_y1)), m_right0, m_right1};
+}
+
+double Plot::bottomFor(double top) const {   // the view's bottom for a given top: the baseline, or zero with the band under it
+    if (!(m_belowShare > 0)) return m_baseY;
+    return -top * m_belowShare / (1 - m_belowShare);
 }
 
 void Plot::fitHeight(ViewBounds &v) const {
     double top = -INFINITY;
     for (const Series &se : m_s) {
-        if (se.rightAxis) continue;
+        if (se.rightAxis || se.markers || se.pts.size() < 50) continue;   // measured curves only: ticks and sticks are broken
+        if (std::any_of(se.pts.cbegin(), se.pts.cend(), [](const QPointF &q) { return !std::isfinite(q.y()); })) continue;   // (NaN-separated) lines
         for (const QPointF &q : se.pts) {
             const double x = tx(q.x()), y = ty(q.y());
             if (std::isfinite(x) && std::isfinite(y) && x >= v.primary.left() && x <= v.primary.right()) top = std::max(top, y);
         }
     }
-    if (!(top > m_baseY)) return;
-    v.primary = QRectF(QPointF(v.primary.left(), m_baseY), QPointF(v.primary.right(), top + 0.06 * (top - m_baseY)));
+    const double zero = m_belowShare > 0 ? 0.0 : m_baseY;
+    if (!(top > zero)) return;
+    const double hi = top + 0.06 * (top - zero);
+    v.primary = QRectF(QPointF(v.primary.left(), bottomFor(hi)), QPointF(v.primary.right(), hi));
 }
 
 void Plot::setYBand(bool on, double lo, double hi, const QString &tip) {
@@ -617,7 +626,8 @@ void Plot::paintEvent(QPaintEvent *) {
 }
 
 void Plot::mouseMoveEvent(QMouseEvent *e) {
-    if (m_dragging) {
+    if (m_dragging && !m_moved && QLineF(m_pressAt, e->position()).length() >= 4) m_moved = true;   // a drag once past 4 px
+    if (m_dragging && m_moved) {
         const QPointF delta = e->position() - m_mouse;
         const QRectF r = area();
         if (!delta.isNull()) {
@@ -658,7 +668,8 @@ void Plot::wheelEvent(QWheelEvent *e) {
         const double fxp = (e->position().x() - r.left()) / r.width();
         const double x = m_reverseX ? 1 - fxp : fxp;
         if (heightOnly) {
-            view.primary = QRectF(QPointF(p.left(), m_baseY), QPointF(p.right(), m_baseY + (p.bottom() - m_baseY) * factor));
+            const double zero = m_belowShare > 0 ? 0.0 : m_baseY, hi = zero + (p.bottom() - zero) * factor;
+            view.primary = QRectF(QPointF(p.left(), bottomFor(hi)), QPointF(p.right(), hi));
         } else {
             const double width = p.width() * factor;
             view.primary = QRectF(QPointF(p.x() + x * (p.width() - width), p.top()), QSizeF(width, p.height()));
@@ -710,6 +721,7 @@ void Plot::mousePressEvent(QMouseEvent *e) {
     }
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) {
         m_dragging = true;
+        m_moved = false;
         m_pressAt = e->position();
         m_mouse = e->position();
         setCursor(Qt::ClosedHandCursor);
@@ -737,7 +749,10 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
             if (m_freeZoom || (e->modifiers() & Qt::ControlModifier))
                 v = {QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), y0), QPointF(std::max(ax(b.left()), ax(b.right())), y1)), v.rightLo + ky(b.bottom()) * rs, v.rightLo + ky(b.top()) * rs};
             else   // the box's x range, from the baseline up to the box's top
-                v.primary = QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), m_baseY), QPointF(std::max(ax(b.left()), ax(b.right())), std::max(y1, m_baseY + 1e-9)));
+            {
+                const double zero = m_belowShare > 0 ? 0.0 : m_baseY, hi = std::max(y1, zero + 1e-9);
+                v.primary = QRectF(QPointF(std::min(ax(b.left()), ax(b.right())), bottomFor(hi)), QPointF(std::max(ax(b.left()), ax(b.right())), hi));
+            }
         }
         update();
         return;
@@ -745,7 +760,7 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
     if (m_dragging && e->button() == Qt::LeftButton) {
         m_dragging = false;
         unsetCursor();
-        if (QLineF(m_pressAt, e->position()).length() < 4) {   // a click, not a drag: report where
+        if (!m_moved) {   // a click, not a drag: report where
             const QRectF r = area();
             const double f = (e->position().x() - r.left()) / r.width();
             const double x = m_x0 + (m_reverseX ? 1 - f : f) * (m_x1 - m_x0);

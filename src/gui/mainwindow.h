@@ -29,6 +29,7 @@ protected:
 
 private:
     QTabBar *scanTabs_ = nullptr;
+    QString plotted_;   // the scan on the plot (its zoom is kept while it stays)
     int selectAfter_ = -1;   // the scan to show after opening (the first new one)
     void analyse();        // every open scan against the references in use
     void clearAll();
