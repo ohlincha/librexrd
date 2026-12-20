@@ -30,6 +30,7 @@
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QTextStream>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -211,8 +212,8 @@ MainWindow::MainWindow() {
     file->addSeparator();
     save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
     copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
-        xrd::Options o;
-        o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+        xrd::Options o;   // the width the results were computed with, not one typed since
+        o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
         QApplication::clipboard()->setText(xrd::reportText(results_, o));
     });
     file->addSeparator();
@@ -280,7 +281,7 @@ void MainWindow::loadReferences() {
         while (ownFile_.size() < own_.size()) ownFile_ << p;
     }
     refreshRefList();
-    if (!bad.isEmpty()) status_->setText(QStringLiteral("References not read: ") + bad.join(QStringLiteral(", ")));
+    refNote_ = bad.isEmpty() ? QString() : QStringLiteral("References not read: ") + bad.join(QStringLiteral(", "));
 }
 
 void MainWindow::addReferences(const QStringList &paths) {
@@ -298,8 +299,8 @@ void MainWindow::addReferences(const QStringList &paths) {
     }
     QSettings().setValue("refs", refPaths_);
     loadReferences();
-    if (!bad.isEmpty()) status_->setText(QStringLiteral("Not read: ") + bad.join(QStringLiteral("; ")));
     analyse();
+    if (!bad.isEmpty()) status_->setText(QStringLiteral("Not read: ") + bad.join(QStringLiteral("; ")));   // after analyse(), which sets the status
 }
 
 // a reference's identity: its file (none for the built-in ones), source and name, and its place among equals in that file
@@ -315,6 +316,7 @@ QString MainWindow::refKey(const xrd::Phase &p, const QString &file) const {
 void MainWindow::refreshRefList() {
     const QSignalBlocker b(refList_);
     refList_->clear();
+    removeRef_->setEnabled(false);   // no selection after a rebuild (currentItemChanged is blocked)
     auto add = [&](const xrd::Phase &p, const QString &file) {
         auto *it = new QListWidgetItem(p.name, refList_);
         const QString key = refKey(p, file);
@@ -377,7 +379,8 @@ void MainWindow::analyse() {
     const int keep = scan_->currentIndex();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     xrd::Options o;
-    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    instUsed_ = inst_->value();
+    o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
     const QVector<xrd::Phase> refs = referencesInUse();
     results_.clear();
     for (const auto &s : scans_) results_ << xrd::analyseScan(s, refs, o);
@@ -394,6 +397,7 @@ void MainWindow::analyse() {
     copy_->setEnabled(!scans_.isEmpty());
     status_->setText(scans_.isEmpty() ? QStringLiteral("No scans open")
                                       : QStringLiteral("%1 scan(s) · %2 reference(s) in use").arg(scans_.size()).arg(refs.size()));
+    if (!refNote_.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · ") + refNote_);
     const int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
     scan_->setCurrentIndex(k);
     showScan(k);
@@ -555,7 +559,13 @@ void MainWindow::fillCells(const xrd::Result &r) {
                 p << QStringLiteral("b ") + withErr(c.b, c.sb, 4);
             if (sys != QLatin1String("cubic") && sys != QLatin1String("rhombohedral")) p << QStringLiteral("c ") + withErr(c.c, c.sc, 4);
             if (sys == QLatin1String("rhombohedral") || sys == QLatin1String("triclinic")) p << QStringLiteral("α ") + f(c.alpha, 2);
-            if (sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic")) p << QStringLiteral("β ") + f(c.beta, 2);
+            if (sys == QLatin1String("monoclinic")) {   // the one free angle: as in the refinement, from the reference
+                const auto &rc = m.cell;
+                if (std::abs(rc.alpha - 90) > 1e-3) p << QStringLiteral("α ") + f(c.alpha, 2);
+                else if (std::abs(rc.gamma - 90) > 1e-3) p << QStringLiteral("γ ") + f(c.gamma, 2);
+                else p << QStringLiteral("β ") + f(c.beta, 2);
+            }
+            if (sys == QLatin1String("triclinic")) p << QStringLiteral("β ") + f(c.beta, 2);
             if (sys == QLatin1String("triclinic")) p << QStringLiteral("γ ") + f(c.gamma, 2);
             cell = p.join(QStringLiteral(", "));
         }
@@ -600,14 +610,14 @@ void MainWindow::saveReport() {
                                                     QStringLiteral("Text (*.txt)"));
     if (fn.isEmpty()) return;
     xrd::Options o;
-    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
     QSaveFile out(fn);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
         status_->setText(QStringLiteral("Not saved: ") + out.errorString());
         return;
     }
     QTextStream ts(&out);
-    ts << QStringLiteral("LibreXRD %1 · instrument width %2\n").arg(QStringLiteral(LIBREXRD_VERSION), inst_->value() > 0 ? f(inst_->value(), 3) + QStringLiteral("°") : QStringLiteral("unknown"))
+    ts << QStringLiteral("LibreXRD %1 · instrument width %2\n").arg(QStringLiteral(LIBREXRD_VERSION), instUsed_ > 0 ? f(instUsed_, 3) + QStringLiteral("°") : QStringLiteral("unknown"))
        << xrd::reportText(results_, o);
     ts.flush();
     if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
@@ -638,6 +648,18 @@ void MainWindow::about() {
                                       "<p>Built-in structures from the Crystallography Open Database (CC0).</p>"
                                       "<p>C. André Ohlin, Umeå University</p><p>MIT licence · github.com/ohlincha/librexrd</p>")
                            .arg(QStringLiteral(LIBREXRD_VERSION)));
+}
+
+void MainWindow::changeEvent(QEvent *e) {
+    QMainWindow::changeEvent(e);
+    // the plot and tables carry colours of the theme they were drawn in; one rebuild per theme change
+    if ((e->type() == QEvent::PaletteChange || e->type() == QEvent::StyleChange) && scan_ && !refreshPending_) {
+        refreshPending_ = true;
+        QTimer::singleShot(0, this, [this] {
+            refreshPending_ = false;
+            showScan(scan_->currentIndex());
+        });
+    }
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *e) {

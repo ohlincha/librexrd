@@ -7,6 +7,7 @@
 #include "core/demo.h"
 
 #include <QCoreApplication>
+#include <QSet>
 #include <cstdio>
 
 int main(int argc, char **argv) {
@@ -25,7 +26,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
             QString e;
-            if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e));
+            if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e)), ++bad;
         } else scans << a[i];
     }
     for (const QString &p : scans) {
@@ -59,7 +60,7 @@ int main(int argc, char **argv) {
         if (peaks) {
             for (const auto &k : pt.broad) std::printf("  broad %8.2f fwhm %.1f snr %.0f\n", k.tth, k.fwhm, k.snr);
             for (const auto &k : pt.peaks) {
-                const auto sz = xrd::scherrer(k, pt.l1);
+                const auto sz = xrd::scherrer(k, pt.l1, opt.instFwhm);
                 std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  size %.1f nm%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
                             k.fitted ? "fit" : "---", sz.nm, sz.lowerLimit ? " (≥)" : "");
             }
@@ -70,7 +71,11 @@ int main(int argc, char **argv) {
             std::printf("  %-8s %-24s %-12s score %.2f  p %.1e  %s  shift %+.2f°", m.verdict == xrd::Match::Present ? "PRESENT" : m.verdict == xrd::Match::Possible ? "possible" : "absent",
                         qPrintable(ph.name), qPrintable(ph.system), m.score, m.chance, qPrintable(m.why), m.shift);
             if (m.verdict != xrd::Match::Absent) {
-                const auto f = xrd::refineCell(pt, m.cell, m);
+                QSet<int> others;   // peaks another phase's lines fall on: not used for this cell (as in the report)
+                for (const auto &o2 : ms)
+                    if (&o2 != &m && o2.verdict != xrd::Match::Absent && o2.twinOf.isEmpty())
+                        for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
+                const auto f = xrd::refineCell(pt, m.cell, m, others);
                 if (f.ok) std::printf("  a %.5f(%.0f) b %.5f c %.5f  V %.2f  zero %+.3f  n %d rms %.4f°", f.a, 1e5 * f.sa, f.b, f.c, f.volume, f.zero, f.used, f.rms);
                 else std::printf("  cell: %s", qPrintable(f.why));
             }

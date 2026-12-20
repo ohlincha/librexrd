@@ -1,5 +1,7 @@
 #include "core/peaks.h"
 
+#include <QHash>
+#include <QPair>
 #include <algorithm>
 #include <array>
 
@@ -134,7 +136,7 @@ QVector<double> snipBackground(const QVector<double> &y, int m) {
 Pattern analyse(const Scan &scan, const PeakOptions &o) {
     Pattern pt;
     pt.scan = scan;
-    pt.l1 = std::isfinite(scan.lambda1) ? scan.lambda1 : 1.540598;
+    pt.l1 = scan.lambda1 > 0.1 ? scan.lambda1 : 1.540598;
     pt.l2 = std::isfinite(scan.lambda2) ? scan.lambda2 : std::abs(pt.l1 - 1.540598) < 1e-3 ? 1.544426 : NAN;
     pt.ratio = std::isfinite(scan.ratio) ? scan.ratio : 0.5;
     const QVector<double> &x = scan.tth, &y = scan.counts;
@@ -144,11 +146,13 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         pt.notes << QStringLiteral("too few points for an analysis");
         return pt;
     }
-    if (double(n) * std::min(n / 2, int(std::lround(4 * o.bgWindow / step))) > 2e9) {
+    // window widths in points, in double and bounded by the scan before any int conversion (no overflow)
+    auto points = [&](double deg) { return std::min(double(n / 2), std::round(deg / step)); };
+    if (double(n) * points(4 * o.bgWindow) > 2e9) {
         pt.notes << QStringLiteral("step too fine for this range (%1 points): rebin the scan").arg(n);
         return pt;
     }
-    pt.bg = snipBackground(y, std::max(2, int(std::lround(o.bgWindow / step / 2))));
+    pt.bg = snipBackground(y, std::max(2, int(points(o.bgWindow / 2))));
     // counting noise: counts are Poisson when the file gives counts; cps files carry no counting time
     auto sigma = [&](int i) { return std::sqrt(std::max(y[i], 1.0)); };
     QVector<double> net(n);
@@ -158,7 +162,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     for (int i = 2; i + 2 < n; ++i) sm[i] = (net[i - 2] + 2 * net[i - 1] + 3 * net[i] + 2 * net[i + 1] + net[i + 2]) / 9;
     // a candidate is the highest smoothed point within ±0.15° (at least 3 steps) and stands minSnr σ above both the
     // background and the lowest point within ±1° (so a noise wiggle on a peak's flank is not a peak)
-    const int w = std::max(3, int(std::lround(0.15 / step))), W = std::max(w + 1, int(std::lround(1.0 / step)));
+    const int w = std::max(3, int(points(0.15))), W = std::max(w + 1, int(points(1.0)));
     QVector<int> cand;
     for (int i = 3; i + 3 < n; ++i) {
         if (sm[i] <= o.minSnr * sigma(i)) continue;
@@ -175,7 +179,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     for (int i : cand) {
         bool shoulder = false;
         for (int j : cand)
-            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < 1.5 * step
+            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < std::max(1.5 * step, 0.03)
                 && sm[i] < 1.3 * pt.ratio * sm[j] + 3 * sigma(i))   // up to 1.3× the expected Kα2: the doublet's own
                 shoulder = true;
         if (!shoulder) keep << i;
@@ -231,10 +235,10 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     merge(pt.peaks);
     // amorphous humps wider than the background window: the background itself bulges above a much wider one
     {
-        const QVector<double> wide = snipBackground(y, std::max(4, int(std::lround(4 * o.bgWindow / step))));
+        const QVector<double> wide = snipBackground(y, std::max(4, int(points(4 * o.bgWindow))));
         QVector<double> hump(n);
         for (int i = 0; i < n; ++i) hump[i] = pt.bg[i] - wide[i];
-        const int Wh = std::max(3, int(std::lround(o.bgWindow / step)));
+        const int Wh = std::max(3, int(points(o.bgWindow)));
         for (int i = Wh; i + Wh < n; ++i) {
             bool top = hump[i] > 0;
             for (int k = i - Wh; k <= i + Wh && top; ++k) top = hump[k] < hump[i] || (hump[k] == hump[i] && k >= i);
@@ -268,6 +272,7 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin, int minOrders) {
         for (int l0 = 1; l0 <= 2; ++l0) {   // the peak may be 001 or 002 of a longer spacing
             const double d0 = P[i].d * l0;
             Basal b;
+            QHash<int, QPair<int, double>> claim;   // peak -> (order, distance): each peak belongs to its closest order only
             for (int l = 1; l <= 20; ++l) {
                 const double t = twoTheta(d0 / l, lam);
                 if (!std::isfinite(t)) break;
@@ -276,8 +281,13 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin, int minOrders) {
                     const double tol = 0.15 + 2 * std::tan(t / 2 * 3.14159265358979 / 180) * 0.03 * 180 / 3.14159265358979;
                     if (std::abs(P[k].tth - t) <= tol && (best < 0 || std::abs(P[k].tth - t) < std::abs(P[best].tth - t))) best = k;
                 }
-                if (best >= 0) b.orders << l, b.peaks << best;
+                if (best < 0) continue;
+                const double dist = std::abs(P[best].tth - t);
+                if (!claim.contains(best) || dist < claim[best].second) claim[best] = {l, dist};
             }
+            for (int l = 1; l <= 20; ++l)
+                for (auto it = claim.cbegin(); it != claim.cend(); ++it)
+                    if (it->first == l) b.orders << l, b.peaks << it.key();
             if (b.orders.size() < minOrders || !b.orders.contains(l0)) continue;
             // weighted mean of l × d; σ(d) from σ(2θ): dd = d cot θ dθ
             double sw = 0, swx = 0;

@@ -1,4 +1,5 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include "core/inflate.h"
 #include "core/peaks.h"
 #include "core/phase.h"
 #include "core/report.h"
@@ -6,8 +7,10 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QSet>
 #include <QTemporaryDir>
 #include <cstdio>
+#include <cstring>
 #include <random>
 
 namespace {
@@ -23,12 +26,13 @@ constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 struct Refl { double d, height; };
 
 // a cubic cell's reflections (allowed hkl given), Kα1 + Kα2, pseudo-Voigt with the width a crystallite size gives
-xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0) {
+xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0, double step = 0.02) {
     const double l1 = 1.540598, l2 = 1.544426;
     xrd::Scan s;
     s.lambda1 = l1, s.lambda2 = l2, s.ratio = 0.5;
     std::mt19937 rng(seed);
-    for (double t = 10; t <= 90.0001; t += 0.02) {
+    for (int i = 0; 10 + i * step <= 90.0001; ++i) {
+        const double t = 10 + i * step;
         double y = bg + 300 * std::exp(-(t - 10) / 30);
         for (const Refl &r : refl) {
             const double t1 = xrd::twoTheta(r.d, l1) + zero;
@@ -113,6 +117,113 @@ void testColumnsReader() {
     r.write("RAW4.00\0\0\0\0", 11);
     r.close();
     check(!xrd::readScan(r.fileName(), &s, &e), "truncated RAW4 refused");
+}
+QString writeFile(const QTemporaryDir &d, const char *name, const QByteArray &data) {
+    QFile o(d.filePath(QString::fromLatin1(name)));
+    o.open(QIODevice::WriteOnly);
+    o.write(data);
+    o.close();
+    return o.fileName();
+}
+
+void testXmlAndRawReaders() {   // agy review: wavelengths, list positions, several scans, RAW4 record search
+    QTemporaryDir d;
+    xrd::Scan s;
+    QString e;
+    const QString x = writeFile(d, "s.xrdml",
+        "<?xml version=\"1.0\"?><xrdMeasurements><xrdMeasurement><usedWavelength><kAlpha1></kAlpha1><kAlpha2>x</kAlpha2>"
+        "<ratioKAlpha2KAlpha1>0.5</ratioKAlpha2KAlpha1></usedWavelength>"
+        "<scan><dataPoints><positions axis=\"2Theta\"><listPositions>10.0\n10.1\t10.2\r\n10.3</listPositions></positions>"
+        "<intensities unit=\"counts\">5 6 7 8</intensities></dataPoints></scan>"
+        "<scan><dataPoints><positions axis=\"2Theta\"><listPositions>20 21 22 23</listPositions></positions>"
+        "<intensities unit=\"counts\">1 1 1 1</intensities></dataPoints></scan></xrdMeasurement></xrdMeasurements>");
+    check(xrd::readScan(x, &s, &e) && s.tth.size() == 4 && std::abs(s.tth[3] - 10.3) < 1e-9 && s.counts[3] == 8, "xrdml list positions split on any white space");
+    check(std::isnan(s.lambda1) && std::isnan(s.lambda2) && s.ratio == 0.5, "empty or bad xrdml wavelengths left unset (Cu Kα assumed)", s.lambda1, NAN);
+    check(s.notes.join(";").contains("first scan of several"), "second scan in an xrdml noted");
+    check(std::abs(xrd::analyse(s).l1 - 1.540598) < 1e-9, "Cu Kα1 used when the file gives none");
+    s.lambda1 = 0;
+    check(std::abs(xrd::analyse(s).l1 - 1.540598) < 1e-9, "a zero wavelength is not used", xrd::analyse(s).l1, 1.540598);
+
+    // RAW4: header bytes that look like a scan record (but whose length does not fit) come before the real one
+    QByteArray b("RAW4.00\0", 8);
+    auto putD = [&](double v) { b.append(reinterpret_cast<const char *>(&v), 8); };
+    auto putI = [&](qint32 v) { b.append(reinterpret_cast<const char *>(&v), 4); };
+    putD(20.0), putD(0.05), putI(50);
+    b.append(QByteArray(100 - b.size(), '\0'));
+    putD(10.0), putD(0.02), putI(100);
+    b.append(QByteArray(100 + 443 - b.size(), '\0'));
+    for (int i = 0; i < 100; ++i) {
+        const float c = 100 + i;
+        b.append(reinterpret_cast<const char *>(&c), 4);
+    }
+    const QString r = writeFile(d, "s.raw", b);
+    check(xrd::readScan(r, &s, &e) && s.tth.size() == 100 && std::abs(s.tth[0] - 10) < 1e-9 && s.counts[99] == 199,
+          "RAW4: a chance match in the header is passed over", s.tth.size(), 100);
+    b.chop(8);
+    check(!xrd::readScan(writeFile(d, "cut.raw", b), &s, &e) && e.contains("length"), "RAW4 with the counts cut short refused");
+}
+
+void testFineStep() {   // agy review: a tiny step must not overflow the SNIP guard (and the report says why it stops)
+    xrd::Scan s;
+    s.lambda1 = 1.540598;
+    for (int i = 0; i < 200000; ++i) s.tth << 30 + i * 3e-9, s.counts << 100;
+    const xrd::Pattern pt = xrd::analyse(s);
+    check(pt.bg.isEmpty() && pt.notes.join(";").contains("step too fine"), "step 3e-9° over 200000 points refused, no hang");
+    const xrd::Result r = xrd::analyseScan(s, {});
+    bool stop = false, empty = false;
+    for (const auto &f : r.findings) stop |= f.level == xrd::Finding::Stop && f.todo.contains("Rebin"), empty |= f.what.contains("No reflections");
+    check(stop && !empty, "report: rebin the scan, not 'no reflections'");
+}
+
+void testKalpha2FineStep() {
+    // agy review: on a fine step a resolved Kα2 maximum sits a few steps off its ideal place (asymmetry, the Kα1 tail);
+    // it is still the Kα2 line, not a peak of its own
+    const double l1 = 1.540598, l2 = 1.544426, step = 0.005;
+    int extra = 0;
+    for (unsigned seed = 41; seed <= 45; ++seed) {
+        xrd::Scan s;
+        s.lambda1 = l1, s.lambda2 = l2, s.ratio = 0.5;
+        std::mt19937 rng(seed);
+        for (int i = 0; 60 + i * step <= 90.0001; ++i) {
+            const double t = 60 + i * step;
+            double y = 200;
+            for (double t1 : {69.13, 76.38, 88.03}) {
+                y += 20000 * xrd::pseudoVoigt(t, t1, 0.06, 0.5);
+                y += 10000 * xrd::pseudoVoigt(t, xrd::kAlpha2Position(t1, l1, l2) + 0.02, 0.06, 0.5);
+            }
+            s.tth << t, s.counts << double(std::poisson_distribution<int>(y)(rng));
+        }
+        extra += xrd::analyse(s).peaks.size() - 3;
+    }
+    check(extra == 0, "step 0.005°: Kα2 maxima 0.02° off their place are not peaks", extra, 0);
+}
+
+void testInflateShortTail() {
+    // a dynamic-Huffman block whose code-length section ends with a repeat code within 9 bits of the end:
+    // 256 zero lengths (18, 18), length 1 for the end code, three zero distance lengths (17), then the end code
+    QByteArray out;
+    quint32 acc = 0;
+    int n = 0;
+    auto bits = [&](quint32 v, int k) {   // LSB first
+        for (int i = 0; i < k; ++i) {
+            acc |= ((v >> i) & 1u) << n;
+            if (++n == 8) out.append(char(acc)), acc = 0, n = 0;
+        }
+    };
+    auto code = [&](quint32 c, int len) { for (int i = len - 1; i >= 0; --i) bits((c >> i) & 1u, 1); };   // Huffman codes MSB first
+    bits(1, 1), bits(2, 2), bits(0, 5), bits(2, 5), bits(14, 4);   // final, dynamic, HLIT 257, HDIST 3, HCLEN 18
+    const int order[18] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1};
+    for (int s : order) bits(s == 18 ? 1 : (s == 17 || s == 1) ? 2 : 0, 3);   // 18: "0", 1: "10", 17: "11"
+    code(0, 1), bits(127, 7);   // 138 zeros
+    code(0, 1), bits(107, 7);   // 118 zeros
+    code(2, 2);                 // end code: length 1
+    code(3, 2), bits(0, 3);     // 3 zero distance lengths
+    code(0, 1);                 // the end code
+    if (n) out.append(char(acc));
+    QByteArray data;
+    QString e;
+    check(xrd::inflateRaw(out, &data, &e) && data.isEmpty(), "inflate: repeat code near the end of a tiny stream");
+    if (!e.isEmpty()) std::printf("  inflate: %s\n", qPrintable(e));
 }
 }  // namespace
 
@@ -202,6 +313,29 @@ void testCif() {
     check(n111 && n111->intensity > 3 && n111->intensity < 20, "NaCl 111 weak (~13)", n111 ? n111->intensity : NAN, 13);
     check(n220 && std::abs(n220->intensity - 55) < 12, "NaCl 220 ~55", n220 ? n220->intensity : NAN, 55);
     check(!find(n, 1, 0, 0) && !find(n, 1, 1, 0) && !find(n, 2, 1, 0), "NaCl mixed-parity reflections absent (F centring)");
+    check(n200 && n200->h == 2 && n200->k == 0 && n200->l == 0, "cubic {h00} named 200, not 002", n200 ? n200->l : NAN, 0);
+
+    // capitals in type symbols (ICSD, GSAS): FE3+ is iron, CL- chlorine; '?' falls back to the label
+    ph.clear();
+    const char *upper = R"(data_up
+_cell_length_a 5
+_cell_length_b 5
+_cell_length_c 5
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Fe1 FE3+ 0 0 0
+Cl1 CL- 0.5 0.5 0.5
+Li1 ? 0.25 0.25 0.25
+O1 OW 0.1 0.1 0.1
+)";
+    check(xrd::parseCif(QString::fromUtf8(upper), &ph, &e) && ph.size() == 1 && ph[0].atoms.size() == 4, "CIF with capital type symbols read");
+    if (ph.size() == 1 && ph[0].atoms.size() == 4)
+        check(ph[0].atoms[0].element == "Fe" && ph[0].atoms[1].element == "Cl" && ph[0].atoms[2].element == "Li" && ph[0].atoms[3].element == "O",
+              "FE3+ Fe, CL- Cl, ? from label Li, OW O");
 }
 
 void testBasal() {
@@ -222,6 +356,20 @@ void testBasal() {
         for (const auto &b : m) std::printf("  series %.3f n %d cv %.2f chi2 %.1f\n", b.d001, int(b.orders.size()), b.cv, b.chi2);
     }
     check(!m.isEmpty() && !m[0].rational, "drifting series is not rational", m.isEmpty() ? NAN : m[0].cv, 0);
+    // a long spacing reaching high angles, where the tolerance is wider than the gap between orders: one order per peak
+    xrd::Pattern lp;
+    lp.l1 = 1.540598;
+    auto put = [&](double d) {
+        xrd::Peak p;
+        p.d = d, p.tth = xrd::twoTheta(d, lp.l1), p.sigmaTth = 0.01;
+        lp.peaks << p;
+    };
+    for (int l = 1; l <= 5; ++l) put(25.0 / l);
+    put(xrd::dSpacing(74.0, lp.l1));   // between orders 19 (71.7°) and 20 (76.1°), within the tolerance of both
+    for (const auto &s : xrd::basalSeries(lp)) {
+        QSet<int> seen(s.peaks.cbegin(), s.peaks.cend());
+        check(seen.size() == s.peaks.size(), "a peak belongs to one order of a series", seen.size(), s.peaks.size());
+    }
 }
 
 void testTubeLines() {
@@ -303,6 +451,10 @@ int main(int argc, char **argv) {
     testCards();
     testBasal();
     testTubeLines();
+    testXmlAndRawReaders();
+    testFineStep();
+    testKalpha2FineStep();
+    testInflateShortTail();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

@@ -30,7 +30,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (const QString &n : pt.notes)
         if (n.startsWith(QLatin1String("Cu"))) add(F, Finding::Warning, QStringLiteral("wavelength"), QStringLiteral("The file gives no wavelength: Cu Kα assumed."), QStringLiteral("Check the anode; d-spacings and cells scale with λ."));
         else if (n.startsWith(QLatin1String("too few"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("Too few points for an analysis."), QStringLiteral("Open the full scan."));
-    if (pt.scan.tth.size() < 20) return r;
+        else if (n.startsWith(QLatin1String("step too fine"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("The step is too fine for this range to analyse here."), QStringLiteral("Rebin the scan (fewer points) and open it again."));
+    if (pt.scan.tth.size() < 20 || pt.bg.isEmpty()) return r;   // not analysed (the reason is above)
     if (pt.peaks.isEmpty()) {
         add(F, Finding::Stop, QStringLiteral("peaks"), QStringLiteral("No reflections above the counting noise."),
             QStringLiteral("Count longer or use more sample; an amorphous sample gives only broad humps."));
@@ -60,28 +61,22 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
 
     // phases
     r.matches = matchPhases(pt, refs);
-    QSet<int> shared;   // peaks claimed by more than one found phase
-    {
-        QMap<int, int> n;
-        for (const Match &m : r.matches)
-            if (m.verdict != Match::Absent && m.twinOf.isEmpty()) for (int k : QSet<int>(m.explains.cbegin(), m.explains.cend())) ++n[k];
-        for (auto it = n.cbegin(); it != n.cend(); ++it) if (it.value() > 1) shared << it.key();
-    }
     for (const Match &m : r.matches) {
-        QSet<int> others;   // peaks that a line of another phase found also falls on: not used to refine this cell
+        QSet<int> others;   // peaks that a line of another phase found also falls on: not used for this cell or its sizes
         for (const Match &o2 : r.matches)
             if (&o2 != &m && o2.verdict != Match::Absent && o2.twinOf.isEmpty())
                 for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
         r.cells << (m.verdict != Match::Absent ? refineCell(pt, m.cell, m, others) : CellFit());
         PhaseSize s;
-        if (m.verdict != Match::Absent) {   // sizes from the phase's own lines: matched, not shared, fitted, one reflection per peak
-            QMap<int, int> per;
-            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) ++per[m.peakOf[i]];
+        if (m.verdict != Match::Absent) {   // sizes from the phase's own lines: matched, not shared, fitted, one spacing per peak
+            QMap<int, QVector<double>> per;   // peak -> d of its matched reflections (same-d entries are one line)
+            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) per[m.peakOf[i]] << m.refl[i].d;
             QVector<double> sz, X, Y;
             bool lower = true;
             for (auto it = per.cbegin(); it != per.cend(); ++it) {
                 const Peak &p = pt.peaks[it.key()];
-                if (it.value() > 1 || shared.contains(it.key()) || !p.fitted) continue;
+                const auto [dlo, dhi] = std::minmax_element(it.value().cbegin(), it.value().cend());
+                if (*dhi - *dlo > 1e-4 * *dlo || others.contains(it.key()) || !p.fitted) continue;
                 const Size z = scherrer(p, pt.l1, o.instFwhm, o.K);
                 if (std::isfinite(z.nm)) sz << z.nm, lower = z.lowerLimit;
                 const double b = sampleBreadth(p, o.instFwhm);
@@ -98,7 +93,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 for (double x : sz) v += (x - mean) * (x - mean);
                 s.scherrerNm = mean, s.scherrerSpread = sz.size() > 1 ? std::sqrt(v / (sz.size() - 1)) : NAN;
             }
-            if (X.size() >= 3) {   // straight line Y = a + b X
+            // W–H needs the instrument's width removed: its own breadth grows with tan θ and would read as strain
+            if (X.size() >= 3 && o.instFwhm > 0) {   // straight line Y = a + b X
                 double sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
                 const int n = X.size();
                 for (int k = 0; k < n; ++k) sx += X[k], sy += Y[k], sxx += X[k] * X[k], sxy += X[k] * Y[k], syy += Y[k] * Y[k];
@@ -132,7 +128,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
 
     // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å). Such a line comes
     // with every strong peak, so it is claimed only when at least two of the five strongest peaks show it (≤ 30 % as high)
-    QVector<int> left = r.unexplained;
+    QVector<int> &left = r.unexplained;   // tube lines are taken off the unexplained peaks
     if (std::abs(pt.l1 - 1.540598) < 1e-3) {
         QVector<int> strongest;
         for (int k = 0; k < pt.peaks.size(); ++k) strongest << k;
@@ -223,7 +219,15 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             const CellFit &c = r.cells[i];
             const PhaseSize &z = r.sizes[i];
             t += QStringLiteral("  %1 %2: %3").arg(m.verdict == Match::Present ? QStringLiteral("Present") : QStringLiteral("Possible"), m.cell.name, m.why);
-            if (c.ok) t += QStringLiteral("; a %1(%2) b %3 c %4 Å, V %5 Å³").arg(f(c.a, 4)).arg(int(std::lround(c.sa * 1e4))).arg(f(c.b, 4), f(c.c, 4), f(c.volume, 2));
+            if (c.ok) {
+                auto e4 = [](double v, double s) { return QStringLiteral("%1(%2)").arg(f(v, 4)).arg(int(std::lround(s * 1e4))); };
+                t += QStringLiteral("; a %1 b %2 c %3 Å").arg(e4(c.a, c.sa), e4(c.b, c.sb), e4(c.c, c.sc));
+                const QString &sys = m.cell.system;   // angles the crystal system leaves free
+                if (sys == QLatin1String("rhombohedral") || sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic"))
+                    for (const auto &[name, v] : {std::pair{"α", c.alpha}, std::pair{"β", c.beta}, std::pair{"γ", c.gamma}})
+                        if (std::abs(v - 90) > 1e-3) t += QStringLiteral(" %1 %2°").arg(QString::fromUtf8(name), f(v, 2));
+                t += QStringLiteral(", V %1 Å³").arg(f(c.volume, 2));
+            }
             if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; size %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0));
             if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; W–H %1 nm, strain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2));
             t += QLatin1Char('\n');

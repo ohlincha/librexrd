@@ -16,6 +16,7 @@ int main(int argc, char **argv) {
     QApplication::setOrganizationName(QStringLiteral("LibreXRD"));
     QApplication::setApplicationName(QStringLiteral("LibreXRD"));
     QApplication::setApplicationVersion(QStringLiteral(LIBREXRD_VERSION));
+    QGuiApplication::setDesktopFileName(QStringLiteral("io.github.ohlincha.librexrd"));   // Wayland app id = the .desktop file
     Theme::apply(&app, Theme::saved("LIBREXRD_THEME"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     MainWindow w;

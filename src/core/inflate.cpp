@@ -104,6 +104,7 @@ struct Huffman {
 
     int decode(Bits &b) const {
         b.need(kFast);   // may run short at the end of the data: bits beyond cnt are zero, checked below
+        b.overrun = false;   // that look-ahead is not an error; a real shortage shows as get() < 0 or len > cnt
         const quint16 e = fast[int(b.buf & ((1u << kFast) - 1))];
         if (e && (e >> 9) <= b.cnt) {
             const int len = e >> 9;
@@ -111,7 +112,6 @@ struct Huffman {
             b.cnt -= len;
             return e & 0x1ff;
         }
-        b.overrun = false;
         int code = 0, first = 0, index = 0;
         for (int len = 1; len <= kMaxBits; ++len) {
             const int bit = b.get(1);

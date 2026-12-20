@@ -24,6 +24,7 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dropEvent(QDropEvent *e) override;
+    void changeEvent(QEvent *e) override;   // a new theme: rebuild the plot and tables in its colours
 
 private:
     void analyse();        // every open scan against the references in use
@@ -63,4 +64,7 @@ private:
     QStringList ownFile_;                 // the file each of own_ came from
     QString refKey(const xrd::Phase &p, const QString &file) const;
     QSet<QString> off_;                   // references switched off (by source)
+    QString refNote_;                     // references that could not be read (kept in the status line)
+    double instUsed_ = 0;                 // the instrument width the results were computed with
+    bool refreshPending_ = false;
 };

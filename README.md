@@ -30,7 +30,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   peak belongs to.
 - **Cell and size.** The cell of each phase, refined on its own lines, with errors. Scherrer and
   Williamson–Hall sizes come from lines that no other phase shares. Without the instrument width, sizes are
-  lower limits.
+  lower limits and there is no Williamson–Hall result.
 - **Layer spacing.** 00l series (clays, graphite, intercalates), with d001 and whether the series is rational.
 - **Findings,** each with what to do:
   - peaks no phase explains;
