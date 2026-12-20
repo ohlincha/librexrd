@@ -10,6 +10,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDirIterator>
+#include <QRegularExpression>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -58,10 +59,16 @@ QString html(const QVector<xrd::Finding> &fs) {
                  .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
     return h;
 }
+bool numeric(const QString &v) {   // "12", "-0.3", "≥ 59", "< 0.01 %", "12 of 51", "290.49(87)", "–"
+    static const QRegularExpression re(QStringLiteral("^\\s*([≥≤<>~+−-]\\s*)?[0-9.]|^\\s*[–—-]\\s*$"));
+    return re.match(v).hasMatch();
+}
 void setRow(QTableWidget *t, int r, const QStringList &v, const QColor &c = QColor()) {
     for (int j = 0; j < v.size(); ++j) {
         auto *it = new QTableWidgetItem(v[j]);
-        if (j) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (j && numeric(v[j])) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        else it->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        if (r == 0 && t->horizontalHeaderItem(j)) t->horizontalHeaderItem(j)->setTextAlignment(it->textAlignment());
         if (c.isValid()) it->setForeground(c);
         t->setItem(r, j, it);
     }
@@ -130,7 +137,7 @@ MainWindow::MainWindow() {
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Cell (Å, °)"), QStringLiteral("V (Å³)"),
                     QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
     layers_ = table({QStringLiteral("Series"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders"), QStringLiteral("CV (%)"), QStringLiteral("χ²ν")}, stack_);
-    compare_ = table({QStringLiteral("Scan"), QStringLiteral("Verdict"), QStringLiteral("Phases present"), QStringLiteral("Unexplained peaks")}, stack_);
+    compare_ = table({QStringLiteral("Scan"), QStringLiteral("Verdict"), QStringLiteral("Phases present"), QStringLiteral("Peaks not explained (2θ)")}, stack_);
     compare_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     for (int j = 0; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
     cells_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);   // the cell takes the room left
@@ -236,6 +243,9 @@ MainWindow::MainWindow() {
     connect(again_, &QPushButton::clicked, this, &MainWindow::analyse);
     connect(scan_, &QComboBox::currentIndexChanged, this, &MainWindow::showScan);
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
+    connect(compare_, &QTableWidget::cellClicked, this, [this](int row, int) {   // a row picks that scan
+        if (row >= 0 && row < scan_->count()) scan_->setCurrentIndex(row);
+    });
     connect(addRef_, &QPushButton::clicked, this, [this] {
         const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Add references"), QSettings().value("refDir").toString(),
                                                              QStringLiteral("Structures and cards (*.cif *.txt *.csv *.dif);;All files (*)"));
@@ -354,6 +364,7 @@ void MainWindow::openFiles(const QStringList &paths) {
         while (it.hasNext()) files << it.next();
     }
     QStringList bad;
+    const int before = scans_.size();
     for (const QString &p : files) {
         if (paths_.contains(p)) continue;
         xrd::Scan s;
@@ -365,6 +376,7 @@ void MainWindow::openFiles(const QStringList &paths) {
         paths_ << p;
         scans_ << s;
     }
+    selectAfter_ = scans_.size() > before ? before : -1;   // show what was just opened
     analyse();
     if (!bad.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · not read: ") + bad.join(QStringLiteral("; ")));
 }
@@ -400,7 +412,9 @@ void MainWindow::analyse() {
     status_->setText(scans_.isEmpty() ? QStringLiteral("No scans open")
                                       : QStringLiteral("%1 scan(s) · %2 reference(s) in use").arg(scans_.size()).arg(refs.size()));
     if (!refNote_.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · ") + refNote_);
-    const int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
+    int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
+    if (selectAfter_ >= 0 && selectAfter_ < scans_.size()) k = selectAfter_;
+    selectAfter_ = -1;
     scan_->setCurrentIndex(k);
     showScan(k);
 }
@@ -490,7 +504,9 @@ void MainWindow::showScan(int k) {
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
-    summary_->setHtml((top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings));
+    // the scan picked under Scan, named, in every mode
+    summary_->setHtml(QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
+                      + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings));
     if (modes_->currentRow() == 4) showMode();   // the comparison follows the scans open
     else plotScan(r);
     fillPhases(r);
@@ -623,7 +639,15 @@ void MainWindow::fillCompare() {
     for (int i = 0; i < results_.size(); ++i) {
         QStringList present;
         for (const auto &m : results_[i].matches) if (m.verdict == xrd::Match::Present) present << m.cell.name;
-        setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")), QString::number(results_[i].unexplained.size())});
+        QStringList at;   // where, not how many
+        for (int k : results_[i].unexplained)
+            if (k >= 0 && k < results_[i].pt.peaks.size()) at << f(results_[i].pt.peaks[k].tth, 2) + QStringLiteral("°");
+        setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")),
+                             at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "))});
+    }
+    if (scan_->currentIndex() >= 0 && scan_->currentIndex() < compare_->rowCount()) {   // the picked scan's row stays marked
+        const QSignalBlocker b(compare_);
+        compare_->selectRow(scan_->currentIndex());
     }
 }
 
