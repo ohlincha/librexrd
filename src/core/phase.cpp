@@ -154,6 +154,13 @@ double q(const M3 &g, int h, int k, int l) {   // 1/d²
 }
 }  // namespace
 
+bool validCell(const Phase &p) {   // lengths positive, angles in (0, 180) and a positive-definite metric
+    if (!(p.a > 0 && p.b > 0 && p.c > 0 && p.a < 1000 && p.b < 1000 && p.c < 1000)) return false;
+    for (double x : {p.alpha, p.beta, p.gamma}) if (!(x > 0 && x < 180)) return false;
+    const double ca = std::cos(p.alpha * kDeg), cb = std::cos(p.beta * kDeg), cg = std::cos(p.gamma * kDeg);
+    return 1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg > 1e-6;
+}
+
 double Phase::volume() const {
     const M3 g = metric(a, b, c, alpha, beta, gamma);
     const double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) - g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0])
@@ -200,6 +207,10 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         const double al = num(item({"_cell_angle_alpha"})), be = num(item({"_cell_angle_beta"})), ga = num(item({"_cell_angle_gamma"}));
         if (!(p.a > 0 && p.b > 0 && p.c > 0)) continue;
         p.alpha = std::isfinite(al) ? al : 90, p.beta = std::isfinite(be) ? be : 90, p.gamma = std::isfinite(ga) ? ga : 90;
+        if (!validCell(p)) {
+            if (error) *error = QStringLiteral("%1: impossible cell (angles or lengths)").arg(b.name);
+            continue;
+        }
         p.formula = str(item({"_chemical_formula_sum", "_chemical_formula_structural"})).simplified();
         QString nm = str(item({"_chemical_name_mineral", "_chemical_name_common"})).simplified();
         if (nm.isEmpty() || nm == QLatin1String("?")) nm = p.formula;
@@ -208,7 +219,10 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         const QString cod = item({"_cod_database_code"}), icsd = item({"_database_code_icsd"});
         if (!cod.isEmpty()) p.source = QStringLiteral("COD ") + str(cod);
         else if (!icsd.isEmpty()) p.source = QStringLiteral("ICSD ") + str(icsd);
-        const int sg = int(num(item({"_space_group_it_number", "_symmetry_int_tables_number"})));
+        const double sgv = num(item({"_space_group_it_number", "_symmetry_int_tables_number"}));
+        const int sg = std::isfinite(sgv) && sgv >= 1 && sgv <= 230 ? int(sgv) : 0;
+        const QString hm = str(item({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_H-M_alt",
+                                     "_symmetry_space_group_name_H-M"})).remove(QLatin1Char(' '));
         p.system = crystalSystem(sg > 0 ? sg : 0, p);
         for (const auto &L : b.loops) {
             const QStringList &h = L.first;
@@ -245,17 +259,25 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
                 p.atoms << a;
             }
         }
+        // without atoms there are no intensities and no absences; without operators only P1 is complete
+        if (p.atoms.isEmpty()) {
+            if (error) *error = QStringLiteral("%1: no atom sites (for a list of lines use a reference card)").arg(b.name);
+            continue;
+        }
         if (p.ops.isEmpty()) {
+            if (sg > 1 || (!hm.isEmpty() && hm != QLatin1String("P1"))) {
+                if (error) *error = QStringLiteral("%1: no symmetry operators for space group %2").arg(b.name, sg > 1 ? QString::number(sg) : hm);
+                continue;
+            }
             SymOp e;
             for (int k = 0; k < 3; ++k) e.r[k][k] = 1;
             p.ops << e;
-            if (!p.atoms.isEmpty()) p.notes << QStringLiteral("no symmetry operators: intensities from the listed atoms only");
+            p.notes << QStringLiteral("no symmetry operators: taken as P1");
         }
-        if (p.atoms.isEmpty()) p.notes << QStringLiteral("no atoms: positions only, no intensities");
         phases->push_back(p);
         ++added;
     }
-    if (!added && error) *error = QStringLiteral("no crystal structure with a cell");
+    if (!added && error && error->isEmpty()) *error = QStringLiteral("no crystal structure with a cell");
     return added > 0;
 }
 
@@ -281,7 +303,8 @@ bool readCif(const QString &path, QVector<Phase> *phases, QString *error) {
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) {
     QVector<Reflection> out;
     if (p.atoms.isEmpty() && !p.sticks.isEmpty()) {   // a card: its lines at this wavelength (the cell, when refined, moves them)
-        const bool cell = p.a > 0 && std::all_of(p.sticks.cbegin(), p.sticks.cend(), [](const Reflection &r) { return r.h || r.k || r.l; });
+        // listed d-spacings stand; only a cell refined on this scan moves them
+        const bool cell = p.cellRefined && validCell(p) && std::all_of(p.sticks.cbegin(), p.sticks.cend(), [](const Reflection &r) { return r.h || r.k || r.l; });
         double top = 0;
         for (const Reflection &r : p.sticks) {
             Reflection q = r;
@@ -293,12 +316,13 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
         std::sort(out.begin(), out.end(), [](const Reflection &a, const Reflection &b) { return a.tth < b.tth; });
         return out;
     }
-    if (!(p.a > 0) || !(lambda > 0)) return out;
+    if (!validCell(p) || !(lambda > 0.1)) return out;
     const M3 gs = inv(metric(p.a, p.b, p.c, p.alpha, p.beta, p.gamma));
     const double smax = std::sin(std::min(tthMax, 179.0) / 2 * kDeg) / lambda * 2;   // 1/d max
     const double smin = std::sin(std::max(tthMin, 0.0) / 2 * kDeg) / lambda * 2;
     // index limits: |h| ≤ a × (1/d)max is enough for any cell (|h| = |r·a*| ≤ |r||a|)
     const int hm = int(p.a * smax) + 1, km = int(p.b * smax) + 1, lm = int(p.c * smax) + 1;
+    if (double(2 * hm + 1) * (2 * km + 1) * (2 * lm + 1) > 4e6) return out;   // a cell too large for a powder pattern here
     // the whole cell from the operators, duplicates (special positions) dropped
     struct Site { QString el; double x, y, z, occ, B; };
     QVector<Site> cell;
@@ -489,8 +513,12 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
         for (const Line &L : lines) top = std::max(top, L.I);
         for (const Line &L : lines) {
             if (L.I < 0.02 * top) continue;   // too weak to be expected
-            ++m.lines;
             total += L.I;
+            if (L.peak >= 0 && hit[L.peak]) {   // unresolved from a line already on this peak: one observation, counted once
+                got += L.I;
+                continue;
+            }
+            ++m.lines;
             pSum += cov.at(L.tol);
             if (L.peak >= 0) got += L.I, ++m.found, hit[L.peak] = true;
             else if (L.I >= 0.3 * top) m.missingStrong << QStringLiteral("%1 at %2°").arg(L.hkl).arg(L.tth, 0, 'f', 2);
@@ -505,6 +533,8 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
     }
     Match &m = best;
     if (m.score < 0) m.score = 0;
+    // the best of several zero shifts: about (range / tolerance + 1) independent tries, so the chance is multiplied by that
+    m.chance = std::min(1.0, m.chance * std::max(1.0, (shiftHi - shiftLo) / tol + 1));
     judge(pt, m, {});
     return best;
 }
@@ -569,8 +599,10 @@ bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> 
                 break;
             }
     p.alpha = std::isfinite(al) ? al : 90, p.beta = std::isfinite(be) ? be : 90, p.gamma = std::isfinite(ga) ? ga : 90;
-    if (std::isfinite(p.a) && !std::isfinite(p.b)) p.b = p.a;
-    if (std::isfinite(p.a) && !std::isfinite(p.c)) p.c = p.a;
+    // cards give only the free lengths: a alone is cubic, a and c tetragonal or hexagonal; a and b alone is incomplete
+    const bool givenB = std::isfinite(p.b), givenC = std::isfinite(p.c);
+    if (std::isfinite(p.a) && !givenB) p.b = p.a;
+    if (std::isfinite(p.a) && !givenC) p.c = givenB ? NAN : p.a;
     double lam = value(QStringLiteral("wavelength"));
     if (!std::isfinite(lam)) lam = value(QStringLiteral("lambda"));
     bool assumed = false;
@@ -679,6 +711,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
                 || std::abs(f.alpha - r.alpha) > 1 || std::abs(f.beta - r.beta) > 1 || std::abs(f.gamma - r.gamma) > 1)
                 continue;
             Phase q = r;
+            q.cellRefined = true;
             q.a = f.a, q.b = f.b, q.c = f.c, q.alpha = f.alpha, q.beta = f.beta, q.gamma = f.gamma;
             Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), ip, f.zero - 0.03, f.zero + 0.03, tol, 0, cov,
                                f.parameters);
@@ -713,7 +746,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             if (m.peaksHit < 2 || m.consistent < 0.6 * m.peaksHit) continue;
             for (int i = 0; i < m.refl.size(); ++i) {
                 const int k = m.peakOf[i];
-                if (k >= 0 && m.refl[i].intensity >= 50 && !near.contains(k) && pt.peaks[k].snr >= 20) claim[k] << j;
+                if (k >= 0 && m.refl[i].intensity >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20) claim[k] << j;
             }
         }
         for (auto it = claim.cbegin(); it != claim.cend(); ++it) {
@@ -828,7 +861,7 @@ QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &ms, doubl
     return out;
 }
 
-CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
+CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude) {
     CellFit f;
     // parameters: the reciprocal metric terms the crystal system leaves free, plus a zero shift
     // Q = A h² + B k² + C l² + D kl + E hl + F hk
@@ -852,7 +885,8 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
     QVector<Obs> obs;
     for (int i = 0; i < m.refl.size(); ++i) {
         const int pk = m.peakOf.value(i, -1);
-        if (pk < 0 || !pt.peaks[pk].fitted) continue;
+        // matched lines of at least 2 % (as in the matching), on fitted peaks no other phase claims
+        if (pk < 0 || !pt.peaks[pk].fitted || m.refl[i].intensity < 2 || exclude.contains(pk)) continue;
         bool shared = false;
         for (int j = 0; j < m.refl.size(); ++j)
             if (j != i && m.peakOf.value(j) == pk && std::abs(m.refl[j].d - m.refl[i].d) > 1e-4 * m.refl[i].d && m.refl[j].intensity > 0.2 * m.refl[i].intensity)
@@ -895,6 +929,7 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
     };
     QVector<double> N(np * np), cov(np * np);
     double rss = 0;
+    bool converged = false;
     for (int it = 0; it < 30; ++it) {
         const auto T = terms(par);
         std::fill(N.begin(), N.end(), 0);
@@ -923,11 +958,13 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
         if (bad) { f.why = QStringLiteral("the refinement left the reachable range"); return f; }
         // invert N (Gauss–Jordan) for the step and the covariance
         QVector<double> M(np * 2 * np, 0);
+        double diagMax = 0;
+        for (int a = 0; a < np; ++a) diagMax = std::max(diagMax, std::abs(N[a * np + a]));
         for (int a = 0; a < np; ++a) { for (int b = 0; b < np; ++b) M[a * 2 * np + b] = N[a * np + b]; M[a * 2 * np + np + a] = 1; }
         for (int c = 0; c < np; ++c) {
             int pv = c;
             for (int r = c + 1; r < np; ++r) if (std::abs(M[r * 2 * np + c]) > std::abs(M[pv * 2 * np + c])) pv = r;
-            if (std::abs(M[pv * 2 * np + c]) < 1e-300) { f.why = QStringLiteral("the reflections do not fix every cell parameter"); return f; }
+            if (std::abs(M[pv * 2 * np + c]) < 1e-12 * std::max(1e-300, diagMax)) { f.why = QStringLiteral("the reflections do not fix every cell parameter"); return f; }
             for (int k = 0; k < 2 * np; ++k) std::swap(M[c * 2 * np + k], M[pv * 2 * np + k]);
             const double d = M[c * 2 * np + c];
             for (int k = 0; k < 2 * np; ++k) M[c * 2 * np + k] /= d;
@@ -944,8 +981,9 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
             par[a] += da;
             step = std::max(step, std::abs(da) / std::max(std::abs(par[a]), 1e-6));
         }
-        if (step < 1e-10) break;
+        if (step < 1e-10) { converged = true; break; }
     }
+    if (!converged) { f.why = QStringLiteral("the refinement did not converge"); return f; }
     const double s2 = rss / std::max(1, int(obs.size()) - np);
     f.rms = std::sqrt(rss / obs.size());
     // the direct cell from the reciprocal terms; its errors by propagating the covariance numerically
@@ -975,7 +1013,8 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m) {
     f.a = c0[0], f.b = c0[1], f.c = c0[2], f.alpha = c0[3], f.beta = c0[4], f.gamma = c0[5], f.volume = c0[6], f.zero = par[basis.size()];
     f.sa = std::sqrt(var[0]), f.sb = std::sqrt(var[1]), f.sc = std::sqrt(var[2]), f.salpha = std::sqrt(var[3]), f.sbeta = std::sqrt(var[4]), f.sgamma = std::sqrt(var[5]);
     f.svolume = std::sqrt(var[6]), f.szero = fitZero ? std::sqrt(cov[(np - 1) * np + np - 1] * s2) : 0.0;
-    f.ok = std::isfinite(f.a + f.b + f.c + f.volume);
+    f.ok = std::isfinite(f.a + f.b + f.c + f.volume) && std::all_of(cov.cbegin(), cov.cend(), [](double v) { return std::isfinite(v); })
+           && f.a > 0 && f.b > 0 && f.c > 0;
     if (!f.ok) f.why = QStringLiteral("no valid cell");
     return f;
 }

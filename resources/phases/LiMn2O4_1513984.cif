@@ -50,7 +50,6 @@ _cell_length_b                   8.2399(1)
 _cell_length_c                   8.2399(1)
 _cell_volume                     559.456(12)
 _refine_ls_R_factor_all          0.052
-_cod_data_source_file            'data_LiMn2O4melanie084889.cif'
 _cod_data_source_block
 /var/www/cod/tmp/uploads/1395765436.89-D290F29E9218B844.cif
 _cod_original_cell_volume        559.46

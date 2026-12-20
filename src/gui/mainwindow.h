@@ -59,6 +59,8 @@ private:
     QVector<xrd::Scan> scans_;
     QVector<xrd::Result> results_;
     QVector<xrd::Phase> library_, own_;   // built-in, and the user's (files in refPaths_)
-    QStringList refPaths_;
+    QStringList refPaths_;                // canonical paths
+    QStringList ownFile_;                 // the file each of own_ came from
+    QString refKey(const xrd::Phase &p, const QString &file) const;
     QSet<QString> off_;                   // references switched off (by source)
 };

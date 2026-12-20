@@ -6,7 +6,9 @@
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QXmlStreamReader>
+#include <algorithm>
 #include <cstring>
+#include <numeric>
 
 namespace xrd {
 namespace {
@@ -58,7 +60,7 @@ bool readXrdml(const QByteArray &data, Scan *s, QString *error) {
             for (const QString &v : x.readElementText().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts)) y << v.toDouble();
         }
     }
-    if (x.hasError() && y.isEmpty()) return fail(error, QStringLiteral("XML: %1").arg(x.errorString()));
+    if (x.hasError() && !done) return fail(error, QStringLiteral("XML: %1").arg(x.errorString()));
     if (y.size() < 2) return fail(error, QStringLiteral("no 2θ scan in the file"));
     s->counts = y;
     if (list.size() == y.size()) s->tth = list;
@@ -99,12 +101,14 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
             const QStringList f = x.readElementText().split(QLatin1Char(','));
             // time per step, a flag, then one column per scan axis, then the counts
             if (column2T < 0) column2T = axisIndex >= 0 && f.size() >= 2 + axes + 1 ? 2 + axisIndex : (f.size() >= 5 ? 2 : -1);
-            if (column2T < 0 || f.size() <= column2T) continue;
+            if (column2T < 0) continue;
+            if (f.size() <= column2T) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
             s->tth << f[column2T].toDouble();
             s->counts << f.last().toDouble();
             if (std::isnan(s->timePerStep)) s->timePerStep = f[0].toDouble();
         }
     }
+    if (x.hasError()) return fail(error, QStringLiteral(".brml XML: %1").arg(x.errorString()));
     if (s->tth.size() < 2) return fail(error, QStringLiteral("no 2θ scan in the .brml"));
     return true;
 }
@@ -138,10 +142,14 @@ bool readRaw4(const QByteArray &b, Scan *s, QString *error) {
         if (!(start >= 0 && start <= 170 && inc >= 1e-4 && inc <= 2)) continue;
         const qint32 n = get<qint32>(b, p + 16);
         if (n < 10 || n > 1000000 || L - 4LL * n <= p + 20 || start + inc * (n - 1) > 180) continue;
+        // the counts start 443 bytes after the record in every file checked; anything else is a truncated or other layout
+        if (L != p + 443 + 4LL * n) return fail(error, QStringLiteral("RAW4 data length does not match its scan record (file truncated?)"));
         for (int i = 0; i < n; ++i) s->tth << start + i * inc, s->counts << get<float>(b, L - 4LL * n + 4LL * i);
         break;
     }
     if (s->tth.size() < 2) return fail(error, QStringLiteral("no scan found in the RAW4 file"));
+    for (double c : s->counts)
+        if (!std::isfinite(c) || c < 0 || c > 1e10) return fail(error, QStringLiteral("RAW4 counts are not readable"));
     for (qint64 q = 8; q + 40 <= L; ++q) {   // wavelengths: average, Kα1, Kα2, Kβ, ratio (doubles)
         const double avg = get<double>(b, q), a1 = get<double>(b, q + 8), a2 = get<double>(b, q + 16), ratio = get<double>(b, q + 32);
         if (a1 > 0.3 && a1 < 3 && a2 > a1 && a2 < a1 * 1.01 && std::abs(avg - (2 * a1 + a2) / 3) < 2e-4 && ratio > 0 && ratio < 1) {
@@ -156,19 +164,24 @@ bool readRaw4(const QByteArray &b, Scan *s, QString *error) {
 bool readColumns(const QByteArray &data, Scan *s, QString *error) {
     QTextStream in(data);
     static const QRegularExpression sep(QStringLiteral("[\\s,;]+"));
+    int row = 0, badAt = 0;
     while (!in.atEnd()) {
         const QString line = in.readLine().trimmed();
+        ++row;
         if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';')) || line.startsWith(QLatin1Char('\''))) continue;
         const QStringList f = line.split(sep, Qt::SkipEmptyParts);
         bool ok1 = false, ok2 = false;
         const double a = f.value(0).toDouble(&ok1), c = f.value(1).toDouble(&ok2);
         if (!ok1 || !ok2) {
             if (s->tth.isEmpty()) continue;   // a header
-            break;
+            if (!badAt) badAt = row;           // text after the data is a trailer; data after it means a broken row
+            continue;
         }
+        if (badAt) return fail(error, QStringLiteral("line %1 is not two numbers (2θ, intensity)").arg(badAt));
         s->tth << a, s->counts << c;
     }
     if (s->tth.size() < 2) return fail(error, QStringLiteral("no two numeric columns (2θ, intensity)"));
+    if (badAt) s->notes << QStringLiteral("text after the data (line %1 on) left out").arg(badAt);
     return true;
 }
 
@@ -203,6 +216,22 @@ bool readScan(const QString &path, Scan *s, QString *error) {
     if (!ok) return false;
     dropMissing(s);
     if (s->tth.size() < 2) return fail(error, QStringLiteral("the scan holds no measured points"));
+    // ascending 2θ everywhere downstream
+    if (!std::is_sorted(s->tth.cbegin(), s->tth.cend())) {
+        QVector<int> ix(s->tth.size());
+        std::iota(ix.begin(), ix.end(), 0);
+        std::stable_sort(ix.begin(), ix.end(), [&](int a, int b) { return s->tth[a] < s->tth[b]; });
+        QVector<double> x, y;
+        for (int i : ix) x << s->tth[i], y << s->counts[i];
+        s->tth = x, s->counts = y;
+        s->notes << QStringLiteral("points put in ascending 2θ");
+    }
+    // count rates with a known counting time become counts, so the counting noise is right
+    if (s->countsPerSecond && std::isfinite(s->timePerStep) && s->timePerStep > 0) {
+        for (double &c : s->counts) c *= s->timePerStep;
+        s->countsPerSecond = false;
+        s->notes << QStringLiteral("cps × %1 s counting time = counts").arg(s->timePerStep);
+    }
     if (std::isnan(s->lambda1)) s->notes << QStringLiteral("no wavelength in the file: Cu Kα assumed");
     return true;
 }

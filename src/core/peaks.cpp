@@ -119,6 +119,7 @@ QVector<double> snipBackground(const QVector<double> &y, int m) {
     const int n = y.size();
     QVector<double> v(n), t(n);
     for (int i = 0; i < n; ++i) v[i] = std::log(std::log(std::sqrt(std::max(y[i], 0.0) + 1) + 1) + 1);
+    m = std::min(m, n / 2);   // a window wider than the scan clips nothing more
     for (int p = 1; p <= m; ++p) {
         for (int i = 0; i < n; ++i) {
             if (i - p < 0 || i + p >= n) { t[i] = v[i]; continue; }
@@ -141,6 +142,10 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     const double step = std::abs(scan.step());
     if (n < 20 || !(step > 0)) {
         pt.notes << QStringLiteral("too few points for an analysis");
+        return pt;
+    }
+    if (double(n) * std::min(n / 2, int(std::lround(4 * o.bgWindow / step))) > 2e9) {
+        pt.notes << QStringLiteral("step too fine for this range (%1 points): rebin the scan").arg(n);
         return pt;
     }
     pt.bg = snipBackground(y, std::max(2, int(std::lround(o.bgWindow / step / 2))));
@@ -171,7 +176,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         bool shoulder = false;
         for (int j : cand)
             if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < 1.5 * step
-                && sm[i] < 0.8 * pt.ratio * sm[j] + 3 * sigma(i))
+                && sm[i] < 1.3 * pt.ratio * sm[j] + 3 * sigma(i))   // up to 1.3× the expected Kα2: the doublet's own
                 shoulder = true;
         if (!shoulder) keep << i;
     }
@@ -308,26 +313,32 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin, int minOrders) {
     return out;
 }
 
+double sampleBreadth(const Peak &p, double instFwhm) {
+    // integral breadth of the pseudo-Voigt (area / height), instrument part removed by the same rule as the shape
+    if (!(p.fwhm > 0)) return NAN;
+    const double eta = std::isfinite(p.eta) ? p.eta : 0.5;
+    auto breadth = [&](double fwhm) { return fwhm / 2 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))); };
+    const double beta = breadth(p.fwhm);
+    if (!(std::isfinite(instFwhm) && instFwhm > 0)) return beta;
+    const double bi = breadth(instFwhm);
+    if (beta <= bi * 1.05) return NAN;
+    // Lorentzian parts subtract linearly, Gaussian parts in quadrature: interpolate by η
+    return eta * (beta - bi) + (1 - eta) * std::sqrt(beta * beta - bi * bi);
+}
+
 Size scherrer(const Peak &p, double lambda, double instFwhm, double K) {
     Size s;
     if (!(p.fwhm > 0) || !std::isfinite(p.tth)) {
         s.why = QStringLiteral("no width");
         return s;
     }
-    // integral breadth of the pseudo-Voigt (area / height), instrument part removed by the same rule as the shape
-    const double eta = std::isfinite(p.eta) ? p.eta : 0.5;
-    auto breadth = [&](double fwhm) { return fwhm / 2 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))); };
-    double beta = breadth(p.fwhm);
-    if (std::isfinite(instFwhm) && instFwhm > 0) {
-        const double bi = breadth(instFwhm);
-        if (beta <= bi * 1.05) {
-            s.why = QStringLiteral("the peak is no wider than the instrument's own width: size too large to measure");
-            return s;
-        }
-        // Lorentzian parts subtract linearly, Gaussian parts in quadrature: interpolate by η
-        beta = eta * (beta - bi) + (1 - eta) * std::sqrt(beta * beta - bi * bi);
-        s.lowerLimit = false;
-    } else s.why = QStringLiteral("instrument width unknown: the size is a lower limit");
+    const double beta = sampleBreadth(p, instFwhm);
+    if (!std::isfinite(beta)) {
+        s.why = QStringLiteral("the peak is no wider than the instrument's own width: size too large to measure");
+        return s;
+    }
+    if (std::isfinite(instFwhm) && instFwhm > 0) s.lowerLimit = false;
+    else s.why = QStringLiteral("instrument width unknown: the size is a lower limit");
     s.nm = K * lambda / (beta * kDeg * std::cos(p.tth / 2 * kDeg)) / 10;
     return s;
 }

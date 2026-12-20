@@ -57,5 +57,7 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin = 5.0, int minOrders =
 // width at that angle (NaN: unknown, then the size is a lower limit). Returns nm.
 struct Size { double nm = NAN; bool lowerLimit = true; QString why; };
 Size scherrer(const Peak &p, double lambda, double instFwhm = NAN, double K = 0.9);
+// the sample's integral breadth (°): the instrument's removed as in scherrer(); NaN when the peak is no wider than it
+double sampleBreadth(const Peak &p, double instFwhm);
 
 }  // namespace xrd

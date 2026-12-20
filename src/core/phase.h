@@ -3,6 +3,7 @@
 // matching against a measured pattern, and refinement of the cell from the measured peak positions.
 #include "core/peaks.h"
 
+#include <QSet>
 #include <array>
 
 namespace xrd {
@@ -20,6 +21,7 @@ struct Phase {
     QVector<Atom> atoms;             // the asymmetric unit as the CIF gives it
     QVector<Reflection> sticks;      // a reference card's lines (d, I, hkl; hkl 0 0 0 when the card gives none)
     QStringList notes;
+    bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
     double volume() const;
     double d(int h, int k, int l) const;
 };
@@ -32,6 +34,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error);
 bool readCard(const QString &path, QVector<Phase> *phases, QString *error);
 bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> *phases, QString *error);
 bool readReference(const QString &path, QVector<Phase> *phases, QString *error);   // by content: CIF or card
+bool validCell(const Phase &p);   // lengths, angles and metric make a real cell
 QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases)
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 
@@ -71,6 +74,6 @@ struct CellFit {
     double rms = NAN;         // °2θ, observed − calculated
     QString why;
 };
-CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m);
+CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude = {});   // exclude: peaks of other phases
 
 }  // namespace xrd

@@ -9,7 +9,6 @@ namespace {
 constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 QString f(double v, int d) { return QString::asprintf("%.*f", d, v); }
 void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) { out.push_back({l, where, what, todo}); }
-double breadth(double fwhm, double eta) { return fwhm / 2 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))); }   // integral breadth (°)
 }  // namespace
 
 QString Result::verdict() const {
@@ -65,11 +64,15 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     {
         QMap<int, int> n;
         for (const Match &m : r.matches)
-            if (m.verdict != Match::Absent) for (int k : QSet<int>(m.explains.cbegin(), m.explains.cend())) ++n[k];
+            if (m.verdict != Match::Absent && m.twinOf.isEmpty()) for (int k : QSet<int>(m.explains.cbegin(), m.explains.cend())) ++n[k];
         for (auto it = n.cbegin(); it != n.cend(); ++it) if (it.value() > 1) shared << it.key();
     }
     for (const Match &m : r.matches) {
-        r.cells << (m.verdict != Match::Absent ? refineCell(pt, m.cell, m) : CellFit());
+        QSet<int> others;   // peaks that a line of another phase found also falls on: not used to refine this cell
+        for (const Match &o2 : r.matches)
+            if (&o2 != &m && o2.verdict != Match::Absent && o2.twinOf.isEmpty())
+                for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
+        r.cells << (m.verdict != Match::Absent ? refineCell(pt, m.cell, m, others) : CellFit());
         PhaseSize s;
         if (m.verdict != Match::Absent) {   // sizes from the phase's own lines: matched, not shared, fitted, one reflection per peak
             QMap<int, int> per;
@@ -81,12 +84,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 if (it.value() > 1 || shared.contains(it.key()) || !p.fitted) continue;
                 const Size z = scherrer(p, pt.l1, o.instFwhm, o.K);
                 if (std::isfinite(z.nm)) sz << z.nm, lower = z.lowerLimit;
-                double b = breadth(p.fwhm, std::isfinite(p.eta) ? p.eta : 0.5);
-                if (std::isfinite(o.instFwhm) && o.instFwhm > 0) {
-                    const double bi = breadth(o.instFwhm, std::isfinite(p.eta) ? p.eta : 0.5);
-                    if (b <= bi) continue;
-                    b = std::sqrt(b * b - bi * bi);
-                }
+                const double b = sampleBreadth(p, o.instFwhm);
+                if (!std::isfinite(b)) continue;
                 const double th = p.tth / 2 * kDeg;
                 X << 4 * std::sin(th), Y << b * kDeg * std::cos(th);
             }
@@ -107,9 +106,12 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 if (den > 0) {
                     const double b = (n * sxy - sx * sy) / den, a = (sy - b * sx) / n;
                     const double ss = syy - sy * sy / n, res = ss - b * (sxy - sx * sy / n);
-                    s.whR2 = ss > 0 ? 1 - res / ss : NAN;
-                    s.whStrain = b;
-                    s.whNm = a > 0 ? o.K * pt.l1 / a / 10 : NAN;
+                    // negative strain or intercept has no physical meaning: no W–H result then
+                    if (b >= 0 && a > 0) {
+                        s.whR2 = ss > 0 ? 1 - res / ss : NAN;
+                        s.whStrain = b;
+                        s.whNm = o.K * pt.l1 / a / 10;
+                    }
                 }
             }
         }

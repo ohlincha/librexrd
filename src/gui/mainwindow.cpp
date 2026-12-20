@@ -272,10 +272,12 @@ MainWindow::MainWindow() {
 
 void MainWindow::loadReferences() {
     own_.clear();
+    ownFile_.clear();
     QStringList bad;
     for (const QString &p : refPaths_) {
         QString e;
         if (!xrd::readReference(p, &own_, &e)) bad << QFileInfo(p).fileName();
+        while (ownFile_.size() < own_.size()) ownFile_ << p;
     }
     refreshRefList();
     if (!bad.isEmpty()) status_->setText(QStringLiteral("References not read: ") + bad.join(QStringLiteral(", ")));
@@ -290,7 +292,9 @@ void MainWindow::addReferences(const QStringList &paths) {
             bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
             continue;
         }
-        if (!refPaths_.contains(p)) refPaths_ << p;
+        const QFileInfo fi(p);
+        const QString canon = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+        if (!refPaths_.contains(canon)) refPaths_ << canon;
     }
     QSettings().setValue("refs", refPaths_);
     loadReferences();
@@ -298,31 +302,38 @@ void MainWindow::addReferences(const QStringList &paths) {
     analyse();
 }
 
+// a reference's identity: its file (none for the built-in ones), source and name, and its place among equals in that file
+QString MainWindow::refKey(const xrd::Phase &p, const QString &file) const {
+    const QString base = file + QLatin1Char('|') + p.source + QLatin1Char('|') + p.name;
+    int n = 0;
+    const QVector<xrd::Phase> &set = file.isEmpty() ? library_ : own_;
+    for (int i = 0; i < set.size() && &set[i] != &p; ++i)
+        if ((file.isEmpty() || ownFile_.value(i) == file) && set[i].source == p.source && set[i].name == p.name) ++n;
+    return n ? base + QLatin1Char('|') + QString::number(n) : base;
+}
+
 void MainWindow::refreshRefList() {
     const QSignalBlocker b(refList_);
     refList_->clear();
     auto add = [&](const xrd::Phase &p, const QString &file) {
         auto *it = new QListWidgetItem(p.name, refList_);
-        const QString key = p.source + QLatin1Char('|') + p.name;
+        const QString key = refKey(p, file);
         it->setData(Qt::UserRole, key);
         it->setData(Qt::UserRole + 1, file);
         it->setToolTip(p.source + (p.formula.isEmpty() ? QString() : QStringLiteral(" · ") + p.formula));
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
         it->setCheckState(off_.contains(key) ? Qt::Unchecked : Qt::Checked);
     };
-    for (const auto &p : own_) {
-        QString file;
-        for (const QString &q : refPaths_) if (p.source.startsWith(QFileInfo(q).fileName())) file = q;
-        add(p, file);
-    }
+    for (int i = 0; i < own_.size(); ++i) add(own_[i], ownFile_.value(i));
     for (const auto &p : library_) add(p, QString());
 }
 
 QVector<xrd::Phase> MainWindow::referencesInUse() const {
     QVector<xrd::Phase> v;
-    for (const auto *set : {&own_, &library_})
-        for (const auto &p : *set)
-            if (!off_.contains(p.source + QLatin1Char('|') + p.name)) v << p;
+    for (int i = 0; i < own_.size(); ++i)
+        if (!off_.contains(refKey(own_[i], ownFile_.value(i)))) v << own_[i];
+    for (const auto &p : library_)
+        if (!off_.contains(refKey(p, QString()))) v << p;
     return v;
 }
 
@@ -442,6 +453,7 @@ void MainWindow::showScan(int k) {
         verdict_->clear();
         summary_->setHtml(QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>"));
         fillCompare();
+        if (modes_->currentRow() == 4) showMode();
         return;
     }
     const xrd::Result &r = results_[k];
@@ -454,7 +466,8 @@ void MainWindow::showScan(int k) {
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
     summary_->setHtml((top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings));
-    if (modes_->currentRow() != 4) plotScan(r);
+    if (modes_->currentRow() == 4) showMode();   // the comparison follows the scans open
+    else plotScan(r);
     fillPhases(r);
     fillPeaks(r);
     fillCells(r);
