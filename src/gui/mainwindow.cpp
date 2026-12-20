@@ -113,17 +113,42 @@ MainWindow::MainWindow() {
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
     rl->addLayout(body, 1);
-    // left: modes
+    // left: mode, then the analysis settings (references, instrument width)
     auto *left = new QFrame(root);
     left->setObjectName(QStringLiteral("sidePanel"));
-    left->setFixedWidth(200);
+    left->setFixedWidth(250);
     auto *lv = new QVBoxLayout(left);
     lv->setContentsMargins(12, 12, 12, 12);
     lv->addWidget(section(QStringLiteral("Mode"), left));
     modes_ = new QListWidget(left);
     modes_->addItems({QStringLiteral("Phases"), QStringLiteral("Peaks"), QStringLiteral("Cell and size"), QStringLiteral("Layer spacing"), QStringLiteral("Compare scans")});
     modes_->setCurrentRow(0);
-    lv->addWidget(modes_, 1);
+    modes_->setFixedHeight(5 * modes_->sizeHintForRow(0) + 2 * modes_->frameWidth() + 4);
+    lv->addWidget(modes_);
+    lv->addSpacing(10);
+    // the analysis settings: which references, and the instrument's own width
+    lv->addWidget(section(QStringLiteral("References"), left));
+    refList_ = new QListWidget(left);
+    refList_->setMinimumHeight(150);
+    lv->addWidget(refList_, 3);
+    auto *rrow = new QHBoxLayout;
+    addRef_ = new QPushButton(QStringLiteral("Add…"), left);
+    removeRef_ = new QPushButton(QStringLiteral("Remove"), left);
+    removeRef_->setEnabled(false);
+    rrow->addWidget(addRef_);
+    rrow->addWidget(removeRef_);
+    lv->addLayout(rrow);
+    inst_ = new QDoubleSpinBox(left);
+    inst_->setRange(0, 1);
+    inst_->setDecimals(3);
+    inst_->setSingleStep(0.005);
+    inst_->setSpecialValueText(QStringLiteral("unknown"));
+    inst_->setToolTip(QStringLiteral("FWHM of a standard (LaB₆, Si) measured with the same optics; removed from the peak widths for sizes"));
+    inst_->setValue(QSettings().value("instFwhm", 0.0).toDouble());
+    lv->addSpacing(10);
+    lv->addWidget(section(QStringLiteral("Instrument width (° 2θ)"), left));
+    lv->addWidget(inst_);
+
     body->addWidget(left);
     // centre: the pattern, then the mode's table
     auto *centre = new QWidget(root);
@@ -155,7 +180,7 @@ MainWindow::MainWindow() {
     split->setSizes({470, 260});
     cv->addWidget(split, 1);
     body->addWidget(centre, 1);
-    // right: scan, open/clear, references, instrument width, summary
+    // right: open/clear, then the results (summary)
     auto *right = new QFrame(root);
     right->setObjectName(QStringLiteral("sidePanel"));
     right->setFixedWidth(330);
@@ -176,29 +201,6 @@ MainWindow::MainWindow() {
     row->addWidget(again_);
     rv->addLayout(row);
     rv->addSpacing(8);
-    rv->addWidget(section(QStringLiteral("References"), right));
-    refList_ = new QListWidget(right);
-    refList_->setMinimumHeight(150);
-    rv->addWidget(refList_, 2);
-    auto *rrow = new QHBoxLayout;
-    addRef_ = new QPushButton(QStringLiteral("Add…"), right);
-    removeRef_ = new QPushButton(QStringLiteral("Remove"), right);
-    removeRef_->setEnabled(false);
-    rrow->addWidget(addRef_);
-    rrow->addWidget(removeRef_);
-    rv->addLayout(rrow);
-    auto *irow = new QHBoxLayout;
-    auto *il = new QLabel(QStringLiteral("Instrument width (° 2θ)"), right);
-    inst_ = new QDoubleSpinBox(right);
-    inst_->setRange(0, 1);
-    inst_->setDecimals(3);
-    inst_->setSingleStep(0.005);
-    inst_->setSpecialValueText(QStringLiteral("unknown"));
-    inst_->setToolTip(QStringLiteral("FWHM of a standard (LaB₆, Si) measured with the same optics; removed from the peak widths for sizes"));
-    inst_->setValue(QSettings().value("instFwhm", 0.0).toDouble());
-    irow->addWidget(il, 1);
-    irow->addWidget(inst_);
-    rv->addLayout(irow);
     rv->addSpacing(8);
     rv->addWidget(section(QStringLiteral("Summary"), right));
     verdict_ = new QLabel(right);
@@ -258,6 +260,27 @@ MainWindow::MainWindow() {
     });
     connect(scanTabs_, &QTabBar::currentChanged, this, [this](int k) { if (k >= 0) scan_->setCurrentIndex(k); });
     connect(modes_, &QListWidget::currentRowChanged, this, &MainWindow::showMode);
+    // Peaks table and plot point at each other: a row marks its peak; a click near a peak picks its row
+    connect(peaks_, &QTableWidget::itemSelectionChanged, this, [this] {
+        const int k = scan_->currentIndex(), row = peaks_->currentRow();
+        if (k < 0 || k >= results_.size() || row < 0 || row >= results_[k].pt.peaks.size() || !peaks_->item(row, 0)) {
+            plot_->setMark(NAN, QString());
+            return;
+        }
+        plot_->setMark(results_[k].pt.peaks[row].tth, QStringLiteral("%1° · %2").arg(f(results_[k].pt.peaks[row].tth, 2), peaks_->item(row, 0)->text()));
+    });
+    connect(plot_, &Plot::clicked, this, [this](double x) {
+        const int k = scan_->currentIndex();
+        if (k < 0 || k >= results_.size() || modes_->currentRow() == 4) return;
+        const auto &pk = results_[k].pt.peaks;
+        int best = -1;
+        for (int i = 0; i < pk.size(); ++i)
+            if (best < 0 || std::abs(pk[i].tth - x) < std::abs(pk[best].tth - x)) best = i;
+        if (best < 0 || std::abs(pk[best].tth - x) > 0.6) { plot_->setMark(NAN, QString()); peaks_->clearSelection(); return; }
+        if (modes_->currentRow() != 1) modes_->setCurrentRow(1);   // the Peaks list, with that peak picked
+        peaks_->selectRow(best);
+        peaks_->scrollToItem(peaks_->item(best, 0));
+    });
     connect(compare_, &QTableWidget::cellClicked, this, [this](int row, int) {   // a row picks that scan
         if (row >= 0 && row < scan_->count()) scan_->setCurrentIndex(row);
     });
@@ -509,6 +532,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
 }
 
 void MainWindow::showScan(int k) {
+    plot_->setMark(NAN, QString());
     for (auto *t : {phases_, peaks_, cells_, layers_}) t->setRowCount(0);
     if (k < 0 || k >= results_.size()) {
         plot_->clear();
@@ -525,6 +549,13 @@ void MainWindow::showScan(int k) {
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
+    if (!r.pt.peaks.isEmpty()) {   // how much of the pattern the phases account for, and what is left
+        QStringList at;
+        for (int k : r.unexplained) if (k >= 0 && k < r.pt.peaks.size()) at << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
+        top += at.isEmpty() ? QStringLiteral("<b>Peaks explained</b> all %1<br>").arg(r.pt.peaks.size())
+                            : QStringLiteral("<b>Peaks explained</b> %1 of %2 · <span style='color:#d4a72c'>not: %3</span><br>")
+                                  .arg(r.pt.peaks.size() - at.size()).arg(r.pt.peaks.size()).arg(at.join(QStringLiteral(", ")));
+    }
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
     // the scan picked under Scan, named, in every mode

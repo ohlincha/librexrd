@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QFontInfo>
+#include <QLineF>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -584,6 +585,23 @@ void Plot::paintEvent(QPaintEvent *) {
         p.drawText(m_resetRect, Qt::AlignCenter, t);
         p.setBrush(Qt::NoBrush);
     }
+    if (std::isfinite(m_markX)) {   // the picked position: a line and its label
+        const QRectF r = area();
+        const double X = px(m_markX);
+        if (X >= r.left() && X <= r.right()) {
+            p.setPen(QPen(Theme::current().accent, 1.5, Qt::DashLine));
+            p.drawLine(QPointF(X, r.top()), QPointF(X, r.bottom()));
+            p.setFont(Theme::ui(11, QFont::DemiBold));
+            const double w = p.fontMetrics().horizontalAdvance(m_markLabel) + 12;
+            QRectF box(X + 6, r.top() + 6, w, 22);
+            if (box.right() > r.right()) box.moveRight(X - 6);
+            p.setPen(QPen(Theme::current().accent, 1));
+            p.setBrush(Theme::current().panel);
+            p.drawRoundedRect(box, 5, 5);
+            p.drawText(box, Qt::AlignCenter, m_markLabel);
+            p.setBrush(Qt::NoBrush);
+        }
+    }
     // the mouse over the plot: how to zoom, in one faint line at the bottom left
     if (m_interactive && m_mouse.x() >= 0 && !m_s.isEmpty()) {
         const QRectF r = area();
@@ -692,6 +710,7 @@ void Plot::mousePressEvent(QMouseEvent *e) {
     }
     if (m_interactive && e->button() == Qt::LeftButton && area().contains(e->position())) {
         m_dragging = true;
+        m_pressAt = e->position();
         m_mouse = e->position();
         setCursor(Qt::ClosedHandCursor);
     } else {
@@ -726,6 +745,12 @@ void Plot::mouseReleaseEvent(QMouseEvent *e) {
     if (m_dragging && e->button() == Qt::LeftButton) {
         m_dragging = false;
         unsetCursor();
+        if (QLineF(m_pressAt, e->position()).length() < 4) {   // a click, not a drag: report where
+            const QRectF r = area();
+            const double f = (e->position().x() - r.left()) / r.width();
+            const double x = m_x0 + (m_reverseX ? 1 - f : f) * (m_x1 - m_x0);
+            emit clicked(m_logX ? std::pow(10.0, x) : x);
+        }
     } else {
         QWidget::mouseReleaseEvent(e);
     }

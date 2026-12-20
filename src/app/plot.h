@@ -30,6 +30,10 @@ public:
     void setRightLabel(const QString &label);
     void setInteractionEnabled(bool enabled) { m_interactive = enabled; }
     void setFreeZoom(bool on) { m_freeZoom = on; }   // default off: spectra keep their baseline
+    void setMark(double x, const QString &label) { m_markX = x, m_markLabel = label; update(); }   // a picked position (NAN: none)
+signals:
+    void clicked(double x);   // a left click without dragging, in x axis units
+public:
     void resetView();
     bool zoomed() const { return m_view.has_value(); }
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
@@ -84,6 +88,9 @@ private:
     void fitHeight(ViewBounds &v) const;   // baseline kept: bottom at the whole view's, top over the data in the x range
     bool m_freeZoom = false;   // false (spectra): the baseline stays, zoom picks the x range; Ctrl gives free zoom
     double m_baseY = 0;        // the whole view's bottom, kept while zoomed
+    double m_markX = NAN;
+    QString m_markLabel;
+    QPointF m_pressAt{-1, -1};
     QVector<Series> m_s;
     bool m_latestOn = false, m_latestRight = false;
     QPointF m_latest;
