@@ -20,6 +20,64 @@ QString Result::verdict() const {
     return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
 }
 
+namespace {
+// a phase found: why some of its lines are not seen, and which lines are clearly stronger or weaker than in a powder
+void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVector<Finding> &F) {
+    auto hklOf = [](const Reflection &r) { return QStringLiteral("%1%2%3").arg(std::abs(r.h)).arg(std::abs(r.k)).arg(std::abs(r.l)); };
+    auto addF = [&](const QString &what, const QString &todo) { F.append(Finding{Finding::Note, name, what, todo}); };
+    QStringList missing;
+    double weakest = 0;   // the strongest of the lines not seen, % of the phase's strongest
+    int basalFound = 0, otherFound = 0, otherMissing = 0;
+    QMap<int, double> calc;
+    QMap<int, QString> hklAt;
+    for (int i = 0; i < m.refl.size(); ++i) {
+        const Reflection &r = m.refl[i];
+        if (r.intensity < 2) continue;
+        const bool basal = r.h == 0 && r.k == 0 && r.l != 0;
+        const int k = m.peakOf.value(i, -1);
+        if (k < 0) {
+            if (!missing.contains(hklOf(r))) missing << hklOf(r);
+            weakest = std::max(weakest, r.intensity);
+            if (!basal) ++otherMissing;
+        } else {
+            (basal ? basalFound : otherFound)++;
+            calc[k] += r.intensity;
+            if (!hklAt.contains(k)) hklAt[k] = hklOf(r);
+        }
+    }
+    const int notSeen = std::max(0, m.lines - m.found);
+    const bool cubic = m.cell.system == QLatin1String("cubic");
+    if (notSeen > 0 && !cubic && basalFound >= 1 && otherFound <= 1 && otherMissing > 0)
+        addF(QStringLiteral("Only its 00l lines are clear (%1 of %2 lines seen; not seen: %3). The crystals lie flat in the sample (flakes or "
+                            "plates), which strengthens the 00l lines and weakens the others: normal for graphite and layered materials in an "
+                            "electrode or a pressed sample.").arg(m.found).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", "))),
+             QStringLiteral("Nothing to do for an electrode. For a powder, grind finer and side-load to see the other lines."));
+    else if (notSeen > 0 && weakest <= 15)
+        addF(QStringLiteral("%1 of its %2 lines not seen (%3): all weak (at most %4 % of its strongest line), lost in the noise.")
+                 .arg(notSeen).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", "))).arg(weakest, 0, 'f', 0),
+             QStringLiteral("Nothing to do; a longer scan would show them."));
+    // intensities: each line against the phase's own scale (median observed/calculated); over 2× off is named
+    QVector<double> ratio;
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it)
+        if (pt.peaks[it.key()].area > 0 && !m.texPeaks.contains(it.key())) ratio << pt.peaks[it.key()].area / it.value();
+    if (ratio.size() < 3) return;
+    std::sort(ratio.begin(), ratio.end());
+    const double scale = ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
+    QStringList off;
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it) {
+        if (m.texPeaks.contains(it.key()) || !(pt.peaks[it.key()].area > 0)) continue;
+        const double x = pt.peaks[it.key()].area / it.value() / scale;
+        if (x >= 2 || x <= 0.5)
+            off << QStringLiteral("%1 %2× %3").arg(hklAt[it.key()]).arg(x >= 1 ? x : 1 / x, 0, 'f', 1)
+                       .arg(x >= 1 ? QStringLiteral("stronger") : QStringLiteral("weaker"));
+    }
+    if (!off.isEmpty())
+        addF(QStringLiteral("Line intensities differ from a powder: %1. Usual causes: mild preferred orientation (a foil, flat crystals) or "
+                            "another phase on that line.").arg(off.join(QStringLiteral(", "))),
+             QStringLiteral("Fine for identifying the phase; do not quantify from these intensities."));
+}
+}  // namespace
+
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o) {
     Result r;
     PeakOptions po;
@@ -170,6 +228,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled foil or sheet "
                                                            "gives (a current collector, a disc or a spacer), or with another phase on those lines.").arg(m.textured),
                     QStringLiteral("Expected for foil; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
+            explainPhase(pt, m, name, F);
         } else if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) {
             notNeeded << name;
             continue;
