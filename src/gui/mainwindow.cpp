@@ -163,7 +163,10 @@ MainWindow::MainWindow() {
     plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
     plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
     stack_ = new QStackedWidget(centre);
-    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("By chance"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
+    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("Coincidence"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
+    phases_->horizontalHeaderItem(3)->setToolTip(QStringLiteral("How often a phase that is NOT in the sample would still have this many lines fall on peaks, "
+                                                                "just by coincidence. Low (under 0.1 %) = real evidence. 11 % = one random phase in nine "
+                                                                "would match as well: no evidence it is there."));
     peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (°)"), QStringLiteral("η"), QStringLiteral("Height"), QStringLiteral("Area"), QStringLiteral("Size (nm)")}, stack_);
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Cell (Å, °)"), QStringLiteral("V (Å³)"),
                     QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
