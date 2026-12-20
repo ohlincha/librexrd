@@ -53,6 +53,7 @@ struct Match {
     QString textured;           // cubic: the one line family (h00, hh0 or hhh) scaled apart, e.g. "220 4.8× stronger"
     int texFamily = 0;          // that family (1 h00, 2 hh0, 3 hhh), 0 when none was needed
     double texScale = 1;        // its observed/calculated intensity relative to the other lines
+    double texBase = NAN;       // observed area / calculated intensity on the other lines (texture only)
     QSet<int> texPeaks;         // the measured peaks of that family
     QVector<int> explains;      // the measured peaks this phase accounts for (position and intensity)
     double score = 0;         // 0…1: share of the calculated intensity (in range) found among the measured peaks

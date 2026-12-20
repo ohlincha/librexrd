@@ -614,7 +614,7 @@ void MainWindow::fillPhases(const xrd::Result &r) {
 
 void MainWindow::fillPeaks(const xrd::Result &r) {
     xrd::Options o;
-    o.instFwhm = inst_->value() > 0 ? inst_->value() : NAN;
+    o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
     QVector<QStringList> who(r.pt.peaks.size());
     for (const auto &m : r.matches)
         if (m.verdict != xrd::Match::Absent && m.twinOf.isEmpty())

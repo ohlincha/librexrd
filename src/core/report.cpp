@@ -296,7 +296,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     if (!r.stronger.isEmpty()) {
         QSet<int> texturedPeaks;   // already named in a phase's texture note
         for (const Match &m : r.matches)
-            if (m.verdict == Match::Present && !m.textured.isEmpty()) texturedPeaks.unite(m.texPeaks);   // only the family it names
+            if (m.verdict == Match::Present && !m.textured.isEmpty() && m.texScale > 1) texturedPeaks.unite(m.texPeaks);   // only the family it names
         QStringList t;
         for (int k : r.stronger) if (!texturedPeaks.contains(k)) t << f(pt.peaks[k].tth, 2);
         if (!t.isEmpty())
@@ -325,7 +325,10 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             const PhaseSize &z = r.sizes[i];
             t += QStringLiteral("  %1 %2: %3").arg(m.verdict == Match::Present ? QStringLiteral("Present") : QStringLiteral("Possible"), m.cell.name, m.why);
             if (c.ok) {
-                auto e4 = [](double v, double s) { return QStringLiteral("%1(%2)").arg(f(v, 4)).arg(int(std::lround(s * 1e4))); };
+                auto e4 = [](double v, double s) {   // at least 1 in the last digit; no error shown when it is not a number
+                    if (!(s > 0) || !std::isfinite(s) || s > 1e6) return f(v, 4);
+                    return QStringLiteral("%1(%2)").arg(f(v, 4)).arg(std::max(1LL, std::llround(s * 1e4)));
+                };
                 t += QStringLiteral("; a %1 b %2 c %3 Å").arg(e4(c.a, c.sa), e4(c.b, c.sb), e4(c.c, c.sc));
                 const QString &sys = m.cell.system;   // angles the crystal system leaves free
                 if (sys == QLatin1String("rhombohedral") || sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic"))

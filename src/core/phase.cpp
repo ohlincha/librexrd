@@ -497,13 +497,15 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         QVector<double> g0, g1;
         split(0, &g0, &g1, nullptr, nullptr);
         m.consistent = agree(g0).n + agree(g1).n, m.peaksHit = g0.size() + g1.size();
-        m.texFamily = 0, m.texScale = 1, m.texPeaks.clear();
+        m.texFamily = 0, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear(), m.textured.clear();
+        const int plainConsistent = m.consistent;
         // texture (rolled foil, sheet): tried only when the plain test fails on intensities. One family may take its own
         // scale when all its lines agree with each other, the scale is within 50× of the rest, at least four lines are found
         // and at least two of the others agree among themselves; then the family counts as one agreeing observation
         // per line. A single wild line (500×) or a family whose orders disagree is never rescued.
-        const bool plainFits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit && m.consistent >= 3;
-        if (cubic && !plainFits && m.found >= 4) {
+        const double need = m.chance < 1e-3 ? 0.6 : 0.8;   // the share Present asks for at this chance
+        const bool plainFits = m.peaksHit > 0 && m.consistent >= need * m.peaksHit && m.consistent >= 3;
+        if (cubic && !plainFits && m.peaksHit >= 4) {
             int best = 0, bestC = m.consistent;
             double bestDev = 0;
             for (int f = 1; f <= 3; ++f) {
@@ -512,6 +514,10 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                 if (a1.isEmpty()) continue;
                 const Agree r0 = agree(a0), r1 = agree(a1);
                 if (r0.n < 2 || r1.n != a1.size()) continue;              // the rest carries the test; the family agrees within
+                if (r0.n < 0.6 * a0.size()) continue;                      // the rest must fit on its own
+                bool wild = false;   // and no other line wildly off: rolled foils show a second family a few times (up to ~20×) off,
+                for (double v : a0) wild = wild || std::abs(v - r0.centre) > std::log(20.0);   // a 500× line is not texture
+                if (wild) continue;
                 const double dev = std::abs(r1.centre - r0.centre);
                 if (dev > std::log(50.0)) continue;                        // beyond what texture does
                 const int c = r0.n + r1.n;
@@ -524,11 +530,19 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                 m.consistent = bestC;
                 m.texFamily = best;
                 m.texScale = std::exp(agree(a1).centre - agree(a0).centre);
+                m.texBase = std::exp(agree(a0).centre);   // the phase's own scale (observed area / calculated), for explainedBy
                 const double x = m.texScale;
                 hkl.removeDuplicates();
                 m.textured = QStringLiteral("%1 %2× %3").arg(hkl.join(QStringLiteral("/")))
                                  .arg(x >= 1 ? x : 1 / x, 0, 'f', 1)
                                  .arg(x >= 1 ? QStringLiteral("stronger") : QStringLiteral("weaker"));
+            }
+            // texture is kept only when it makes the phase Present; otherwise the plain count stands and nothing is textured
+            const bool presentWith = m.found >= 3 && m.score >= 0.6 && m.consistent >= 3 && m.consistent >= 0.6 * m.peaksHit
+                && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit));
+            if (best && !presentWith) {
+                m.consistent = plainConsistent;
+                m.texFamily = 0, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear(), m.textured.clear();
             }
         }
     }
@@ -776,7 +790,8 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     cov.lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), cov.hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
     for (const Peak &p : pt.peaks) cov.tt << p.tth;
     std::sort(cov.tt.begin(), cov.tt.end());
-    auto rank = [](const Match &x) { return std::make_tuple(int(x.verdict), -std::log10(std::max(x.chance, 1e-300)), x.score); };
+    // plain Present before texture-rescued Present: a phase that needs its own family scale never takes peaks first
+    auto rank = [](const Match &x) { return std::make_tuple(int(x.verdict), x.texFamily == 0, -std::log10(std::max(x.chance, 1e-300)), x.score); };
     for (int ip = 0; ip < phases.size(); ++ip) {
         const QVector<Reflection> refl = powderPattern(phases[ip], pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1));
         Match m = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0, cov, 0);
@@ -915,7 +930,8 @@ QVector<int> explainedBy(const Pattern &pt, const Match &m) {
     QVector<int> out;
     if (ratio.isEmpty()) return out;
     std::sort(ratio.begin(), ratio.end());
-    const double scale = ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
+    const double scale = m.texFamily && m.texBase > 0 ? m.texBase   // the scale judge() found on the non-family lines
+        : ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
     for (auto it = calc.cbegin(); it != calc.cend(); ++it)   // the textured family on its own scale
         if (pt.peaks[it.key()].area <= 3 * scale * (m.texPeaks.contains(it.key()) ? m.texScale : 1.0) * it.value()) out << it.key();
     return out;
@@ -1105,7 +1121,7 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m, const QSet
     f.a = c0[0], f.b = c0[1], f.c = c0[2], f.alpha = c0[3], f.beta = c0[4], f.gamma = c0[5], f.volume = c0[6], f.zero = par[basis.size()];
     for (double &v : var) v = std::max(0.0, v);   // round-off can leave a tiny negative variance
     f.sa = std::sqrt(var[0]), f.sb = std::sqrt(var[1]), f.sc = std::sqrt(var[2]), f.salpha = std::sqrt(var[3]), f.sbeta = std::sqrt(var[4]), f.sgamma = std::sqrt(var[5]);
-    f.svolume = std::sqrt(var[6]), f.szero = fitZero ? std::sqrt(cov[(np - 1) * np + np - 1] * s2) : 0.0;
+    f.svolume = std::sqrt(var[6]), f.szero = fitZero ? std::sqrt(std::max(0.0, cov[(np - 1) * np + np - 1] * s2)) : 0.0;
     Phase fitted;
     fitted.a = f.a, fitted.b = f.b, fitted.c = f.c, fitted.alpha = f.alpha, fitted.beta = f.beta, fitted.gamma = f.gamma;
     f.ok = std::isfinite(f.a + f.b + f.c + f.volume + f.alpha + f.beta + f.gamma + f.zero)

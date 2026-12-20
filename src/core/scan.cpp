@@ -22,7 +22,7 @@ bool fail(QString *error, const QString &why) {
 void setIf(double *to, const QString &text, double lo, double hi) {
     bool ok = false;
     const double v = text.trimmed().toDouble(&ok);
-    if (ok && v > lo && v <= hi) *to = v;   // above lo: one test with the analysis's (λ > 0.1 Å)
+    if (ok && (v > lo || (lo == 0 && v == 0)) && v <= hi) *to = v;   // above lo (λ > 0.1 Å, as the analysis tests); a ratio may be 0 (monochromated Kα1)
 }
 
 template <typename T> T get(const QByteArray &b, qint64 at) {
@@ -113,8 +113,9 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
             const QStringList f = x.readElementText().split(QLatin1Char(','));
             // time per step, a flag, then one column per scan axis, then the counts
             if (column2T < 0) column2T = axisIndex >= 0 && f.size() >= 2 + axes + 1 ? 2 + axisIndex : (f.size() >= 5 ? 2 : -1);
-            if (column2T < 0) continue;
-            if (f.size() <= column2T + 1) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
+            if (column2T < 0) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
+            const int minCols = axisIndex >= 0 ? 2 + axes + 1 : 5;   // every axis column plus the counts
+            if (f.size() < minCols || f.size() <= column2T + 1) return fail(error, QStringLiteral(".brml step %1 has too few columns").arg(s->tth.size() + 1));
             bool ok1 = false, ok2 = false;
             const double t = f[column2T].toDouble(&ok1), c = f.last().toDouble(&ok2);
             if (!ok1 || !ok2) return fail(error, QStringLiteral(".brml step %1 is not numeric").arg(s->tth.size() + 1));

@@ -137,7 +137,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     Pattern pt;
     pt.scan = scan;
     pt.l1 = scan.lambda1 > 0.1 ? scan.lambda1 : 1.540598;
-    pt.l2 = std::isfinite(scan.lambda2) ? scan.lambda2 : std::abs(pt.l1 - 1.540598) < 1e-3 ? 1.544426 : NAN;
+    pt.l2 = scan.lambda2 > 0.1 ? scan.lambda2 : std::abs(pt.l1 - 1.540598) < 1e-3 ? 1.544426 : NAN;
     pt.ratio = std::isfinite(scan.ratio) ? scan.ratio : 0.5;
     const QVector<double> &x = scan.tth, &y = scan.counts;
     const int n = x.size();
@@ -182,15 +182,17 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         while (r + 1 < n && sm[r] > sm[j] / 2) ++r;
         return std::abs(x[r] - x[l]);
     };
-    QVector<int> keep;
-    for (int i : cand) {
+    QVector<int> keep, order = cand;   // strongest first: a shoulder is tested only against peaks already kept (no "Kα2 of a Kα2")
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return sm[a] > sm[b]; });
+    for (int i : order) {
         bool shoulder = false;
-        for (int j : cand)
-            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < std::max(1.5 * step, std::min(0.03, 0.5 * halfWidth(j)))
+        for (int j : keep)
+            if (j != i && pt.ratio > 0 && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < std::max(1.5 * step, std::min(0.03, 0.5 * halfWidth(j)))
                 && sm[i] < 1.3 * pt.ratio * sm[j] + 3 * sigma(i))   // up to 1.3× the expected Kα2: the doublet's own
                 shoulder = true;
         if (!shoulder) keep << i;
     }
+    std::sort(keep.begin(), keep.end());
     for (int i : keep) {
         Peak p;
         p.tth = x[i];
@@ -265,7 +267,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         }
     }
     merge(pt.broad);
-    if (std::isnan(scan.lambda1)) pt.notes << QStringLiteral("Cu Kα assumed (the file gives no wavelength)");
+    if (!(scan.lambda1 > 0.1)) pt.notes << QStringLiteral("Cu Kα assumed (the file gives no wavelength)");
     if (scan.countsPerSecond) pt.notes << QStringLiteral("counts per second in the file: the counting noise is estimated");
     return pt;
 }
