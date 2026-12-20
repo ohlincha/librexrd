@@ -167,8 +167,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
                     QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
             if (!m.textured.isEmpty())
-                add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. This is what a rolled foil or sheet gives "
-                                                           "(a current collector, a disc or a spacer), not a powder.").arg(m.textured),
+                add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled foil or sheet "
+                                                           "gives (a current collector, a disc or a spacer), or with another phase on those lines.").arg(m.textured),
                     QStringLiteral("Expected for foil; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
         } else if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) {
             notNeeded << name;
@@ -199,8 +199,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     if (!r.stronger.isEmpty()) {
         QSet<int> texturedPeaks;   // already named in a phase's texture note
         for (const Match &m : r.matches)
-            if (m.verdict == Match::Present && !m.textured.isEmpty())
-                for (int k : m.peakOf) if (k >= 0) texturedPeaks << k;
+            if (m.verdict == Match::Present && !m.textured.isEmpty()) texturedPeaks.unite(m.texPeaks);   // only the family it names
         QStringList t;
         for (int k : r.stronger) if (!texturedPeaks.contains(k)) t << f(pt.peaks[k].tth, 2);
         if (!t.isEmpty())

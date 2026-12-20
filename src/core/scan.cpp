@@ -22,7 +22,7 @@ bool fail(QString *error, const QString &why) {
 void setIf(double *to, const QString &text, double lo, double hi) {
     bool ok = false;
     const double v = text.trimmed().toDouble(&ok);
-    if (ok && v >= lo && v <= hi) *to = v;
+    if (ok && v > lo && v <= hi) *to = v;   // above lo: one test with the analysis's (λ > 0.1 Å)
 }
 
 template <typename T> T get(const QByteArray &b, qint64 at) {
@@ -253,7 +253,7 @@ bool readScan(const QString &path, Scan *s, QString *error) {
         s->countsPerSecond = false;
         s->notes << QStringLiteral("cps × %1 s counting time = counts").arg(s->timePerStep);
     }
-    if (std::isnan(s->lambda1)) s->notes << QStringLiteral("no wavelength in the file: Cu Kα assumed");
+    if (!(s->lambda1 > 0.1)) s->notes << QStringLiteral("no wavelength in the file: Cu Kα assumed");
     return true;
 }
 

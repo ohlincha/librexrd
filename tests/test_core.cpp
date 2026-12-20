@@ -457,6 +457,40 @@ void testCubicFoilTexture() {   // rolled Cu foil: 220 far too strong; one cubic
     check(!m.isEmpty() && m[0].textured.startsWith(QLatin1String("220")), "textured Cu foil: 220 named as the textured family");
 }
 
+void testCubicTextureNegatives() {   // review: no rescue from one wild line, nor from a family whose orders disagree
+    const double a = 3.6149;
+    auto cuPhase = [] {
+        QVector<xrd::Phase> lib = xrd::builtInPhases(), cu;
+        for (const auto &p : lib) if (p.name.startsWith(QLatin1String("Cu "))) cu << p;
+        return cu;
+    };
+    const QVector<xrd::Phase> cu = cuPhase();
+    if (cu.isEmpty()) return;
+    auto scan = [&](const QVector<double> &h) {
+        const QVector<QVector<int>> hkl{{1, 1, 1}, {2, 0, 0}, {2, 2, 0}, {3, 1, 1}, {2, 2, 2}};
+        QVector<Refl> refl;
+        for (int k = 0; k < hkl.size() && k < h.size(); ++k)
+            if (h[k] > 0) refl << Refl{a / std::sqrt(double(hkl[k][0] * hkl[k][0] + hkl[k][1] * hkl[k][1] + hkl[k][2] * hkl[k][2])), h[k]};
+        return xrd::analyse(synthetic(refl, 60, 0.5, 9));
+    };
+    {   // three lines only, one of them 500× too strong: never Present through texture
+        const auto m = xrd::matchPhases(scan({4000, 1900, 400000, 0, 0}), cu);
+        check(!m.isEmpty() && m[0].textured.isEmpty(), "three lines, one wild: no texture rescue");
+    }
+    {   // four lines, one 500× off: beyond texture
+        const auto m = xrd::matchPhases(scan({4000, 1900, 400000, 700, 0}), cu);
+        check(!m.isEmpty() && m[0].textured.isEmpty(), "a line 500× off is not texture");
+    }
+    {   // a powder that passes plainly gets no texture note
+        const auto m = xrd::matchPhases(scan({4000, 1900, 1000, 700, 230}), cu);
+        check(!m.isEmpty() && m[0].verdict == xrd::Match::Present && m[0].textured.isEmpty(), "powder Cu: Present, no texture note");
+    }
+    {   // the {hhh} orders disagree with each other (111 far too weak, 222 far too strong): no family scale
+        const auto m = xrd::matchPhases(scan({60, 1900, 1000, 700, 12000}), cu);
+        check(!m.isEmpty() && m[0].texFamily != 3, "111 and 222 disagreeing: not one textured family");
+    }
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
@@ -473,6 +507,7 @@ int main(int argc, char **argv) {
     testKalpha2FineStep();
     testInflateShortTail();
     testCubicFoilTexture();
+    testCubicTextureNegatives();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

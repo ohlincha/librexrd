@@ -174,12 +174,19 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         for (int k = i + 1; k <= std::min(n - 1, i + W); ++k) lowR = std::min(lowR, sm[k]);
         if (sm[i] - std::max(lowL, lowR) > o.minSnr * sigma(i) || sm[i] - std::min(lowL, lowR) > 2 * o.minSnr * sigma(i)) cand << i;
     }
-    // a Kα2 shoulder of a stronger peak is not a peak of its own
+    // a Kα2 shoulder of a stronger peak is not a peak of its own: within half the parent's width (at most
+    // 0.03°, at least 1.5 steps) of where its Kα2 falls; narrow peaks keep a narrow window
+    auto halfWidth = [&](int j) {   // full width at half maximum of the smoothed peak, in degrees
+        int l = j, r = j;
+        while (l > 0 && sm[l] > sm[j] / 2) --l;
+        while (r + 1 < n && sm[r] > sm[j] / 2) ++r;
+        return std::abs(x[r] - x[l]);
+    };
     QVector<int> keep;
     for (int i : cand) {
         bool shoulder = false;
         for (int j : cand)
-            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < std::max(1.5 * step, 0.03)
+            if (j != i && std::isfinite(pt.l2) && sm[j] > sm[i] && std::abs(kAlpha2Position(x[j], pt.l1, pt.l2) - x[i]) < std::max(1.5 * step, std::min(0.03, 0.5 * halfWidth(j)))
                 && sm[i] < 1.3 * pt.ratio * sm[j] + 3 * sigma(i))   // up to 1.3× the expected Kα2: the doublet's own
                 shoulder = true;
         if (!shoulder) keep << i;

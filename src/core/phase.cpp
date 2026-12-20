@@ -469,52 +469,62 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                 calc[k] += m.refl[i].intensity;
                 basal[k] = (basal.contains(k) ? basal[k] : true) && b;
             }
-        // the most ratios within 4× of each other, per group, summed over the groups
+        // the most ratios within 4× of each other, per group, summed over the groups; also the median of that agreeing set
+        struct Agree { int n = 0; double centre = 0; };
         auto agree = [](QVector<double> g) {
             std::sort(g.begin(), g.end());
-            int bestN = 0;
+            Agree r;
             for (int a = 0, b = 0; a < g.size(); ++a) {
                 while (b < g.size() && g[b] - g[a] <= std::log(4.0)) ++b;
-                bestN = std::max(bestN, b - a);
+                if (b - a > r.n) {
+                    r.n = b - a;
+                    const int n = b - a;
+                    r.centre = n % 2 ? g[a + n / 2] : (g[a + n / 2 - 1] + g[a + n / 2]) / 2;
+                }
             }
-            return bestN;
+            return r;
         };
-        auto median = [](QVector<double> g) {
-            std::sort(g.begin(), g.end());
-            const int n = g.size();
-            return n == 0 ? 0.0 : n % 2 ? g[n / 2] : (g[n / 2 - 1] + g[n / 2]) / 2;
-        };
-        auto split = [&](int apart, QVector<double> *g0, QVector<double> *g1, QStringList *hkl) {
+        auto split = [&](int apart, QVector<double> *g0, QVector<double> *g1, QStringList *hkl, QSet<int> *peaks) {
             for (auto it = calc.cbegin(); it != calc.cend(); ++it) {
                 if (!(pt.peaks[it.key()].area > 0)) continue;
                 const double v = std::log(pt.peaks[it.key()].area / it.value());
                 const bool own = apart ? fam.value(it.key()) == apart : basal[it.key()];
                 (own ? *g1 : *g0) << v;
                 if (own && hkl) *hkl << famHkl.value(it.key());
+                if (own && peaks) *peaks << it.key();
             }
         };
         QVector<double> g0, g1;
-        split(0, &g0, &g1, nullptr);
-        m.consistent = agree(g0) + agree(g1), m.peaksHit = g0.size() + g1.size();
-        if (cubic && m.consistent < m.peaksHit) {
+        split(0, &g0, &g1, nullptr, nullptr);
+        m.consistent = agree(g0).n + agree(g1).n, m.peaksHit = g0.size() + g1.size();
+        m.texFamily = 0, m.texScale = 1, m.texPeaks.clear();
+        // texture (rolled foil, sheet): tried only when the plain test fails on intensities. One family may take its own
+        // scale when all its lines agree with each other, the scale is within 50× of the rest, at least four lines are found
+        // and at least two of the others agree among themselves; then the family counts as one agreeing observation
+        // per line. A single wild line (500×) or a family whose orders disagree is never rescued.
+        const bool plainFits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit && m.consistent >= 3;
+        if (cubic && !plainFits && m.found >= 4) {
             int best = 0, bestC = m.consistent;
             double bestDev = 0;
             for (int f = 1; f <= 3; ++f) {
                 QVector<double> a0, a1;
-                split(f, &a0, &a1, nullptr);
-                // the rest must still carry the judgement: at least two lines that agree among themselves (a cubic phase
-                // gives few lines; their positions, all on one cell, carry most of the evidence)
-                if (a1.isEmpty() || agree(a0) < 2) continue;
-                const int c = agree(a0) + agree(a1);
-                const double dev = std::abs(median(a1) - median(a0));   // on a tie, the family furthest off is the textured one
+                split(f, &a0, &a1, nullptr, nullptr);
+                if (a1.isEmpty()) continue;
+                const Agree r0 = agree(a0), r1 = agree(a1);
+                if (r0.n < 2 || r1.n != a1.size()) continue;              // the rest carries the test; the family agrees within
+                const double dev = std::abs(r1.centre - r0.centre);
+                if (dev > std::log(50.0)) continue;                        // beyond what texture does
+                const int c = r0.n + r1.n;
                 if (c > bestC || (best && c == bestC && dev > bestDev)) best = f, bestC = c, bestDev = dev;
             }
             if (best) {
                 QVector<double> a0, a1;
                 QStringList hkl;
-                split(best, &a0, &a1, &hkl);
+                split(best, &a0, &a1, &hkl, &m.texPeaks);
                 m.consistent = bestC;
-                const double x = std::exp(median(a1) - median(a0));
+                m.texFamily = best;
+                m.texScale = std::exp(agree(a1).centre - agree(a0).centre);
+                const double x = m.texScale;
                 hkl.removeDuplicates();
                 m.textured = QStringLiteral("%1 %2× %3").arg(hkl.join(QStringLiteral("/")))
                                  .arg(x >= 1 ? x : 1 / x, 0, 'f', 1)
@@ -530,7 +540,7 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         m.verdict = Match::Present;
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
         if (!m.textured.isEmpty())
-            m.why += QStringLiteral("; textured: %1 than in a powder, as in a rolled foil or sheet").arg(m.textured);
+            m.why += QStringLiteral("; textured: %1 than in a powder, consistent with preferred orientation as in a rolled foil or sheet").arg(m.textured);
     } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
         m.verdict = Match::Absent;
         m.why = QStringLiteral("%1 of %2 lines fall on peaks, but their intensities do not fit this phase (%3 of %4 agree)")
@@ -786,11 +796,13 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             Phase q = r;
             q.cellRefined = true;
             q.a = f.a, q.b = f.b, q.c = f.c, q.alpha = f.alpha, q.beta = f.beta, q.gamma = f.gamma;
-            Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), ip, f.zero - 0.03, f.zero + 0.03, tol, 0, cov,
+            Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), ip, std::max(-0.30, f.zero - 0.03), std::min(0.30, f.zero + 0.03), tol, 0, cov,
                                f.parameters);
             s.cell = q;
-            if (f.zeroFixed)   // the zero is the matched one, from the whole ±0.3° search: that search counts, not ±0.03°
-                s.chance = std::min(1.0, s.chance * (0.60 / tol + 1) / (0.06 / tol + 1));
+            if (f.zeroFixed) {   // the zero is the matched one, from the whole ±0.3° search: that search counts, not the rematch's
+                const double width = std::min(0.30, f.zero + 0.03) - std::max(-0.30, f.zero - 0.03);
+                s.chance = std::min(1.0, s.chance * (0.60 / tol + 1) / (width / tol + 1));
+            }
             judge(pt, s, {});
             if (rank(s) > rank(m)) m = s;
             break;
@@ -802,7 +814,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     {
         QSet<int> taken;
         for (Match &m : out) {
-            if (m.verdict != Match::Present && m.found >= 3) {
+            if ((m.verdict != Match::Present || m.texFamily) && m.found >= 3) {   // a texture-rescued verdict must survive too
                 QSet<int> mine;
                 for (int i = 0; i < m.peakOf.size(); ++i) if (m.peakOf[i] >= 0) mine << m.peakOf[i];
                 if (mine.intersects(taken)) judge(pt, m, taken);
@@ -820,9 +832,11 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             const Match &m = out[j];
             if (m.verdict != Match::Possible || m.found < 3 || m.score < 0.6 || m.chance >= 0.05) continue;
             if (m.peaksHit < 2 || m.consistent < 0.6 * m.peaksHit) continue;
-            for (int i = 0; i < m.refl.size(); ++i) {
-                const int k = m.peakOf[i];
-                if (k >= 0 && m.refl[i].intensity >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20 && !claim[k].contains(j)) claim[k] << j;
+            QMap<int, double> onPeak;   // calculated intensity per measured peak: inequivalent lines at one spacing count together
+            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf[i] >= 0) onPeak[m.peakOf[i]] += m.refl[i].intensity;
+            for (auto it = onPeak.cbegin(); it != onPeak.cend(); ++it) {
+                const int k = it.key();
+                if (it.value() >= 99.9 && !near.contains(k) && pt.peaks[k].snr >= 20 && !claim[k].contains(j)) claim[k] << j;
             }
         }
         for (auto it = claim.cbegin(); it != claim.cend(); ++it) {
@@ -897,13 +911,13 @@ QVector<int> explainedBy(const Pattern &pt, const Match &m) {
         if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) calc[m.peakOf[i]] += m.refl[i].intensity;
     QVector<double> ratio;
     for (auto it = calc.cbegin(); it != calc.cend(); ++it)
-        if (pt.peaks[it.key()].area > 0) ratio << pt.peaks[it.key()].area / it.value();
+        if (pt.peaks[it.key()].area > 0 && !m.texPeaks.contains(it.key())) ratio << pt.peaks[it.key()].area / it.value();
     QVector<int> out;
     if (ratio.isEmpty()) return out;
     std::sort(ratio.begin(), ratio.end());
     const double scale = ratio.size() % 2 ? ratio[ratio.size() / 2] : (ratio[ratio.size() / 2 - 1] + ratio[ratio.size() / 2]) / 2;
-    for (auto it = calc.cbegin(); it != calc.cend(); ++it)
-        if (pt.peaks[it.key()].area <= 3 * scale * it.value()) out << it.key();
+    for (auto it = calc.cbegin(); it != calc.cend(); ++it)   // the textured family on its own scale
+        if (pt.peaks[it.key()].area <= 3 * scale * (m.texPeaks.contains(it.key()) ? m.texScale : 1.0) * it.value()) out << it.key();
     return out;
 }
 
