@@ -166,6 +166,10 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             if (!m.missingStrong.isEmpty())
                 add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
                     QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
+            if (!m.textured.isEmpty())
+                add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. This is what a rolled foil or sheet gives "
+                                                           "(a current collector, a disc or a spacer), not a powder.").arg(m.textured),
+                    QStringLiteral("Expected for foil; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
         } else if (m.verdict == Match::Possible && !m.twinOf.isEmpty()) {
             notNeeded << name;
             continue;
@@ -193,10 +197,15 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             QStringLiteral("Another phase: add its CIF or card."));
     }
     if (!r.stronger.isEmpty()) {
+        QSet<int> texturedPeaks;   // already named in a phase's texture note
+        for (const Match &m : r.matches)
+            if (m.verdict == Match::Present && !m.textured.isEmpty())
+                for (int k : m.peakOf) if (k >= 0) texturedPeaks << k;
         QStringList t;
-        for (int k : r.stronger) t << f(pt.peaks[k].tth, 2);
-        add(F, Finding::Note, QStringLiteral("intensities"), QStringLiteral("Peak(s) stronger than the phases predict: %1°.").arg(t.join(QStringLiteral(", "))),
-            QStringLiteral("Texture (preferred orientation) or an unlisted phase on the same line."));
+        for (int k : r.stronger) if (!texturedPeaks.contains(k)) t << f(pt.peaks[k].tth, 2);
+        if (!t.isEmpty())
+            add(F, Finding::Note, QStringLiteral("intensities"), QStringLiteral("Peak(s) stronger than the phases predict: %1°.").arg(t.join(QStringLiteral(", "))),
+                QStringLiteral("Texture (preferred orientation) or an unlisted phase on the same line."));
     }
     bool anySize = false;
     for (int i = 0; i < r.sizes.size(); ++i) anySize |= r.matches[i].verdict == Match::Present && std::isfinite(r.sizes[i].scherrerNm);

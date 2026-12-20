@@ -530,7 +530,7 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         m.verdict = Match::Present;
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
         if (!m.textured.isEmpty())
-            m.why += QStringLiteral("; textured: %1 than in a powder (one line family, as in rolled foil or sheet)").arg(m.textured);
+            m.why += QStringLiteral("; textured: %1 than in a powder, as in a rolled foil or sheet").arg(m.textured);
     } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
         m.verdict = Match::Absent;
         m.why = QStringLiteral("%1 of %2 lines fall on peaks, but their intensities do not fit this phase (%3 of %4 agree)")
