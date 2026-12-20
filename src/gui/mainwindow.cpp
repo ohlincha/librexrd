@@ -217,6 +217,12 @@ MainWindow::MainWindow() {
         const QString d = QFileDialog::getExistingDirectory(this, QStringLiteral("Open folder"), QSettings().value("dir").toString());
         if (!d.isEmpty()) openFiles({d});
     });
+    file->addAction(QStringLiteral("Add scans to compare…"), this, [this] {
+        const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Add scans to compare"), QSettings().value("dir").toString(),
+                                                             xrd::scanFilters().join(QStringLiteral(";;")));
+        if (!fs.isEmpty()) openFiles(fs, true);
+    });
+    file->addSeparator();
     file->addAction(QStringLiteral("Add references…"), this, [this] { addRef_->click(); });
     file->addSeparator();
     save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
@@ -351,7 +357,7 @@ QVector<xrd::Phase> MainWindow::referencesInUse() const {
     return v;
 }
 
-void MainWindow::openFiles(const QStringList &paths) {
+void MainWindow::openFiles(const QStringList &paths, bool add) {
     QStringList files;
     for (const QString &p : paths) {
         const QFileInfo fi(p);
@@ -364,6 +370,7 @@ void MainWindow::openFiles(const QStringList &paths) {
         while (it.hasNext()) files << it.next();
     }
     QStringList bad;
+    if (!add && !files.isEmpty()) paths_.clear(), scans_.clear();   // Open starts afresh; Add scans to compare keeps them
     const int before = scans_.size();
     for (const QString &p : files) {
         if (paths_.contains(p)) continue;

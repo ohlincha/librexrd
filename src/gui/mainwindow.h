@@ -18,7 +18,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     MainWindow();
-    void openFiles(const QStringList &paths);
+    void openFiles(const QStringList &paths, bool add = false);   // replaces what is open unless add (Add scans to compare)
     void openExample();
 
 protected:
