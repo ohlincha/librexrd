@@ -69,6 +69,8 @@ void setRow(QTableWidget *t, int r, const QStringList &v, const QColor &c = QCol
 QTableWidget *table(const QStringList &head, QWidget *p) {
     auto *t = new QTableWidget(0, head.size(), p);
     t->setHorizontalHeaderLabels(head);
+    for (int j = 0; j < head.size(); ++j)   // titles line up with their cells: text left, numbers right
+        t->horizontalHeaderItem(j)->setTextAlignment((j ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     t->verticalHeader()->hide();
     t->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int j = 1; j < head.size(); ++j) t->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
@@ -414,7 +416,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
     const Theme &th = Theme::current();
     const xrd::Scan &s = r.pt.scan;
     QVector<Plot::Series> ser;
-    Plot::Series data, bg, tops;
+    Plot::Series data, bg;
     double ymax = 0;
     for (int i = 0; i < s.tth.size(); ++i) {
         data.pts << QPointF(s.tth[i], s.counts[i]), ymax = std::max(ymax, s.counts[i]);
@@ -422,29 +424,48 @@ void MainWindow::plotScan(const xrd::Result &r) {
     }
     data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Data");
     bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background");
-    for (const auto &p : r.pt.peaks) {
-        int j = 0;
-        while (j + 1 < s.tth.size() && s.tth[j] < p.tth) ++j;
-        tops.pts << QPointF(p.tth, p.height + (j < r.pt.bg.size() ? r.pt.bg[j] : 0));
+    // each measured peak: a short tick just above its top, in the colour of the phase that explains it (grey: none);
+    // the phases' calculated lines in bands under the pattern, in the same colours
+    QVector<int> owner(r.pt.peaks.size(), -1);
+    QVector<const xrd::Match *> shown;
+    for (const auto &m : r.matches)
+        if (m.verdict != xrd::Match::Absent && m.twinOf.isEmpty()) shown << &m;
+    for (int q = 0; q < shown.size(); ++q)
+        for (int k : shown[q]->explains)
+            if (k >= 0 && k < owner.size() && owner[k] < 0) owner[k] = q;
+    QVector<Plot::Series> ticks(shown.size() + 1);
+    const double lift = 0.025 * ymax, len = 0.05 * ymax;
+    for (int k = 0; k < r.pt.peaks.size(); ++k) {
+        const auto &p = r.pt.peaks[k];
+        const double half = std::max(0.05, p.fwhm / 2);
+        double top = 0;
+        for (int i = 0; i < s.tth.size(); ++i)
+            if (std::abs(s.tth[i] - p.tth) <= half) top = std::max(top, s.counts[i]);
+        Plot::Series &t = ticks[owner[k] < 0 ? shown.size() : owner[k]];
+        t.pts << QPointF(p.tth, top + lift) << QPointF(p.tth, top + lift + len) << QPointF(NAN, NAN);
     }
-    tops.color = th.accent, tops.ring = true, tops.size = 4, tops.label = QStringLiteral("Peaks");
-    ser << data << bg << tops;
-    // the phases found: their lines in bands under the pattern, tallest = band height
+    ser << data << bg;
+    for (int q = 0; q <= shown.size(); ++q) {
+        Plot::Series &t = ticks[q];
+        if (t.pts.isEmpty()) continue;
+        t.color = q < shown.size() ? th.series(2 + q % 6) : th.muted;
+        t.line = true, t.markers = false;
+        t.label = q < shown.size() ? QString() : QStringLiteral("Peak not explained");
+        ser << t;
+    }
     const double band = 0.12 * ymax;
-    int k = 0;
-    for (const auto &m : r.matches) {
-        if (m.verdict == xrd::Match::Absent || !m.twinOf.isEmpty()) continue;
+    for (int q = 0; q < shown.size(); ++q) {
+        const xrd::Match &m = *shown[q];
         Plot::Series st;
-        const double base = -(k + 1) * band * 1.1;
+        const double base = -(q + 1) * band * 1.1;
         for (const auto &x : m.refl) {
             if (x.intensity < 1) continue;
             const double t = x.tth + m.shift;
             st.pts << QPointF(t, base) << QPointF(t, base + band * x.intensity / 100) << QPointF(NAN, NAN);
         }
-        st.color = th.series(2 + k % 6), st.line = true, st.markers = false;
+        st.color = th.series(2 + q % 6), st.line = true, st.markers = false;
         st.label = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());
         ser << st;
-        ++k;
     }
     plot_->resetView();
     plot_->setSeries(ser);
@@ -575,6 +596,7 @@ void MainWindow::fillCells(const xrd::Result &r) {
                            z.whR2 > 0.8 ? f(z.whNm, 0) : QStringLiteral("–"), z.whR2 > 0.8 ? f(100 * z.whStrain, 3) : QStringLiteral("–")});
         if (!c.ok) cells_->item(n, 1)->setToolTip(c.why);
         cells_->item(n, 1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        cells_->horizontalHeaderItem(1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         ++n;
     }
 }
