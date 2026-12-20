@@ -440,6 +440,23 @@ void testMatchAndRefine() {
     check(f.ok && f.sa > 0 && f.sa < 1e-3 && f.used >= 6, "Si a error small, ≥6 reflections", f.sa, f.used);
 }
 
+void testCubicFoilTexture() {   // rolled Cu foil: 220 far too strong; one cubic line family may be scaled apart
+    const double a = 3.6149;
+    QVector<Refl> refl;
+    const QVector<QVector<int>> hkl{{1, 1, 1}, {2, 0, 0}, {2, 2, 0}, {3, 1, 1}, {2, 2, 2}};
+    const QVector<double> h{4000, 1900, 20000, 700, 230};
+    for (int k = 0; k < hkl.size(); ++k)
+        refl << Refl{a / std::sqrt(double(hkl[k][0] * hkl[k][0] + hkl[k][1] * hkl[k][1] + hkl[k][2] * hkl[k][2])), h[k]};
+    const xrd::Pattern pt = xrd::analyse(synthetic(refl, 60, 0.5, 7));
+    QVector<xrd::Phase> lib = xrd::builtInPhases(), cu;
+    for (const auto &p : lib) if (p.name.startsWith(QLatin1String("Cu "))) cu << p;
+    check(cu.size() == 1, "built-in library has Cu", cu.size(), 1);
+    if (cu.isEmpty()) return;
+    const auto m = xrd::matchPhases(pt, cu);
+    check(!m.isEmpty() && m[0].verdict == xrd::Match::Present, "textured Cu foil: Present", m.value(0).verdict, xrd::Match::Present);
+    check(!m.isEmpty() && m[0].textured.startsWith(QLatin1String("220")), "textured Cu foil: 220 named as the textured family");
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
@@ -455,6 +472,7 @@ int main(int argc, char **argv) {
     testFineStep();
     testKalpha2FineStep();
     testInflateShortTail();
+    testCubicFoilTexture();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

@@ -50,6 +50,7 @@ struct Match {
     QStringList missingStrong;  // strong calculated lines (≥ 30 %) without a measured peak, as "hkl 2θ"
     QString why;                // the verdict in words
     QString twinOf;             // a stronger match that accounts for the same peaks
+    QString textured;           // cubic: the one line family (h00, hh0 or hhh) scaled apart, e.g. "220 4.8× stronger"
     QVector<int> explains;      // the measured peaks this phase accounts for (position and intensity)
     double score = 0;         // 0…1: share of the calculated intensity (in range) found among the measured peaks
     double explained = 0;     // share of the measured peaks this phase accounts for
