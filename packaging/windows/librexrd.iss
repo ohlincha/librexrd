@@ -7,7 +7,8 @@
 #define OutName "LibreXRD-" + AppVersion + "-Windows-x64-Setup"
 
 [Setup]
-AppId={{EE3F030C-6FC2-4E0D-ACCC-4B417919DC74}
+; own id since 0.1.3: up to 0.1.2 it was LibreXPS's by mistake, and both went into one folder
+AppId={{7796EEFA-EF99-44A3-B61F-58FD3B2624C9}
 AppName=LibreXRD
 AppVersion={#AppVersion}
 AppPublisher=C. André Ohlin, Umeå University
@@ -31,6 +32,11 @@ WizardStyle=modern
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+; what an older LibreXRD left in LibreXPS's folder
+[InstallDelete]
+Type: files; Name: "{autopf}\LibreXPS\LibreXRD.exe"
+Type: files; Name: "{autopf}\LibreXPS\librexrd-cli.exe"
 
 [Files]
 Source: "..\..\dist\LibreXRD\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
