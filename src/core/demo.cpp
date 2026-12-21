@@ -1,8 +1,8 @@
 #include "core/demo.h"
+#include "core/noise.h"
 #include "core/peaks.h"
 #include "core/phase.h"
 
-#include <random>
 
 namespace xrd {
 
@@ -29,7 +29,7 @@ Scan demoScan() {
             y += h * pseudoVoigt(t, t1, fw, 0.5) + 0.5 * h * pseudoVoigt(t, kAlpha2Position(t1, s.lambda1, s.lambda2), fw, 0.5);
         }
         s.tth << t;
-        s.counts << double(std::poisson_distribution<int>(y)(rng));
+        s.counts << countsOf(y, rng);
     }
     s.timePerStep = 1;
     return s;

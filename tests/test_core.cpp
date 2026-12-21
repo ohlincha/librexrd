@@ -1,5 +1,6 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
 #include "core/hall.h"
+#include "core/noise.h"
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -49,7 +50,7 @@ xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsign
             y += 0.5 * r.height * xrd::pseudoVoigt(t, xrd::kAlpha2Position(t1, l1, l2), fwhm, eta);
         }
         s.tth << t;
-        s.counts << double(std::poisson_distribution<int>(y)(rng));
+        s.counts << xrd::countsOf(y, rng);
     }
     return s;
 }
@@ -196,7 +197,7 @@ void testKalpha2FineStep() {
                 y += 20000 * xrd::pseudoVoigt(t, t1, 0.06, 0.5);
                 y += 10000 * xrd::pseudoVoigt(t, xrd::kAlpha2Position(t1, l1, l2) + 0.02, 0.06, 0.5);
             }
-            s.tth << t, s.counts << double(std::poisson_distribution<int>(y)(rng));
+            s.tth << t, s.counts << xrd::countsOf(y, rng);
         }
         extra += xrd::analyse(s).peaks.size() - 3;
     }
