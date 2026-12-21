@@ -1,4 +1,8 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include "core/hall.h"
+#include <QDir>
+#include <QFile>
+#include <QRegularExpression>
 #include "core/cod.h"
 #include "core/inflate.h"
 #include "core/peaks.h"
@@ -492,6 +496,28 @@ void testCubicTextureNegatives() {   // review: no rescue from one wild line, no
     }
 }
 
+static void testHall() {
+    int compared = 0;
+    for (const QFileInfo &f : QDir(QStringLiteral(PHASES_DIR)).entryInfoList({"*.cif"})) {   // the symbol against the operators the same file lists
+        QFile file(f.filePath());
+        file.open(QIODevice::ReadOnly);
+        const QString text = QString::fromUtf8(file.readAll());
+        static const QRegularExpression re(QStringLiteral("space_group_name_Hall\\s+'([^\\n]*)'"));
+        const auto m = re.match(text);
+        QVector<xrd::Phase> p;
+        QString e;
+        if (!m.hasMatch() || !xrd::parseCif(text, &p, &e)) continue;
+        ++compared;
+        const auto ops = xrd::hallOperators(m.captured(1));
+        const bool same = xrd::sameGroup(ops, p[0].ops);
+        if (!same) std::printf("  %s %s: %d operators, the file has %d\n", qPrintable(f.fileName()), qPrintable(m.captured(1)), int(ops.size()), int(p[0].ops.size()));
+        check(same, "Hall symbol gives the file's own operators");
+    }
+    check(compared >= 20, "Hall symbols compared", compared);
+    check(xrd::hallOperators("-P 2n 2ac").size() == 8 && xrd::hallOperators("P 1").size() == 1 && xrd::hallOperators("P 4w 2c (0 0 1)").size() == 8, "Hall: orders");
+    check(xrd::hallOperators("nonsense").isEmpty() && xrd::hallOperators("").isEmpty() && xrd::hallOperators("P 2 2 (x-y,x+y,z)").isEmpty(), "Hall: not understood is empty");
+}
+
 static void testCod() {
     using xrd::codQuery;
     check(codQuery("LiFePO4") == "formula=Fe%20Li%20O4%20P&format=json", "COD: formula in Hill order");
@@ -528,6 +554,7 @@ int main(int argc, char **argv) {
     testCubicFoilTexture();
     testCubicTextureNegatives();
     testCod();
+    testHall();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

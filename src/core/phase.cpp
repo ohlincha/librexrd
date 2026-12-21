@@ -1,4 +1,6 @@
 #include "core/phase.h"
+
+#include "core/hall.h"
 #include "core/scattering.h"
 
 #include <QFile>
@@ -267,6 +269,10 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         if (p.atoms.isEmpty()) {
             if (error) *error = QStringLiteral("%1: no atom sites (for a list of lines use a reference card)").arg(b.name);
             continue;
+        }
+        if (p.ops.isEmpty()) {   // older entries give only the space group's symbol
+            p.ops = hallOperators(str(item({"_space_group_name_hall", "_symmetry_space_group_name_hall"})));
+            if (!p.ops.isEmpty()) p.notes << QStringLiteral("symmetry operators from the Hall symbol");
         }
         if (p.ops.isEmpty()) {
             if (sg > 1 || (!hm.isEmpty() && hm != QLatin1String("P1"))) {

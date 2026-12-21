@@ -32,6 +32,7 @@ qt_add_resources(librexrd res PREFIX "/" BASE resources FILES resources/theme.qs
 enable_testing()
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
+target_compile_definitions(test_core PRIVATE PHASES_DIR="${CMAKE_SOURCE_DIR}/resources/phases")
 add_test(NAME core COMMAND test_core)
 
 # by hand, needs the internet: coddialog_live QUERY PICTURE.png
