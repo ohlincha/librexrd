@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.1.1](https://github.com/ohlincha/librexrd/releases/latest)** (20 December 2026): textured cubic foils (Cu, Al) recognised.
+**Latest release: [0.1.2](https://github.com/ohlincha/librexrd/releases/latest)** (22 December 2026): search of the Crystallography Open Database, 42 built-in phases.
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
@@ -19,7 +19,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - CIFs: your own, or from other sources.
   - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
     intensity.
-  - 24 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
+  - 42 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
 
 ## What it reports
 
