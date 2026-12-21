@@ -19,6 +19,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <cmath>
+#include <memory>
 
 namespace {
 constexpr qint64 kMaxList = 40 << 20, kMaxCif = 20 << 20;
@@ -30,6 +31,28 @@ QNetworkRequest request(const QString &url) {
     r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     r.setTransferTimeout(15000);
     return r;
+}
+
+// the answer as it comes in, never more than max bytes
+std::shared_ptr<QByteArray> collect(QNetworkReply *r, qint64 max) {
+    auto body = std::make_shared<QByteArray>();
+    r->setReadBufferSize(1 << 20);
+    auto take = [r, body, max] {
+        *body += r->read(max + 1 - body->size());
+        if (body->size() > max) r->abort();
+    };
+    QObject::connect(r, &QNetworkReply::readyRead, r, take);
+    QObject::connect(r, &QNetworkReply::finished, r, [r, take] { if (r->error() == QNetworkReply::NoError) take(); });
+    return body;
+}
+
+// is this CIF the entry asked for?
+bool isEntry(const QByteArray &cif, const QString &id, QString *error) {
+    QVector<xrd::Phase> p;
+    if (!xrd::parseCif(QString::fromUtf8(cif), &p, error)) return false;
+    for (const auto &x : p) if (x.source == QStringLiteral("COD ") + id) return true;
+    if (error) *error = QStringLiteral("another entry came back");
+    return false;
 }
 
 QString cell(const xrd::CodEntry &e) {
@@ -131,13 +154,13 @@ void CodDialog::search() {
 void CodDialog::ask(int server) {
     busy(true, server ? QStringLiteral("The main server does not answer; trying the other…") : QStringLiteral("Searching…"));
     QNetworkReply *r = reply_ = net_->get(request(xrd::codServers()[server] + QStringLiteral("result.php?") + query_));
-    connect(r, &QNetworkReply::downloadProgress, r, [r](qint64 got, qint64) { if (got > kMaxList) r->abort(); });
-    connect(r, &QNetworkReply::finished, this, [this, r, server] {
+    auto body = collect(r, kMaxList);
+    connect(r, &QNetworkReply::finished, this, [this, r, server, body] {
         reply_ = nullptr;
         r->deleteLater();
         QVector<xrd::CodEntry> found;
         QString err = r->error() == QNetworkReply::NoError ? QString() : r->errorString();
-        if (!err.isEmpty() || !xrd::parseCodList(r->readAll(), &found, &err)) {
+        if (!err.isEmpty() || !xrd::parseCodList(*body, &found, &err)) {
             if (server + 1 < xrd::codServers().size()) return ask(server + 1);
             return busy(false, QStringLiteral("The database could not be reached: %1").arg(err));
         }
@@ -179,22 +202,21 @@ void CodDialog::fetchNext(int server) {
         queue_.removeFirst();
         return fetchNext(0);
     }
-    if (QFile::exists(to)) {   // fetched before
+    if (QFile old(to); old.open(QIODevice::ReadOnly) && isEntry(old.read(kMaxCif), id, nullptr)) {   // fetched before
         files_ << to;
         queue_.removeFirst();
         return fetchNext(0);
     }
     busy(true, QStringLiteral("Fetching %1…").arg(id));
     QNetworkReply *r = reply_ = net_->get(request(xrd::codServers()[server] + id + QStringLiteral(".cif")));
-    connect(r, &QNetworkReply::downloadProgress, r, [r](qint64 got, qint64) { if (got > kMaxCif) r->abort(); });
-    connect(r, &QNetworkReply::finished, this, [this, r, server, id, to] {
+    auto body = collect(r, kMaxCif);
+    connect(r, &QNetworkReply::finished, this, [this, r, server, id, to, body] {
         reply_ = nullptr;
         r->deleteLater();
-        const QByteArray data = r->readAll();
+        const QByteArray data = *body;
         QString err = r->error() == QNetworkReply::NoError ? QString() : r->errorString();
-        QVector<xrd::Phase> test;
         const bool got = err.isEmpty();
-        if (got && xrd::parseCif(QString::fromUtf8(data), &test, &err)) {
+        if (got && isEntry(data, id, &err)) {
             QDir().mkpath(xrd::codFolder());
             QSaveFile f(to);
             if (f.open(QIODevice::WriteOnly) && f.write(data) == data.size() && f.commit()) files_ << to, err.clear();
