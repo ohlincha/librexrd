@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
-find_package(Qt6 6.2 REQUIRED COMPONENTS Core Widgets)
+find_package(Qt6 6.2 REQUIRED COMPONENTS Core Widgets Network)
 add_compile_definitions(LIBREXRD_VERSION="${PROJECT_VERSION}")
 if(MSVC)
   add_compile_options(/W4 /permissive- /utf-8)
@@ -23,7 +23,7 @@ target_link_libraries(librexrd-cli PRIVATE xrd_core)
 
 file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h src/app/*.cpp src/app/*.h)
 qt_add_executable(librexrd WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
-target_link_libraries(librexrd PRIVATE xrd_core Qt6::Widgets)
+target_link_libraries(librexrd PRIVATE xrd_core Qt6::Widgets Qt6::Network)
 set_target_properties(librexrd PROPERTIES OUTPUT_NAME LibreXRD)
 qt_add_resources(librexrd res PREFIX "/" BASE resources FILES resources/theme.qss resources/icon.png resources/help/instructions.html resources/help/methods.html
                  resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
@@ -33,5 +33,9 @@ enable_testing()
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
 add_test(NAME core COMMAND test_core)
+
+# by hand, needs the internet: coddialog_live QUERY PICTURE.png
+add_executable(coddialog_live EXCLUDE_FROM_ALL tests/coddialog_live.cpp src/gui/coddialog.cpp src/gui/coddialog.h)
+target_link_libraries(coddialog_live PRIVATE xrd_core Qt6::Widgets Qt6::Network)
 
 include(cmake/Install.cmake)

@@ -1,4 +1,6 @@
 #include "gui/mainwindow.h"
+
+#include "gui/coddialog.h"
 #include "app/plot.h"
 #include "app/theme.h"
 #include "core/demo.h"
@@ -21,6 +23,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QListWidget>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -234,7 +237,7 @@ MainWindow::MainWindow() {
         if (!fs.isEmpty()) openFiles(fs, true);
     });
     file->addSeparator();
-    file->addAction(QStringLiteral("Add references…"), this, [this] { addRef_->click(); });
+    file->addAction(QStringLiteral("Add references…"), this, [this] { addRef_->showMenu(); });
     file->addSeparator();
     save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
     copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
@@ -290,13 +293,19 @@ MainWindow::MainWindow() {
     connect(compare_, &QTableWidget::cellClicked, this, [this](int row, int) {   // a row picks that scan
         if (row >= 0 && row < scan_->count()) scan_->setCurrentIndex(row);
     });
-    connect(addRef_, &QPushButton::clicked, this, [this] {
+    auto *addMenu = new QMenu(addRef_);
+    addMenu->addAction(QStringLiteral("Search the open database (COD)…"), this, [this] {
+        CodDialog d(this);
+        if (d.exec() == QDialog::Accepted) addReferences(d.files());
+    });
+    connect(addMenu->addAction(QStringLiteral("From files…")), &QAction::triggered, this, [this] {
         const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Add references"), QSettings().value("refDir").toString(),
                                                              QStringLiteral("Structures and cards (*.cif *.txt *.csv *.dif);;All files (*)"));
         if (fs.isEmpty()) return;
         QSettings().setValue("refDir", QFileInfo(fs.first()).path());
         addReferences(fs);
     });
+    addRef_->setMenu(addMenu);
     connect(removeRef_, &QPushButton::clicked, this, [this] {
         auto *it = refList_->currentItem();
         if (!it || it->data(Qt::UserRole + 1).toString().isEmpty()) return;

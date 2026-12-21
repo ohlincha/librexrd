@@ -1,4 +1,5 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include "core/cod.h"
 #include "core/inflate.h"
 #include "core/peaks.h"
 #include "core/phase.h"
@@ -491,6 +492,24 @@ void testCubicTextureNegatives() {   // review: no rescue from one wild line, no
     }
 }
 
+static void testCod() {
+    using xrd::codQuery;
+    check(codQuery("LiFePO4") == "formula=Fe%20Li%20O4%20P&format=json", "COD: formula in Hill order");
+    check(codQuery(QStringLiteral("LiFePO₄")) == codQuery("Li Fe P O4") && codQuery("Ni(OH)2") == "formula=H2%20Ni%20O2&format=json" && codQuery("CaCO3") == "formula=C%20Ca%20O3&format=json",
+          "COD: subscripts, spaces, brackets, carbon first");
+    check(codQuery("Li Ni Mn Co O") == "el1=Li&el2=Ni&el3=Mn&el4=Co&el5=O&strictmin=5&strictmax=5&format=json", "COD: exactly these elements");
+    check(codQuery("hematite") == "text=hematite&format=json" && codQuery("Si") == "formula=Si&format=json" && codQuery("Pyrite") == "text=Pyrite&format=json", "COD: names");
+    check(codQuery("a&el1=U x").contains("%26"), "COD: typed text cannot add parameters");
+    QString why;
+    check(codQuery("  ", &why).isEmpty() && !why.isEmpty() && codQuery("(((").size() < 60, "COD: nothing to search");
+    QVector<xrd::CodEntry> v;
+    QString e;
+    check(xrd::parseCodList(R"([{"file":"2100916","formula":"- Fe Li O4 P -","mineral":"Triphylite","sg":"P n m a","a":"10.3","b":"6.0","c":"4.69","alpha":"90","journal":"Acta B","year":"2005","duplicateof":null},
+                               {"file":"../../x","formula":"- X -"},{"file":"1000001","formula":"- X -","duplicateof":"2100916"}])", &v, &e)
+              && v.size() == 1 && v[0].formula == "Fe Li O4 P" && v[0].a == 10.3 && v[0].name == "Triphylite", "COD: list read, duplicates and odd ids left out");
+    check(!xrd::parseCodList("<html>busy</html>", &v, &e), "COD: a web page is not a list");
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
@@ -508,6 +527,7 @@ int main(int argc, char **argv) {
     testInflateShortTail();
     testCubicFoilTexture();
     testCubicTextureNegatives();
+    testCod();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

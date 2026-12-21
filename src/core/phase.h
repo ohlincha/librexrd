@@ -1,5 +1,5 @@
 #pragma once
-// Reference phases: a crystal structure read from a CIF (COD, ICSD or your own), its calculated powder pattern,
+// Reference phases: a crystal structure read from a CIF (COD or your own), its calculated powder pattern,
 // matching against a measured pattern, and refinement of the cell from the measured peak positions.
 #include "core/peaks.h"
 

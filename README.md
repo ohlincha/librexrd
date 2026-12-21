@@ -14,7 +14,9 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
 
 - Scans: .brml, .raw (RAW1.01 and RAW4), .xrdml, and two-column text (.xy, .csv, .txt).
 - References:
-  - CIFs: COD downloads, ICSD exports, your own.
+  - A search of the Crystallography Open Database (COD) in the program: by formula, elements or name; the structures
+    picked become references.
+  - CIFs: your own, or from other sources.
   - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
     intensity.
   - 24 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
