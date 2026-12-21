@@ -159,7 +159,7 @@ void CodDialog::ask(int server) {
         reply_ = nullptr;
         r->deleteLater();
         QVector<xrd::CodEntry> found;
-        QString err = r->error() == QNetworkReply::NoError ? QString() : r->errorString();
+        QString err = body->size() > kMaxList ? QStringLiteral("the answer is too large") : r->error() == QNetworkReply::NoError ? QString() : r->errorString();
         if (!err.isEmpty() || !xrd::parseCodList(*body, &found, &err)) {
             if (server + 1 < xrd::codServers().size()) return ask(server + 1);
             return busy(false, QStringLiteral("The database could not be reached: %1").arg(err));
@@ -214,7 +214,7 @@ void CodDialog::fetchNext(int server) {
         reply_ = nullptr;
         r->deleteLater();
         const QByteArray data = *body;
-        QString err = r->error() == QNetworkReply::NoError ? QString() : r->errorString();
+        QString err = body->size() > kMaxCif ? QStringLiteral("the file is too large") : r->error() == QNetworkReply::NoError ? QString() : r->errorString();
         const bool got = err.isEmpty();
         if (got && isEntry(data, id, &err)) {
             QDir().mkpath(xrd::codFolder());

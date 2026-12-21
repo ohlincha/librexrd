@@ -523,6 +523,8 @@ static void testCod() {
     check(codQuery("LiFePO4") == "formula=Fe%20Li%20O4%20P&format=json", "COD: formula in Hill order");
     check(codQuery(QStringLiteral("LiFePO₄")) == codQuery("Li Fe P O4") && codQuery("Ni(OH)2") == "formula=H2%20Ni%20O2&format=json" && codQuery("CaCO3") == "formula=C%20Ca%20O3&format=json",
           "COD: subscripts, spaces, brackets, carbon first");
+    check(codQuery("LiOH.H2O") == "formula=H3%20Li%20O2&format=json" && codQuery("CaSO4*2H2O") == codQuery(QStringLiteral("CaSO4·2H2O")) && codQuery("CaSO4*2H2O") == "formula=Ca%20H4%20O6%20S&format=json" && codQuery("LiNi0.8O2") == "formula=Li%20Ni0.8%20O2&format=json", "COD: hydrates and fractions");
+    check(!codQuery("()").startsWith("formula=&"), "COD: empty brackets");
     check(codQuery("Li Ni Mn Co O") == "el1=Li&el2=Ni&el3=Mn&el4=Co&el5=O&strictmin=5&strictmax=5&format=json", "COD: exactly these elements");
     check(codQuery("hematite") == "text=hematite&format=json" && codQuery("Si") == "formula=Si&format=json" && codQuery("Pyrite") == "text=Pyrite&format=json", "COD: names");
     check(codQuery("a&el1=U x").contains("%26"), "COD: typed text cannot add parameters");

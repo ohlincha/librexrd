@@ -45,8 +45,14 @@ QString codQuery(const QString &typed, QString *why) {
         return q + QStringLiteral("strictmin=%1&strictmax=%1&format=json").arg(el.size());
     }
     // a formula, also written with spaces: "LiFePO4", "Li Fe P O4", "Ni(OH)2"
-    static const QRegularExpression token(QStringLiteral("\\G(?:([A-Z][a-z]?)(\\d*\\.?\\d*)|(\\()|\\)(\\d*\\.?\\d*))"));
-    const QString f = words.join(QString());
+    static const QRegularExpression token(QStringLiteral("\\G(?:([A-Z][a-z]?)((?:\\d+(?:\\.\\d+)?)?)|(\\()|\\)((?:\\d+(?:\\.\\d+)?)?))"));
+    // "LiOH.H2O", "LiOH·H2O", "CaSO4*2H2O": the parts of a hydrate, each with its own number in front
+    static const QRegularExpression dot(QStringLiteral("[·*]|(?<!\\d)\\.(?=\\d*\\(?[A-Z])|\\.(?=\\d*H2O)")), front(QStringLiteral("^(\\d+(?:\\.\\d+)?)(.+)$"));
+    QString f;
+    for (const QString &part : words.join(QString()).split(dot, Qt::SkipEmptyParts)) {
+        const auto m = front.match(part);
+        f += m.hasMatch() ? QStringLiteral("(%1)%2").arg(m.captured(2), m.captured(1)) : part;
+    }
     QVector<QMap<QString, double>> level{{}};
     int at = 0;
     bool ok = !f.isEmpty();
@@ -66,7 +72,7 @@ QString codQuery(const QString &typed, QString *why) {
             for (auto it = inner.cbegin(); it != inner.cend(); ++it) level.last()[it.key()] += n * it.value();
         }
     }
-    if (ok && level.size() == 1 && !(words.size() == 1 && level[0].size() == 1 && f.size() > 2 && !f[f.size() - 1].isDigit())) {
+    if (ok && level.size() == 1 && !level[0].isEmpty() && !(words.size() == 1 && level[0].size() == 1 && f.size() > 2 && !f[f.size() - 1].isDigit())) {
         QMap<QString, double> n = level[0];   // Hill order, as COD stores formulas
         QStringList order;
         if (n.contains(QStringLiteral("C"))) {
