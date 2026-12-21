@@ -148,6 +148,13 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
 
     // phases
     r.matches = matchPhases(pt, refs);
+    if (const int n = int(pt.peaks.size()); n >= 15 && int(unexplainedPeaks(pt, r.matches).size()) > 0.7 * n)   // mostly something else: with so many
+        for (Match &m : r.matches)                                                                            // peaks a few lines of any phase fit by luck
+            if (m.verdict == Match::Present && m.found < 0.8 * m.lines) {
+                m.verdict = Match::Possible;
+                m.why += QStringLiteral("; most peaks of this scan belong to something not among the references, so these lines may fit by chance");
+            }
+    std::stable_sort(r.matches.begin(), r.matches.end(), [](const Match &x, const Match &y) { return int(x.verdict) > int(y.verdict); });
     for (const Match &m : r.matches) {
         QSet<int> others;   // peaks that a line of another phase found also falls on: not used for this cell or its sizes
         for (const Match &o2 : r.matches)

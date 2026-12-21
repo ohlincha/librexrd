@@ -24,4 +24,22 @@
   <file alias="Silicon_4104917.cif">phases/Silicon_4104917.cif</file>
   <file alias="ZnO_9008877.cif">phases/ZnO_9008877.cif</file>
   <file alias="index.csv">phases/index.csv</file>
+  <file alias="Li3PO4_lithiophosphate_9012204.cif">phases/Li3PO4_lithiophosphate_9012204.cif</file>
+  <file alias="Li3PO4_beta_9012500.cif">phases/Li3PO4_beta_9012500.cif</file>
+  <file alias="Li2O_1514092.cif">phases/Li2O_1514092.cif</file>
+  <file alias="LiOH_9008958.cif">phases/LiOH_9008958.cif</file>
+  <file alias="LiOH_H2O_2101141.cif">phases/LiOH_H2O_2101141.cif</file>
+  <file alias="Hematite_2101167.cif">phases/Hematite_2101167.cif</file>
+  <file alias="Magnetite_9013529.cif">phases/Magnetite_9013529.cif</file>
+  <file alias="AlF3_1000467.cif">phases/AlF3_1000467.cif</file>
+  <file alias="NaF_9007457.cif">phases/NaF_9007457.cif</file>
+  <file alias="V2O5_2020756.cif">phases/V2O5_2020756.cif</file>
+  <file alias="Co3O4_9005896.cif">phases/Co3O4_9005896.cif</file>
+  <file alias="NiOH2_1548811.cif">phases/NiOH2_1548811.cif</file>
+  <file alias="NMC111_4002443.cif">phases/NMC111_4002443.cif</file>
+  <file alias="Na3V2PO42F3_1521543.cif">phases/Na3V2PO42F3_1521543.cif</file>
+  <file alias="Fe2P_9012615.cif">phases/Fe2P_9012615.cif</file>
+  <file alias="CaF2_2300449.cif">phases/CaF2_2300449.cif</file>
+  <file alias="Na2CO3_9011304.cif">phases/Na2CO3_9011304.cif</file>
+  <file alias="Na3V2PO43_2225132.cif">phases/Na3V2PO43_2225132.cif</file>
 </qresource></RCC>

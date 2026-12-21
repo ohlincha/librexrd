@@ -6,4 +6,4 @@ publication in its own `_journal_*` / `_publ_*` items: cite those authors when a
 Entries were chosen near ambient conditions, with the expected space group and a cell within 0.2 % of the
 usual value. `index.csv` gives the names shown in the program.
 
-Add your own CIFs (COD, ICSD exports) or ICDD PDF card exports in References; they are kept next to these.
+Add your own CIFs or ICDD PDF card exports in References; they are kept next to these.
