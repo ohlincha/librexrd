@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.1.3](https://github.com/ohlincha/librexrd/releases/latest)** (22 December 2026): search of the Crystallography Open Database, 42 built-in phases.
+**Latest release: [0.1.4](https://github.com/ohlincha/librexrd/releases/latest)** (RELEASE-DATE): 52 built-in phases (new: LiPF₆, lithiated graphite, Li₄Ti₅O₁₂, NMC622, NMC811), LiₓFePO₄ recognised between LiFePO₄ and FePO₄, peaks that no phase explains marked in the plot, a shorter Summary, and files that cannot be opened named with the reason.
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 

@@ -589,6 +589,13 @@ void MainWindow::plotScan(const xrd::Result &r) {
         for (int i = 0; i < s.tth.size(); ++i)
             if (std::abs(s.tth[i] - p.tth) <= half) top = std::max(top, s.counts[i]);
         const int cls = k < r.peakClass.size() ? r.peakClass[k] : xrd::Result::Unexplained;
+        if (owner[k] < 0 && (cls == xrd::Result::ByPhase || cls == xrd::Result::ByPossible)) {   // a weak peak on a weak line: the phase with the nearest line, as in the Summary
+            double best = 1e9;
+            for (int q = 0; q < shown.size(); ++q)
+                if (cls == xrd::Result::ByPossible || shown[q]->verdict == xrd::Match::Present)
+                    for (const auto &x : shown[q]->refl)
+                        if (const double d = std::abs(x.tth + shown[q]->shift - p.tth); d < best) best = d, owner[k] = q;
+        }
         int in = owner[k] < 0 ? shown.size() : owner[k];
         for (int j = 0; j < 3; ++j) if (cls == other[j].cls) in = shown.size() + j;
         Plot::Series &t = ticks[in];
