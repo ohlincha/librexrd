@@ -703,11 +703,11 @@ void testAirSensitiveAndSameStructure() {
     }
     {   // patterns that belong to nothing: a phase whose strong lines are missing is not named when so many references meet as much by chance
         int before = 0, after = 0;
-        for (unsigned seed = 1; seed <= 12; ++seed) {
+        for (unsigned seed = 1; seed <= 40; ++seed) {
             std::mt19937 g(seed);
             std::uniform_real_distribution<double> pos(1.3, 5.0), h(300, 5000);
             QVector<Refl> refl;
-            for (int i = 0; i < 22; ++i) refl << Refl{pos(g), h(g)};
+            for (int i = 0; i < 14 + int(seed); ++i) refl << Refl{pos(g), h(g)};
             const xrd::Scan s = synthetic(refl, 40, 0.5, seed);
             auto unlikely = [&](const QVector<xrd::Match> &ms) {
                 return int(std::count_if(ms.cbegin(), ms.cend(), [&](const xrd::Match &m) { return m.verdict == xrd::Match::Possible && m.twinOf.isEmpty() && m.found < 8 && !m.missingStrong.isEmpty() && m.chance * double(lib.size()) >= 0.5; }));
