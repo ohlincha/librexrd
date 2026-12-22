@@ -249,8 +249,9 @@ MainWindow::MainWindow() {
     summary_->viewport()->setAutoFillBackground(false);
     summary_->setStyleSheet(QStringLiteral("background: transparent"));
     summary_->setOpenLinks(false);
-    connect(summary_, &QTextBrowser::anchorClicked, this, [this] {
-        notesOpen_ = !notesOpen_;
+    connect(summary_, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) {
+        bool &open = u.path() == QLatin1String("files") ? allNotOpened_ : notesOpen_;
+        open = !open;
         const int at = summary_->verticalScrollBar()->value();
         showScan(scan_->currentIndex());
         summary_->verticalScrollBar()->setValue(at);
@@ -397,7 +398,7 @@ void MainWindow::addReferences(const QStringList &paths) {
         QVector<xrd::Phase> test;
         QString e;
         if (!xrd::readReference(p, &test, &e)) {
-            bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
+            bad[e] << QFileInfo(p).fileName();
             continue;
         }
         const QFileInfo fi(p);
@@ -458,14 +459,15 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
         QDirIterator it(p, {"*.brml", "*.raw", "*.xrdml", "*.xy", "*.xye", "*.csv", "*.txt", "*.dat"}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) files << it.next();
     }
-    QStringList bad, newPaths;
+    QMap<QString, QStringList> bad;   // reason -> files
+    QStringList newPaths;
     QVector<xrd::Scan> newScans;
     for (const QString &p : files) {   // read first: a file that cannot be read never clears what is open
         if ((add && paths_.contains(p)) || newPaths.contains(p)) continue;
         xrd::Scan s;
         QString e;
         if (!xrd::readScan(p, &s, &e)) {
-            bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
+            bad[e] << QFileInfo(p).fileName();
             continue;
         }
         newPaths << p;
@@ -476,6 +478,7 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
     paths_ += newPaths;
     scans_ += newScans;
     selectAfter_ = scans_.size() > before ? before : -1;   // show what was just opened
+    allNotOpened_ = false;
     notOpened_ = bad;   // said where the result is, not only in the status bar
     analyse();
 }
@@ -519,7 +522,9 @@ void MainWindow::analyse() {
     status_->setText(scans_.isEmpty() ? QStringLiteral("No scans open")
                                       : QStringLiteral("%1 scan(s) · %2 reference(s) in use").arg(scans_.size()).arg(refs.size()));
     if (!refNote_.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · ") + refNote_);
-    if (!notOpened_.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · %1 file(s) not opened").arg(notOpened_.size()));
+    qsizetype refused = 0;
+    for (const QStringList &f : notOpened_) refused += f.size();
+    if (refused) status_->setText(status_->text() + QStringLiteral(" · %1 file(s) not opened").arg(refused));
     int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
     if (selectAfter_ >= 0 && selectAfter_ < scans_.size()) k = selectAfter_;
     selectAfter_ = -1;
@@ -604,12 +609,22 @@ void MainWindow::plotScan(const xrd::Result &r) {
     plot_->setSeries(ser);
 }
 
-static QString notOpenedHtml(const QStringList &files) {
-    if (files.isEmpty()) return {};
-    QString t = QStringLiteral("<p style='margin:0 0 2px 0'><b style='color:#d4a72c'>Not opened</b></p>");
-    for (const QString &f : files.mid(0, 4)) t += QStringLiteral("<p style='margin:0 0 4px 0'>%1</p>").arg(f.toHtmlEscaped());
-    if (files.size() > 4) t += QStringLiteral("<p style='margin:0 0 4px 0'>and %1 more</p>").arg(files.size() - 4);
-    return t + QStringLiteral("<p></p>");
+static QString notOpenedHtml(const QMap<QString, QStringList> &why, bool all) {   // by reason, each said once
+    if (why.isEmpty()) return {};
+    qsizetype n = 0;
+    bool more = false;
+    QString t;
+    for (auto it = why.cbegin(); it != why.cend(); ++it) {
+        n += it->size();
+        more |= it->size() > 3;
+        QString names = (all ? *it : it->mid(0, 3)).join(QStringLiteral(", ")).toHtmlEscaped();
+        if (!all && it->size() > 3) names += QStringLiteral(" and %1 more").arg(it->size() - 3);
+        QString reason = it.key();
+        if (!reason.isEmpty()) reason[0] = reason[0].toUpper();
+        t += QStringLiteral("<p style='margin:0 0 4px 0'>") + names + QStringLiteral("<br><span style='color:#8b949e'>") + reason.toHtmlEscaped() + QStringLiteral("</span></p>");
+    }
+    if (more) t += QStringLiteral("<p style='margin:0 0 4px 0'><a style='color:#4493f8' href='files'>%1</a></p>").arg(all ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(n));
+    return QStringLiteral("<p style='margin:0 0 2px 0'><b style='color:#d4a72c'>Not opened (%1)</b></p>").arg(n) + t + QStringLiteral("<p></p>");
 }
 
 void MainWindow::showScan(int k) {
@@ -618,7 +633,7 @@ void MainWindow::showScan(int k) {
     if (k < 0 || k >= results_.size()) {
         plot_->clear();
         verdict_->clear();
-        summary_->setHtml(notOpenedHtml(notOpened_) + QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>"));
+        summary_->setHtml(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>"));
         fillCompare();
         if (modes_->currentRow() == 4) showMode();
         return;
@@ -646,7 +661,7 @@ void MainWindow::showScan(int k) {
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
     // the scan picked under Scan, named, in every mode
-    summary_->setHtml(notOpenedHtml(notOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
+    summary_->setHtml(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
                       + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings, notesOpen_));
     if (modes_->currentRow() == 4) showMode();   // the comparison follows the scans open
     else plotScan(r);

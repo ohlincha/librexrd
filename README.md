@@ -29,6 +29,8 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - how much of its intensity is found;
   - whether the observed intensities agree with the calculated ones.
 
+  LiₓFePO₄ between LiFePO₄ and FePO₄ is recognised from its cell, with an estimate of x.
+
   Phases that only coincide with lines of a phase already found are called "not needed".
 - **Peaks.** Positions, d-spacings and widths from pseudo-Voigt Kα1 + Kα2 fits, and the phase line(s) each
   peak belongs to.
@@ -37,7 +39,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   lower limits and there is no Williamson–Hall result.
 - **Layer spacing.** 00l series (clays, graphite, intercalates), with d001 and whether the series is rational.
 - **Findings,** each with what to do:
-  - peaks no phase explains;
+  - peaks no phase explains (red in the plot);
   - Cu Kβ or W lines;
   - texture;
   - amorphous humps;

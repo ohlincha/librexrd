@@ -69,7 +69,8 @@ private:
     QString refKey(const xrd::Phase &p, const QString &file) const;
     bool notesOpen_ = false;   // Summary: the notes that change no answer are listed
     QSet<QString> off_;                   // references switched off (by source)
-    QStringList notOpened_;               // files the last Open could not read, with the reason (shown above the summary)
+    QMap<QString, QStringList> notOpened_;   // reason -> files, of the last opening
+    bool allNotOpened_ = false;              // all of them named
     QString refNote_;                     // references that could not be read (kept in the status line)
     double instUsed_ = 0;                 // the instrument width the results were computed with
     bool refreshPending_ = false;

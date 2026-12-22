@@ -128,7 +128,17 @@ void testFilesBesideScans() {
     QString e;
     check(!xrd::readScan(write("zero.xy", zero), &s, &e) && e.contains("holds no pattern"), "an export with only zeros is refused");
     check(!xrd::readScan(write("a_hkl.txt", hkl), &s, &e) && e.contains("reflections"), "a list of reflections is refused");
+    QString sorted, even;
+    for (int i = 0; i < 60; ++i) {
+        sorted += QStringLiteral("%1 %2 %3 %4 %5\n").arg(15 + 9 * std::sqrt(double(i)), 0, 'f', 3).arg(i % 4).arg(i % 3).arg(-(i % 5)).arg(1.5 + i);
+        even += QStringLiteral("%1 %2 %3 %4 0\n").arg(10 + 0.05 * i, 0, 'f', 2).arg(i % 4).arg(1).arg(i % 4 - 1);
+    }
+    check(!xrd::readScan(write("sorted_hkl.txt", sorted), &s, &e) && e.contains("reflections"), "a list of reflections sorted by angle is refused");
+    check(xrd::readScan(write("few_counts.txt", even), &s, &e) && s.tth.size() == 60, "a scan of small whole counts in equal steps is read");
     check(xrd::readScan(write("r.txt", riet), &s, &e) && s.notes.join(' ').contains("refinement"), "a refinement's export is read and named");
+    // what the reader noted is said in the summary, not only stored
+    const auto r = xrd::analyseScan(s, {});
+    check(std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &x) { return x.where == "file" && x.what.contains("refinement") && !x.detail; }), "a refinement's export is named beside the result");
 }
 
 void testSpaceGroupByName() {
@@ -140,6 +150,9 @@ void testSpaceGroupByName() {
     check(xrd::parseCif(cell.arg("4.937").arg("4.937").arg("10.94").arg("120").arg("P3121").arg("1 Al 3 0.4662 0 0.33333 232.9"), &p, &e) && p.size() == 1 && p[0].ops.size() == 6,
           "P3121 by name: 6 operators");
     check(!p.isEmpty() && p[0].atoms[0].B < 20, "an impossible B is not used");
+    p.clear();
+    check(xrd::parseCif(cell.arg("4.937").arg("4.937").arg("10.94").arg("120").arg("P3121").arg("1 Al ? 0.4662 0 0.33333 0.5"), &p, &e) && p.size() == 1 && p[0].ops.size() == 6,
+          "P3121 by name, multiplicity not stated: 6 operators");
     p.clear();   // diamond: origin 1 has the atom at 0 0 0, origin 2 at 1/8 1/8 1/8
     check(xrd::parseCif(cell.arg("5.43").arg("5.43").arg("5.43").arg("90").arg("Fd-3m").arg("1 Si 8 0.125 0.125 0.125 0.5"), &p, &e) && p[0].ops.size() == 192, "Fd-3m: the origin that fits the atoms");
     p.clear();
@@ -675,8 +688,34 @@ void testAirSensitiveAndSameStructure() {
             if (was.isEmpty() || was[0].verdict != xrd::Match::Possible) continue;
             ++weak;
             check(!now.isEmpty() && now[0].verdict == xrd::Match::Absent, "LiC6 on weak evidence: not named");
+            // left out before the lines are shared: it neither takes them from another phase nor is named beside it
+            plain.name = QStringLiteral("Other");
+            for (const auto &m : xrd::matchPhases(pt, {lic6, plain}))
+                if (m.phase == 1) check(m.verdict == xrd::Match::Possible && m.twinOf.isEmpty() && !m.twins.contains(lic6.name), "a phase left out takes no lines from another");
         }
         check(weak > 0, "a test pattern gives weak evidence", weak, 1);
+    }
+    {   // the condition stands beside the result, not only in the reason
+        const auto r = xrd::analyseScan(synthetic(lines(lic6, 1, 1, 1), 60, 0.5, 5), {lic6});
+        check(std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air") && !x.detail; }), "LiC6 found: the air condition is said beside it");
+        const auto n = xrd::analyseScan(synthetic(lines(nmc, 1, 1, 1), 60, 0.5, 6), {nmc});
+        check(std::none_of(n.findings.cbegin(), n.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air"); }), "NMC: no air condition");
+    }
+    {   // patterns that belong to nothing: a phase whose strong lines are missing is not named when so many references meet as much by chance
+        int before = 0, after = 0;
+        for (unsigned seed = 1; seed <= 12; ++seed) {
+            std::mt19937 g(seed);
+            std::uniform_real_distribution<double> pos(1.3, 5.0), h(300, 5000);
+            QVector<Refl> refl;
+            for (int i = 0; i < 22; ++i) refl << Refl{pos(g), h(g)};
+            const xrd::Scan s = synthetic(refl, 40, 0.5, seed);
+            auto unlikely = [&](const QVector<xrd::Match> &ms) {
+                return int(std::count_if(ms.cbegin(), ms.cend(), [&](const xrd::Match &m) { return m.verdict == xrd::Match::Possible && m.twinOf.isEmpty() && m.found < 8 && !m.missingStrong.isEmpty() && m.chance * double(lib.size()) >= 0.5; }));
+            };
+            before += unlikely(xrd::matchPhases(xrd::analyse(s), lib)), after += unlikely(xrd::analyseScan(s, lib).matches);
+        }
+        check(before > 0, "random lines meet some references", before, 1);
+        check(after == 0, "none of them is named", after, 0);
     }
     {   // NMC: the other compositions are alternatives, not hidden extra phases
         const xrd::Result r = xrd::analyseScan(synthetic(lines(nmc, 1, 1, 1), 60, 0.5, 6), lib);
