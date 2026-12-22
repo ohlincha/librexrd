@@ -560,7 +560,8 @@ void MainWindow::plotScan(const xrd::Result &r) {
     }
     data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Data");
     bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background");
-    // each measured peak: a short tick just above its top, in the colour of the phase that explains it (red: none);
+    // each measured peak: a short tick just above its top, in the colour of the phase that explains it
+    // (red: none; amber: much stronger than its phase predicts; grey: a line of the X-ray tube);
     // the phases' calculated lines in bands under the pattern, in the same colours
     QVector<int> owner(r.pt.peaks.size(), -1);
     QVector<const xrd::Match *> shown;
@@ -569,7 +570,11 @@ void MainWindow::plotScan(const xrd::Result &r) {
     for (int q = 0; q < shown.size(); ++q)
         for (int k : shown[q]->explains)
             if (k >= 0 && k < owner.size() && owner[k] < 0) owner[k] = q;
-    QVector<Plot::Series> ticks(shown.size() + 1);
+    const struct { int cls; QColor color; QString label; } other[] = {
+        {xrd::Result::Unexplained, th.bad, QStringLiteral("Peak not explained")},
+        {xrd::Result::TooStrong, th.warn, QStringLiteral("Peak stronger than predicted")},
+        {xrd::Result::TubeLine, th.muted, QStringLiteral("Tube line")}};
+    QVector<Plot::Series> ticks(shown.size() + 3);
     const double lift = 0.025 * ymax, len = 0.05 * ymax;
     for (int k = 0; k < r.pt.peaks.size(); ++k) {
         const auto &p = r.pt.peaks[k];
@@ -578,17 +583,18 @@ void MainWindow::plotScan(const xrd::Result &r) {
         for (int i = 0; i < s.tth.size(); ++i)
             if (std::abs(s.tth[i] - p.tth) <= half) top = std::max(top, s.counts[i]);
         const int cls = k < r.peakClass.size() ? r.peakClass[k] : xrd::Result::Unexplained;
-        const bool explained = cls == xrd::Result::ByPhase || cls == xrd::Result::ByPossible;
-        Plot::Series &t = ticks[owner[k] < 0 || !explained ? shown.size() : owner[k]];
+        int in = owner[k] < 0 ? shown.size() : owner[k];
+        for (int j = 0; j < 3; ++j) if (cls == other[j].cls) in = shown.size() + j;
+        Plot::Series &t = ticks[in];
         t.pts << QPointF(p.tth, top + lift) << QPointF(p.tth, top + lift + len) << QPointF(NAN, NAN);
     }
     ser << data << bg;
-    for (int q = 0; q <= shown.size(); ++q) {
+    for (int q = 0; q < ticks.size(); ++q) {
         Plot::Series &t = ticks[q];
         if (t.pts.isEmpty()) continue;
-        t.color = q < shown.size() ? th.series(2 + q % 6) : th.bad;
+        t.color = q < shown.size() ? th.series(2 + q % 6) : other[q - shown.size()].color;
         t.line = true, t.markers = false;
-        t.label = q < shown.size() ? QString() : QStringLiteral("Peak not explained");
+        t.label = q < shown.size() ? QString() : other[q - shown.size()].label;
         ser << t;
     }
     for (int q = 0; q < shown.size(); ++q) {   // each phase's lines in its own band under the pattern (fixed height, not zoomed)
