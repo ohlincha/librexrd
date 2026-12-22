@@ -128,7 +128,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         if (n.startsWith(QLatin1String("Cu"))) add(F, Finding::Warning, QStringLiteral("wavelength"), QStringLiteral("The file gives no wavelength: Cu Kα assumed."), QStringLiteral("Check the anode; d-spacings and cells scale with λ."));
         else if (n.startsWith(QLatin1String("too few"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("Too few points for an analysis."), QStringLiteral("Open the full scan."));
         else if (n.startsWith(QLatin1String("step too fine"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("The step is too fine for this range to analyse here."), QStringLiteral("Rebin the scan (fewer points) and open it again."));
-    for (const QString &n : pt.scan.notes)   // what the reader found in the file (a refinement export, points left out)
+    for (const QString &n : pt.scan.notes) if (!n.startsWith(QLatin1String("no wavelength")))   // (that has its own warning)
+        // what the reader found in the file (a refinement export, points left out)
         add(F, Finding::Note, QStringLiteral("file"), n.endsWith(QLatin1Char('.')) ? n : n + QLatin1Char('.'), QStringLiteral("Analyse the scan as measured if you have it.")), F.last().answer = true;
     if (pt.scan.tth.size() < 20 || pt.bg.isEmpty()) return r;   // not analysed (the reason is above)
     if (pt.peaks.isEmpty()) {
