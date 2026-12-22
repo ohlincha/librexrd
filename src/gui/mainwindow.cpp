@@ -372,7 +372,7 @@ MainWindow::MainWindow() {
     const QStringList off = QSettings().value("refsOff").toStringList();
     for (QString k : off) {   // the metals were listed with their names until 0.1.3
         for (const char *was : {"Al (aluminium)", "Cu (copper)", "Si (silicon)", "Ni (nickel)", "α-Fe (iron)"})
-            if (k.contains(QString::fromUtf8(was))) k.replace(QString::fromUtf8(was), QString::fromUtf8(was).section(QLatin1Char(' '), 0, 0));
+            if (k.startsWith(QLatin1Char('|')) && k.contains(QString::fromUtf8(was))) k.replace(QString::fromUtf8(was), QString::fromUtf8(was).section(QLatin1Char(' '), 0, 0));
         off_ << k;
     }
     loadReferences();
@@ -571,7 +571,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
         for (int k : shown[q]->explains)
             if (k >= 0 && k < owner.size() && owner[k] < 0) owner[k] = q;
     const struct { int cls; QColor color; QString label; } other[] = {
-        {xrd::Result::Unexplained, th.bad, QStringLiteral("Peak not explained")},
+        {xrd::Result::Unexplained, r.named ? th.bad : th.muted, r.named ? QStringLiteral("Peak not explained") : QStringLiteral("Peak")},
         {xrd::Result::TooStrong, th.warn, QStringLiteral("Peak stronger than predicted")},
         {xrd::Result::TubeLine, th.muted, QStringLiteral("Tube line")}};
     QVector<Plot::Series> ticks(shown.size() + 3);
@@ -651,7 +651,7 @@ void MainWindow::showScan(int k) {
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
-    if (!r.pt.peaks.isEmpty()) {   // what accounts for each peak (one classification: Summary, plot, Peaks, Compare)
+    if (r.named && !r.pt.peaks.isEmpty()) {   // what accounts for each peak (one classification: Summary, plot, Peaks, Compare)
         QMap<int, QStringList> at;
         for (int k = 0; k < r.pt.peaks.size() && k < r.peakClass.size(); ++k) at[r.peakClass[k]] << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
         const int ok = int(at.value(xrd::Result::ByPhase).size());
@@ -755,7 +755,7 @@ void MainWindow::fillPeaks(const xrd::Result &r) {
         const auto z = xrd::scherrer(p, r.pt.l1, o.instFwhm);
         const int cls = i < r.peakClass.size() ? r.peakClass[i] : xrd::Result::Unexplained;
         const QString what = cls == xrd::Result::TubeLine ? QStringLiteral("tube line")
-                           : who[i].isEmpty() ? QStringLiteral("not explained")
+                           : who[i].isEmpty() ? (r.named ? QStringLiteral("not explained") : QStringLiteral("–"))
                            : who[i].join(QStringLiteral("; ")) + (cls == xrd::Result::TooStrong ? QStringLiteral(" — stronger than predicted") : QString());
         setRow(peaks_, i, {what, f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
                            f(p.height, 0), f(p.area, 0), std::isfinite(z.nm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.nm, 0) : QStringLiteral("–")});
@@ -823,12 +823,15 @@ void MainWindow::fillCompare() {
     for (int i = 0; i < results_.size(); ++i) {
         QStringList present;
         for (const auto &m : results_[i].matches) if (m.verdict == xrd::Match::Present) present << m.cell.name;
-        QStringList at;   // where, not how many
+        QStringList at, strong;   // where, not how many
         const auto &R = results_[i];
         for (int k = 0; k < R.pt.peaks.size() && k < R.peakClass.size(); ++k)
-            if (R.peakClass[k] == xrd::Result::Unexplained || R.peakClass[k] == xrd::Result::TooStrong) at << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
+            if (R.peakClass[k] == xrd::Result::Unexplained) at << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
+            else if (R.peakClass[k] == xrd::Result::TooStrong) strong << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
+        QString left = !R.named ? QStringLiteral("not compared") : at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "));
+        if (!strong.isEmpty()) left += QStringLiteral("; stronger than predicted: ") + strong.join(QStringLiteral(", "));
         setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")),
-                             at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "))});
+                             left});
     }
     compare_->resizeColumnToContents(3);
     compare_->setColumnWidth(3, std::min(compare_->columnWidth(3), 260));   // long lists: the rest on hover

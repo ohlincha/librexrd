@@ -497,6 +497,9 @@ struct Cover {   // the share of the scan within ±t of some measured peak: the 
 // The verdict from the lines found, the chance test and the intensities. Peaks in `shared` belong to phases already
 // found: their areas include those phases, so they are left out of the intensity test (they still count as found).
 void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
+    double oneOff = INFINITY;   // how far the nearest line lies from its peak, unshifted: what counts when there is only one
+    for (int i = 0; i < m.refl.size(); ++i)
+        if (m.peakOf[i] >= 0) oneOff = std::min(oneOff, std::abs(pt.peaks[m.peakOf[i]].tth - m.refl[i].tth));
     // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
     // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
     // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
@@ -622,11 +625,11 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         m.verdict = Match::Possible;
         m.why = QStringLiteral("%1 of %2 lines found, but their intensities agree only in part (%3 of %4): other phases may share its lines")
                     .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit) + missing;
-    } else if (m.found == 1 && (m.lines > 1 || std::abs(m.shift) > 0.10)) {
+    } else if (m.found == 1 && (m.lines > 1 || oneOff > 0.10)) {
         // one line is a position any phase can have: no evidence when other lines are missing, or when it has to be shifted to fit
         m.verdict = Match::Absent;
         m.why = m.lines > 1 ? QStringLiteral("only 1 of %1 lines found: no evidence").arg(m.lines)
-                            : QStringLiteral("its only line in range fits only when shifted by %1°: no evidence").arg(m.shift, 0, 'f', 2);
+                            : QStringLiteral("its only line in range fits only when shifted by %1°: no evidence").arg(oneOff, 0, 'f', 2);
     } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
         m.verdict = Match::Possible;
         m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
@@ -895,11 +898,12 @@ Match matchMix(const Pattern &pt, const Phase &mix, int ip, double tol, const Co
         const double v0 = e[0] * e[1] * e[2], v1 = f[0] * f[1] * f[2], x = (c.volume - v0) / (v1 - v0);
         const double xa = (c.a - e[0]) / (f[0] - e[0]), xb = (c.b - e[1]) / (f[1] - e[1]), xc = (c.c - e[2]) / (f[2] - e[2]);
         // near an end the end member itself is the answer; a and b carry the composition, c hardly changes (0.09 Å)
-        if (!(x > 0.1 && x < 0.9) || std::abs(xa - xb) > 0.25 || !(xc > -0.35 && xc < 1.35)) continue;
+        if (!(x > 0.1 && x < 0.9) || std::abs(xa - xb) > 0.25 || std::abs(x - (xa + xb) / 2) > 0.15 || !(xc > -0.35 && xc < 1.35)) continue;
         Phase q = atShare(mix, x);
         q.a = c.a, q.b = c.b, q.c = c.c, q.cellRefined = true;
         Match s = matchOne(pt, powderPattern(q, pt.l1, hi, lo), ip, std::max(-0.30, c.zero - 0.03), std::min(0.30, c.zero + 0.03), tol, 0, cov, c.parameters);
         s.cell = q, s.x = x;
+        if (c.zeroFixed) s.chance *= (0.60 / tol + 1) / (0.06 / tol + 1);   // the zero of the wide search, as for the other phases
         s.chance = std::min(1.0, s.chance * steps);   // the compositions tried
         judge(pt, s, {});
         if (s.verdict == Match::Present) return s;

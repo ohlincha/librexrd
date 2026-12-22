@@ -656,6 +656,13 @@ void testNotIdentified() {
     const auto r = xrd::analyseScan(synthetic({{shifted, 3000}, {6.1, 2000}, {3.63, 2500}, {2.71, 1500}}, 40, 0.5, 9), {fe});
     check(r.matches.value(0).verdict == xrd::Match::Absent, "one shifted line is no evidence for Fe");
     check(r.verdict() == QLatin1String("Phases not identified"), "nothing identified: the verdict says so");
+    const double at = 2 * std::asin(1.5406 / 2 / d110) * 180 / 3.14159265358979;   // the scan holds this line only
+    for (const double off : {0.05, 0.19}) {   // 0.19° is within the search (shift + tolerance), but no evidence
+        auto s = synthetic({{1.5406 / 2 / std::sin((at + off) / 2 * 3.14159265358979 / 180), 3000}}, 40, 0.5, 9);
+        for (int i = s.tth.size() - 1; i >= 0; --i) if (std::abs(s.tth[i] - at) > 5) s.tth.removeAt(i), s.counts.removeAt(i);
+        const auto v = xrd::analyseScan(s, {fe}).matches.value(0).verdict;
+        check(v == (off < 0.1 ? xrd::Match::Possible : xrd::Match::Absent), "a single line counts only near its place");
+    }
     check(xrd::analyseScan(synthetic({{3.0, 3000}}, 40, 0.5, 9), {}).verdict().startsWith(QLatin1String("Usable")), "no references: nothing was asked");
 }
 

@@ -107,7 +107,7 @@ void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVecto
         if (m.texPeaks.contains(it.key()) || others.contains(it.key()) || !(pt.peaks[it.key()].area > 0)) continue;
         const double x = pt.peaks[it.key()].area / it.value() / scale;
         if (x >= 2 || x <= 0.5)
-            off << QStringLiteral("%1 %2× %3").arg(hklAt[it.key()]).arg(x >= 1 ? x : 1 / x, 0, 'f', 1)
+            off << QStringLiteral("%1 %2× %3").arg(hklAt[it.key()], std::max(x, 1 / x) > 20 ? QStringLiteral("over 20") : f(std::max(x, 1 / x), 1))
                        .arg(x >= 1 ? QStringLiteral("stronger") : QStringLiteral("weaker"));
     }
     if (!off.isEmpty())
@@ -170,11 +170,18 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 if (m.verdict == Match::Present && m.found < 8 && (m.found < 0.8 * m.lines || m.lines < 4)) {   // eight lines and more are no luck
                     m.verdict = Match::Possible;
                     m.why += QStringLiteral("; most peaks of this scan belong to something not among the references, so these lines may fit by chance");
+                    if (refs[m.phase].airSensitive) m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
                 }
     }
     for (Match &m : r.matches)   // strong lines missing, and the rest expected by chance with this many references tried: not worth naming
         if (m.verdict == Match::Possible && m.twinOf.isEmpty() && m.found < 8 && !m.missingStrong.isEmpty() && m.chance * r.matches.size() >= 0.5)
             m.verdict = Match::Absent, m.why += QStringLiteral("; easily met by chance among %1 references").arg(r.matches.size());
+    for (Match &m : r.matches) {   // hidden only by phases that are not named after all: no longer hidden
+        const auto named = [&](const QString &o) { return std::any_of(r.matches.cbegin(), r.matches.cend(), [&](const Match &c) { return c.cell.name == o && c.verdict != Match::Absent; }); };
+        if (m.twinOf.isEmpty() || std::any_of(m.twins.cbegin(), m.twins.cend(), named)) continue;
+        m.why = m.why.section(QStringLiteral("; its lines are accounted for by"), 0, 0);
+        m.twins.clear(), m.twinOf.clear();
+    }
     std::stable_sort(r.matches.begin(), r.matches.end(), [](const Match &x, const Match &y) { return int(x.verdict) > int(y.verdict); });
     for (const Match &m : r.matches) {
         QSet<int> others;   // peaks that a line of another phase found also falls on: not used for this cell or its sizes
@@ -397,7 +404,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         if (std::isfinite(r.assigned)) {
             QString extra;
             auto pc = [](double x) { return x < 0.01 ? QStringLiteral("under 1") : QString::number(100 * x, 'f', 0); };
-            if (t > 0) extra += QStringLiteral(" %1 % only by possible phases.").arg(pc(t / all));
+            if (t > 0) extra += QStringLiteral(" Possible phases account for %1 %.").arg(pc(t / all));
             if (u > 0) extra += QStringLiteral(" %1 % tube lines.").arg(pc(u / all));
             const double rest = 1 - r.assigned - (t + u) / all;
             if (rest > 0.005) extra += QStringLiteral(" %1 % not explained, or stronger than the phases predict.").arg(100 * rest, 0, 'f', 0);

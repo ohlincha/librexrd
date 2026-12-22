@@ -222,7 +222,7 @@ bool readColumns(const QByteArray &data, Scan *s, QString *error) {
     bool even = true;   // a scan has equal steps, a list of reflections does not, sorted or not
     const double step = s->tth.size() > 1 ? (s->tth.last() - s->tth.first()) / double(s->tth.size() - 1) : 0;
     for (int i = 1; i < s->tth.size(); ++i) even = even && std::abs(s->tth[i] - s->tth[i - 1] - step) <= 0.5 * std::abs(step);
-    if (five > 2 && five == s->tth.size() && whole == five && !even)
+    if (five > 2 && five == s->tth.size() && whole == five && !even && balanced <= 0.95 * s->tth.size())
         return fail(error, QStringLiteral("a list of reflections (2θ, h, k, l, intensity) from a refinement, not a scan"));
     if (s->tth.size() >= 2 && std::all_of(s->counts.cbegin(), s->counts.cend(), [](double v) { return v == 0; }))
         return fail(error, QStringLiteral("every intensity in it is 0: the export holds no pattern"));
