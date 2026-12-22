@@ -621,6 +621,11 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         m.verdict = Match::Possible;
         m.why = QStringLiteral("%1 of %2 lines found, but their intensities agree only in part (%3 of %4): other phases may share its lines")
                     .arg(m.found).arg(m.lines).arg(m.consistent).arg(m.peaksHit) + missing;
+    } else if (m.found == 1 && (m.lines > 1 || std::abs(m.shift) > 0.10)) {
+        // one line is a position any phase can have: no evidence when other lines are missing, or when it has to be shifted to fit
+        m.verdict = Match::Absent;
+        m.why = m.lines > 1 ? QStringLiteral("only 1 of %1 lines found: no evidence").arg(m.lines)
+                            : QStringLiteral("its only line in range fits only when shifted by %1°: no evidence").arg(m.shift, 0, 'f', 2);
     } else if (m.found >= 1 && m.score >= 0.5 && (m.chance < 0.05 || m.lines <= 2)) {
         m.verdict = Match::Possible;
         m.why = (m.lines <= 2 ? QStringLiteral("only %1 line(s) in range, %2 found: cannot confirm").arg(m.lines).arg(m.found)
@@ -822,6 +827,14 @@ bool readReference(const QString &path, QVector<Phase> *phases, QString *error) 
     return readCard(path, phases, error);
 }
 
+static Phase atShare(const Phase &mix, double x) {   // the solid solution at composition x: cell linear between the ends, Li occupancy x
+    Phase q = mix;
+    const auto &e = mix.ends[0], &f = mix.ends[1];
+    q.a = e[0] + x * (f[0] - e[0]), q.b = e[1] + x * (f[1] - e[1]), q.c = e[2] + x * (f[2] - e[2]);
+    for (Atom &a : q.atoms) if (a.element == QLatin1String("Li")) a.occ = x;
+    return q;
+}
+
 QVector<Phase> builtInPhases() {
     initPhaseResources();
     QVector<Phase> out;
@@ -839,8 +852,60 @@ QVector<Phase> builtInPhases() {
         if (id.match(file).hasMatch()) one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
         out << one[0];
     }
+    // LiₓFePO₄: olivine with a cell between FePO₄ and LiFePO₄ (the same space group and setting in both files)
+    const Phase *empty = nullptr, *full = nullptr;
+    for (const Phase &p : out) {
+        if (p.name.startsWith(QStringLiteral("FePO₄"))) empty = &p;
+        if (p.name.startsWith(QStringLiteral("LiFePO₄"))) full = &p;
+    }
+    if (empty && full) {
+        Phase mix = *full;
+        mix.ends = {{empty->a, empty->b, empty->c}, {full->a, full->b, full->c}};
+        mix.endNames = {empty->name, full->name};
+        mix.name = QStringLiteral("olivine LiₓFePO₄, cell between LiFePO₄ and FePO₄");
+        mix.formula = QStringLiteral("LixFePO4");
+        mix.source = QStringLiteral("%1, %2").arg(full->source, empty->source);
+        out << atShare(mix, 0.5);
+    }
     return out;
 }
+
+namespace {
+// A solid solution: every composition between the end members is tried in small steps, the cell is refined on the lines
+// found and the match made again with that cell. It is named only when the evidence is clear (Present) and the refined
+// cell lies between the end members on all three axes, at one and the same composition.
+Match matchMix(const Pattern &pt, const Phase &mix, int ip, double tol, const Cover &cov) {
+    Match none;
+    none.phase = ip, none.cell = mix, none.why = QStringLiteral("no cell between the end members fits");
+    constexpr int steps = 19;   // x = 0.05 … 0.95
+    const double lo = std::max(0.0, cov.lo - 1), hi = cov.hi + 1;
+    QVector<Match> tries;
+    for (int i = 1; i <= steps; ++i) {
+        const Phase q = atShare(mix, i / double(steps + 1));
+        Match m = matchOne(pt, powderPattern(q, pt.l1, hi, lo), ip, -0.30, 0.30, tol, 0.002, cov, 0);
+        m.cell = q;
+        if (m.found >= 5) tries << m;
+    }
+    std::sort(tries.begin(), tries.end(), [](const Match &a, const Match &b) { return std::make_tuple(a.chance, -a.score) < std::make_tuple(b.chance, -b.score); });
+    const auto &e = mix.ends[0], &f = mix.ends[1];
+    for (int i = 0; i < std::min(5, int(tries.size())); ++i) {
+        const CellFit c = refineCell(pt, tries[i].cell, tries[i]);
+        if (!c.ok || std::abs(c.zero) > 0.30) continue;
+        const double v0 = e[0] * e[1] * e[2], v1 = f[0] * f[1] * f[2], x = (c.volume - v0) / (v1 - v0);
+        const double xa = (c.a - e[0]) / (f[0] - e[0]), xb = (c.b - e[1]) / (f[1] - e[1]), xc = (c.c - e[2]) / (f[2] - e[2]);
+        // near an end the end member itself is the answer; a and b carry the composition, c hardly changes (0.09 Å)
+        if (!(x > 0.1 && x < 0.9) || std::abs(xa - xb) > 0.25 || !(xc > -0.35 && xc < 1.35)) continue;
+        Phase q = atShare(mix, x);
+        q.a = c.a, q.b = c.b, q.c = c.c, q.cellRefined = true;
+        Match s = matchOne(pt, powderPattern(q, pt.l1, hi, lo), ip, std::max(-0.30, c.zero - 0.03), std::min(0.30, c.zero + 0.03), tol, 0, cov, c.parameters);
+        s.cell = q, s.x = x;
+        s.chance = std::min(1.0, s.chance * steps);   // the compositions tried
+        judge(pt, s, {});
+        if (s.verdict == Match::Present) return s;
+    }
+    return none;
+}
+}  // namespace
 
 QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, double tol) {
     QVector<Match> out;
@@ -852,6 +917,10 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     // plain Present before texture-rescued Present: a phase that needs its own family scale never takes peaks first
     auto rank = [](const Match &x) { return std::make_tuple(int(x.verdict), x.texFamily == 0, -std::log10(std::max(x.chance, 1e-300)), x.score); };
     for (int ip = 0; ip < phases.size(); ++ip) {
+        if (!phases[ip].ends.isEmpty()) {
+            out << matchMix(pt, phases[ip], ip, tol, cov);
+            continue;
+        }
         const QVector<Reflection> refl = powderPattern(phases[ip], pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1));
         Match m = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0, cov, 0);
         m.cell = phases[ip];
@@ -883,12 +952,33 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         }
         out << m;
     }
+    for (Match &mix : out) {   // a solid solution and its end members: one of them is the answer
+        if (phases[mix.phase].ends.isEmpty() || mix.verdict != Match::Present) continue;
+        const auto &ends = phases[mix.phase].ends;
+        const double v0 = ends[0][0] * ends[0][1] * ends[0][2], v1 = ends[1][0] * ends[1][1] * ends[1][2];
+        QVector<Match *> members;
+        bool pure = false;   // an end member found with (nearly) its own cell: that is the simpler answer
+        for (Match &m : out) {
+            const Phase &p = phases[m.phase];
+            if (!p.ends.isEmpty() || p.atoms.isEmpty() || p.ops.size() != phases[mix.phase].ops.size()) continue;
+            for (const auto &c : ends)
+                if (std::abs(p.a / c[0] - 1) < 0.006 && std::abs(p.b / c[1] - 1) < 0.006 && std::abs(p.c / c[2] - 1) < 0.006) {
+                    members << &m;
+                    const double x = (m.cell.volume() - v0) / (v1 - v0);
+                    pure = pure || (m.verdict == Match::Present && (x < 0.1 || x > 0.9));
+                    break;
+                }
+        }
+        if (pure) mix.verdict = Match::Absent, mix.ruledOut = true, mix.why = QStringLiteral("an end member with its own cell explains the lines");
+        else for (Match *m : members)
+            m->verdict = Match::Absent, m->ruledOut = true, m->why = QStringLiteral("the cell found lies between the end members: see %1").arg(phases[mix.phase].name);
+    }
     std::sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
     // a phase whose lines overlap those of a phase already found: judge its intensities on its own peaks only
     {
         QSet<int> taken;
         for (Match &m : out) {
-            if ((m.verdict != Match::Present || m.texFamily) && m.found >= 3) {   // a texture-rescued verdict must survive too
+            if ((m.verdict != Match::Present || m.texFamily) && m.found >= 3 && !m.ruledOut) {   // a texture-rescued verdict must survive too
                 QSet<int> mine;
                 for (int i = 0; i < m.peakOf.size(); ++i) if (m.peakOf[i] >= 0) mine << m.peakOf[i];
                 if (mine.intersects(taken)) judge(pt, m, taken);
@@ -964,6 +1054,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         std::sort(share.begin(), share.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
         QStringList names;
         for (int k = 0; k < std::min(2, int(share.size())); ++k) names << phases[out[share[k].second].phase].name;
+        out[j].twins = names;
         out[j].twinOf = names.join(QStringLiteral(" and "));
         if (out[j].verdict == Match::Present) out[j].verdict = Match::Possible;
         out[j].why += QStringLiteral("; its lines are accounted for by %1: the data cannot tell it apart").arg(out[j].twinOf);

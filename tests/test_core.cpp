@@ -508,7 +508,7 @@ void testCubicFoilTexture() {   // rolled Cu foil: 220 far too strong; one cubic
         refl << Refl{a / std::sqrt(double(hkl[k][0] * hkl[k][0] + hkl[k][1] * hkl[k][1] + hkl[k][2] * hkl[k][2])), h[k]};
     const xrd::Pattern pt = xrd::analyse(synthetic(refl, 60, 0.5, 7));
     QVector<xrd::Phase> lib = xrd::builtInPhases(), cu;
-    for (const auto &p : lib) if (p.name.startsWith(QLatin1String("Cu "))) cu << p;
+    for (const auto &p : lib) if (p.name == QLatin1String("Cu")) cu << p;
     check(cu.size() == 1, "built-in library has Cu", cu.size(), 1);
     if (cu.isEmpty()) return;
     const auto m = xrd::matchPhases(pt, cu);
@@ -520,7 +520,7 @@ void testCubicTextureNegatives() {   // review: no rescue from one wild line, no
     const double a = 3.6149;
     auto cuPhase = [] {
         QVector<xrd::Phase> lib = xrd::builtInPhases(), cu;
-        for (const auto &p : lib) if (p.name.startsWith(QLatin1String("Cu "))) cu << p;
+        for (const auto &p : lib) if (p.name == QLatin1String("Cu")) cu << p;
         return cu;
     };
     const QVector<xrd::Phase> cu = cuPhase();
@@ -592,6 +592,60 @@ static void testCod() {
     check(!xrd::parseCodList("<html>busy</html>", &v, &e), "COD: a web page is not a list");
 }
 
+void testSolidSolution() {
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    xrd::Phase lfp, fp, mix;
+    for (const auto &p : lib) {
+        if (p.name.startsWith(QStringLiteral("LiFePO₄"))) lfp = p;
+        if (p.name.startsWith(QStringLiteral("FePO₄"))) fp = p;
+        if (!p.ends.isEmpty()) mix = p;
+    }
+    check(mix.ends.size() == 2, "library: LixFePO4 between two end members", mix.ends.size(), 2);
+    if (mix.ends.size() != 2) return;
+    auto lines = [](const xrd::Phase &p, double scale) {
+        QVector<Refl> refl;
+        for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15)) if (r.intensity >= 2) refl << Refl{r.d, r.intensity * scale};
+        return refl;
+    };
+    auto run = [&](const QVector<Refl> &refl, double zero) { return xrd::analyseScan(synthetic(refl, 60, 0.5, 5, 200, zero), lib); };
+    auto of = [&](const xrd::Result &r, const xrd::Phase &p) {
+        for (const auto &m : r.matches) if (lib[m.phase].name == p.name) return m;
+        return xrd::Match();
+    };
+    for (double x : {0.3, 0.45, 0.7}) {
+        xrd::Phase q = mix;
+        q.a = mix.ends[0][0] + x * (mix.ends[1][0] - mix.ends[0][0]), q.b = mix.ends[0][1] + x * (mix.ends[1][1] - mix.ends[0][1]);
+        q.c = mix.ends[0][2] + x * (mix.ends[1][2] - mix.ends[0][2]);
+        const auto r = run(lines(q, 60), 0.05);
+        const auto m = of(r, mix);
+        check(m.verdict == xrd::Match::Present && std::abs(m.x - x) < 0.05, "LixFePO4 found, x from the volume", m.x, x);
+        check(of(r, lfp).verdict == xrd::Match::Absent && of(r, fp).verdict == xrd::Match::Absent, "LixFePO4: the end members are not named too");
+        check(!r.verdict().startsWith(QLatin1String("Phases")), "LixFePO4: identified");
+    }
+    for (const auto &p : {lfp, fp}) {
+        const auto r = run(lines(p, 60), 0.05);
+        check(of(r, p).verdict == xrd::Match::Present && of(r, mix).verdict == xrd::Match::Absent, "an end member alone is not called LixFePO4");
+    }
+    const auto both = run(lines(lfp, 60) + lines(fp, 45), 0);
+    check(of(both, lfp).verdict == xrd::Match::Present && of(both, fp).verdict == xrd::Match::Present && of(both, mix).verdict == xrd::Match::Absent,
+          "LiFePO4 and FePO4 side by side: two phases, no solid solution");
+}
+
+void testNotIdentified() {
+    xrd::Phase fe;
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    for (const auto &p : lib) if (p.name == QStringLiteral("α-Fe")) fe = p;
+    check(!fe.name.isEmpty(), "library: Fe");
+    double d110 = 0, best = 0;
+    for (const auto &r : xrd::powderPattern(fe, 1.5406, 80, 30)) if (r.intensity > best) best = r.intensity, d110 = r.d;
+    // one line 0.25° from the strongest of Fe, and others that belong to nothing
+    const double shifted = 1.5406 / 2 / std::sin((2 * std::asin(1.5406 / 2 / d110) * 180 / 3.14159265358979 - 0.25) / 2 * 3.14159265358979 / 180);
+    const auto r = xrd::analyseScan(synthetic({{shifted, 3000}, {6.1, 2000}, {3.63, 2500}, {2.71, 1500}}, 40, 0.5, 9), {fe});
+    check(r.matches.value(0).verdict == xrd::Match::Absent, "one shifted line is no evidence for Fe");
+    check(r.verdict() == QLatin1String("Phases not identified"), "nothing identified: the verdict says so");
+    check(xrd::analyseScan(synthetic({{3.0, 3000}}, 40, 0.5, 9), {}).verdict().startsWith(QLatin1String("Usable")), "no references: nothing was asked");
+}
+
 void testAirSensitiveAndSameStructure() {
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
     xrd::Phase lic6, nmc;
@@ -637,6 +691,8 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
     testAirSensitiveAndSameStructure();
+    testSolidSolution();
+    testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
     testFilesBesideScans();

@@ -67,6 +67,7 @@ private:
     QStringList refPaths_;                // canonical paths
     QStringList ownFile_;                 // the file each of own_ came from
     QString refKey(const xrd::Phase &p, const QString &file) const;
+    bool notesOpen_ = false;   // Summary: the notes that change no answer are listed
     QSet<QString> off_;                   // references switched off (by source)
     QStringList notOpened_;               // files the last Open could not read, with the reason (shown above the summary)
     QString refNote_;                     // references that could not be read (kept in the status line)

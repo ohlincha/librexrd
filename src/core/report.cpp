@@ -22,6 +22,11 @@ QString Result::verdict() const {
         if (x.level == Finding::Stop) return QStringLiteral("Not reportable");
         warn |= x.level == Finding::Warning;
     }
+    if (named) {   // what the scan is asked first: which phases
+        const bool any = std::any_of(matches.cbegin(), matches.cend(), [](const Match &m) { return m.verdict == Match::Present; });
+        if (!any) return QStringLiteral("Phases not identified");
+        if (assigned < 0.5) return QStringLiteral("Phases identified in part");
+    }
     return warn ? QStringLiteral("Usable, with care") : QStringLiteral("Usable");
 }
 
@@ -227,7 +232,9 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         for (const Basal &b : basalSeries(pt)) {
             int own = 0;
             for (int k : b.peaks) own += !known.contains(k);
-            if (2 * own > b.peaks.size()) r.basal << b;
+            // orders that do not agree with one spacing are met by chance in any pattern with many lines (the tolerance is
+            // wide): such a series is shown only when it holds most of the peaks the phases leave over
+            if (2 * own > b.peaks.size() && (b.rational || own > 0.6 * (pt.peaks.size() - known.size()))) r.basal << b;
         }
     }
     r.unexplained = unexplainedPeaks(pt, r.matches);
@@ -264,6 +271,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             QStringLiteral("Add the expected phases as CIFs (COD, ICSD) or ICDD cards."));
         return r;
     }
+    r.named = true;
     int present = 0;
     QStringList notNeeded, offsets;
     for (int i = 0; i < r.matches.size(); ++i) {
@@ -271,6 +279,12 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         const QString &name = refs[m.phase].name;
         if (m.verdict == Match::Present) {
             ++present;
+            if (std::isfinite(m.x)) {
+                add(F, Finding::Note, name, QStringLiteral("Li roughly %1 per formula unit (x), from the cell volume %2 Å³.").arg(f(m.x, 1), f(m.cell.volume(), 1)),
+                    QStringLiteral("An estimate: it assumes that the volume is linear in x between FePO₄ and LiFePO₄ and that nothing but Li differs "
+                                   "(no Mn or other metal, no defects). Confirm Li by ICP."));
+                F.last().answer = true;
+            }
             if (!m.missingStrong.isEmpty())
                 add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
                     QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
@@ -301,7 +315,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (const Match &m : r.matches) {
         if (m.verdict != Match::Possible || m.twinOf.isEmpty() || !m.missingStrong.isEmpty()) continue;   // a strong line missing rules it out
         bool underFound = true;   // every phase it sits under is one found (Present)
-        for (const QString &o : m.twinOf.split(QStringLiteral(" and ")))
+        for (const QString &o : m.twins)
             for (const Match &c : r.matches) if (c.cell.name == o && c.verdict != Match::Present) underFound = false;
         for (const Match &c : r.matches)   // the same structure with nearly the same cell: another composition of what was found, not one more phase
             if (underFound && c.verdict == Match::Present && c.twinOf.isEmpty() && sameStructure(m.cell, c.cell)) {
@@ -311,13 +325,15 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             }
         if (underFound) r.hidden << QStringLiteral("%1 under %2").arg(m.cell.name, m.twinOf);
     }
-    for (auto it = sameKind.cbegin(); it != sameKind.cend(); ++it)
+    for (auto it = sameKind.cbegin(); it != sameKind.cend(); ++it) {
         add(F, Finding::Note, it.key(),
             (withLi.contains(it.key())
                 ? QStringLiteral("Same structure, other composition: %1 would give the same lines. The cell is only a guide, because it also changes with the Li content.")
                 : QStringLiteral("Same kind of structure, nearly the same cell: %1 has lines at almost the same angles. The cell and the line intensities tell them apart."))
                 .arg(it.value().join(QStringLiteral(", "))),
             QStringLiteral("Name the structure from this scan and the composition from an analysis (ICP, EDS) or from what was weighed in."));
+        F.last().answer = true;
+    }
     if (!r.hidden.isEmpty())
         add(F, Finding::Note, QStringLiteral("phases"),
             QStringLiteral("Could be present, hidden: %1. Their lines fall on the lines of a phase already found, so this scan can neither "
@@ -411,6 +427,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     if (anySize && !(o.instFwhm > 0))
         add(F, Finding::Note, QStringLiteral("sizes"), QStringLiteral("Sizes are lower limits: the instrument's own width is not removed."),
             QStringLiteral("Measure a standard (LaB₆ or Si) with the same optics and enter its peak width."));
+    for (Finding &x : F)   // of the notes only those about what the phase is are shown at once
+        x.detail = x.level == Finding::Note && !x.answer;
     std::stable_sort(F.begin(), F.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });   // stops, then warnings, then notes
     return r;
 }

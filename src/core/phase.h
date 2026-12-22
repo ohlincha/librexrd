@@ -22,6 +22,9 @@ struct Phase {
     QVector<Reflection> sticks;      // a reference card's lines (d, I, hkl; hkl 0 0 0 when the card gives none)
     QStringList notes;
     bool airSensitive = false;       // built-in phases that do not last in air (lithiated graphite, LiPF6): only clear evidence counts
+    // a solid solution between two phases of one structure: the cells of its end members (first: no Li). Empty for an ordinary phase
+    QVector<std::array<double, 3>> ends;
+    QStringList endNames;
     bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
     double volume() const;
     double d(int h, int k, int l) const;
@@ -51,6 +54,9 @@ struct Match {
     QStringList missingStrong;  // strong calculated lines (≥ 30 %) without a measured peak, as "hkl 2θ"
     QString why;                // the verdict in words
     QString twinOf;             // a stronger match that accounts for the same peaks
+    QStringList twins;          // the same, as separate names
+    bool ruledOut = false;      // a solid solution or its end member, when the other is the answer: not judged again
+    double x = NAN;             // solid solution: the share of the second end member, from the cell volume (volume linear in x)
     QString textured;           // cubic: the one line family (h00, hh0 or hhh) scaled apart, e.g. "220 4.8× stronger"
     int texFamily = 0;          // that family (1 h00, 2 hh0, 3 hhh), 0 when none was needed
     double texScale = 1;        // its observed/calculated intensity relative to the other lines

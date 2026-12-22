@@ -8,6 +8,8 @@ namespace xrd {
 struct Finding {
     enum Level { Stop, Warning, Note } level = Note;
     QString where, what, todo;
+    bool answer = false;   // a note about what the phase is: shown at once
+    bool detail = false;   // changes no answer: listed in the report, and in the window on request
 };
 
 struct Options {
@@ -36,9 +38,10 @@ struct Result {
     QVector<int> confirmed;    // peaks the phases found (Present) explain
     enum PeakClass { ByPhase, ByPossible, TubeLine, TooStrong, Unexplained };
     QVector<int> peakClass;    // per peak: what accounts for it (one classification for every view)
+    bool named = false;        // references were compared
     double detect = NAN;       // the weakest peak that would be found, as a share of the strongest peak's height
-    QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al (aluminium)")
-    QString verdict() const;   // Not reportable / Usable, with care / Usable
+    QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al")
+    QString verdict() const;   // Not reportable / Phases not identified / Phases identified in part / Usable, with care / Usable
 };
 
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o = Options());

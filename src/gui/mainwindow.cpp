@@ -13,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QDirIterator>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
@@ -57,9 +58,17 @@ QString levelColour(xrd::Finding::Level l) {
 QString levelWord(xrd::Finding::Level l) {
     return l == xrd::Finding::Stop ? QStringLiteral("Stop") : l == xrd::Finding::Warning ? QStringLiteral("Warning") : QStringLiteral("Note");
 }
-QString html(const QVector<xrd::Finding> &fs) {
+QString html(const QVector<xrd::Finding> &fs, bool all) {   // what changes the answer; the other notes on request
     QString h;
+    const int more = int(std::count_if(fs.cbegin(), fs.cend(), [](const xrd::Finding &x) { return x.detail; }));
     for (const auto &x : fs)
+        if (!x.detail)
+        h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> <b>%3:</b> %4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
+                 .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
+    if (more) h += QStringLiteral("<p style='margin:4px 0 6px 0'><a style='color:#4493f8' href='notes'>%1</a></p>")
+                       .arg(all ? QStringLiteral("Hide the details") : QStringLiteral("Details (%1)").arg(more));
+    for (const auto &x : fs)
+        if (x.detail && all)
         h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> <b>%3:</b> %4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
                  .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
     return h;
@@ -79,6 +88,28 @@ void setRow(QTableWidget *t, int r, const QStringList &v, const QColor &c = QCol
         t->setItem(r, j, it);
     }
 }
+class WholeRows : public QWidget {   // holds the tables at a height that ends on a row: no row is cut
+public:
+    WholeRows(QStackedWidget *s, QWidget *p) : QWidget(p), s_(s) { s->setParent(this); }
+    QSize minimumSizeHint() const override { return s_->minimumSizeHint(); }
+    QSize sizeHint() const override { return s_->sizeHint(); }
+
+protected:
+    void resizeEvent(QResizeEvent *) override { fit(); }
+    void showEvent(QShowEvent *) override { fit(); }
+
+private:
+    void fit() {
+        int h = height();
+        if (auto *t = qobject_cast<QTableWidget *>(s_->currentWidget())) {
+            const int top = std::max(t->horizontalHeader()->height(), t->horizontalHeader()->sizeHint().height()) + 2 * t->frameWidth();
+            const int row = t->verticalHeader()->defaultSectionSize();
+            if (row > 0 && h > top + row) h = top + (h - top) / row * row;
+        }
+        s_->setGeometry(0, 0, width(), h);
+    }
+    QStackedWidget *s_;
+};
 QTableWidget *table(const QStringList &head, QWidget *p) {
     auto *t = new QTableWidget(0, head.size(), p);
     t->setHorizontalHeaderLabels(head);
@@ -184,7 +215,7 @@ MainWindow::MainWindow() {
     for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
-    split->addWidget(stack_);
+    split->addWidget(new WholeRows(stack_, split));
     split->setSizes({470, 260});
     cv->addWidget(split, 1);
     body->addWidget(centre, 1);
@@ -217,6 +248,13 @@ MainWindow::MainWindow() {
     summary_->setFrameShape(QFrame::NoFrame);
     summary_->viewport()->setAutoFillBackground(false);
     summary_->setStyleSheet(QStringLiteral("background: transparent"));
+    summary_->setOpenLinks(false);
+    connect(summary_, &QTextBrowser::anchorClicked, this, [this] {
+        notesOpen_ = !notesOpen_;
+        const int at = summary_->verticalScrollBar()->value();
+        showScan(scan_->currentIndex());
+        summary_->verticalScrollBar()->setValue(at);
+    });
     rv->addWidget(verdict_);
     rv->addWidget(summary_, 3);
     body->addWidget(right);
@@ -331,7 +369,11 @@ MainWindow::MainWindow() {
     library_ = xrd::builtInPhases();
     refPaths_ = QSettings().value("refs").toStringList();
     const QStringList off = QSettings().value("refsOff").toStringList();
-    off_ = QSet<QString>(off.cbegin(), off.cend());
+    for (QString k : off) {   // the metals were listed with their names until 0.1.3
+        for (const char *was : {"Al (aluminium)", "Cu (copper)", "Si (silicon)", "Ni (nickel)", "α-Fe (iron)"})
+            if (k.contains(QString::fromUtf8(was))) k.replace(QString::fromUtf8(was), QString::fromUtf8(was).section(QLatin1Char(' '), 0, 0));
+        off_ << k;
+    }
     loadReferences();
     clearAll();
 }
@@ -513,7 +555,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
     }
     data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Data");
     bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background");
-    // each measured peak: a short tick just above its top, in the colour of the phase that explains it (grey: none);
+    // each measured peak: a short tick just above its top, in the colour of the phase that explains it (red: none);
     // the phases' calculated lines in bands under the pattern, in the same colours
     QVector<int> owner(r.pt.peaks.size(), -1);
     QVector<const xrd::Match *> shown;
@@ -539,7 +581,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
     for (int q = 0; q <= shown.size(); ++q) {
         Plot::Series &t = ticks[q];
         if (t.pts.isEmpty()) continue;
-        t.color = q < shown.size() ? th.series(2 + q % 6) : th.muted;
+        t.color = q < shown.size() ? th.series(2 + q % 6) : th.bad;
         t.line = true, t.markers = false;
         t.label = q < shown.size() ? QString() : QStringLiteral("Peak not explained");
         ser << t;
@@ -584,7 +626,7 @@ void MainWindow::showScan(int k) {
     const xrd::Result &r = results_[k];
     const QString v = r.verdict();
     verdict_->setText(v);
-    verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) ? "#e5534b" : v.contains(QLatin1String("care")) ? "#d4a72c" : "#3fb950"));
+    verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) || v == QLatin1String("Phases not identified") ? "#e5534b" : v != QLatin1String("Usable") ? "#d4a72c" : "#3fb950"));
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
@@ -605,7 +647,7 @@ void MainWindow::showScan(int k) {
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
     // the scan picked under Scan, named, in every mode
     summary_->setHtml(notOpenedHtml(notOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
-                      + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings));
+                      + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings, notesOpen_));
     if (modes_->currentRow() == 4) showMode();   // the comparison follows the scans open
     else plotScan(r);
     fillPhases(r);
