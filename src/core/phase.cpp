@@ -313,7 +313,8 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
                 else if (bi >= 0 && num(r[bi]) > 20) p.notes << QStringLiteral("atom %1: B = %2 Å² is not possible, the usual value used").arg(a.label).arg(num(r[bi]));
                 else if (bi >= 0 && num(r[bi]) > 0) a.B = num(r[bi]);
                 p.atoms << a;
-                mult << (mu >= 0 ? int(num(r[mu])) : 0);
+                const double times = mu >= 0 ? num(r[mu]) : 0;   // "?" and "." are NaN: not stated
+                mult << (times >= 1 && times <= 192 ? int(times) : 0);
             }
         }
         // without atoms there are no intensities and no absences; without operators only P1 is complete
@@ -1029,6 +1030,9 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         }
         std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
     }
+    for (Match &m : out)   // before the lines are shared out, so that a phase left out here takes none from another
+        if (phases[m.phase].airSensitive && m.verdict == Match::Possible)
+            m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
     for (Match &m : out) m.explains = explainedBy(pt, m);
     auto peaksOf = [](const Match &m) {   // the peaks it accounts for; by position alone when its intensities fix none
@@ -1062,7 +1066,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     for (Match &m : out) {   // a phase that does not last in air: a few lines that happen to fit are no reason to name it
         if (!phases[m.phase].airSensitive) continue;
         if (m.verdict == Match::Present) m.why += QStringLiteral("; this phase does not last in air: likely only if the sample was measured without air contact");
-        else if (m.verdict == Match::Possible && m.twinOf.isEmpty())
+        else if (m.verdict == Match::Possible)
             m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     }
     std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return int(a.verdict) > int(b.verdict); });

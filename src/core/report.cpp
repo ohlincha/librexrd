@@ -128,6 +128,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         if (n.startsWith(QLatin1String("Cu"))) add(F, Finding::Warning, QStringLiteral("wavelength"), QStringLiteral("The file gives no wavelength: Cu Kα assumed."), QStringLiteral("Check the anode; d-spacings and cells scale with λ."));
         else if (n.startsWith(QLatin1String("too few"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("Too few points for an analysis."), QStringLiteral("Open the full scan."));
         else if (n.startsWith(QLatin1String("step too fine"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("The step is too fine for this range to analyse here."), QStringLiteral("Rebin the scan (fewer points) and open it again."));
+    for (const QString &n : pt.scan.notes)   // what the reader found in the file (a refinement export, points left out)
+        add(F, Finding::Note, QStringLiteral("file"), n.endsWith(QLatin1Char('.')) ? n : n + QLatin1Char('.'), QStringLiteral("Analyse the scan as measured if you have it.")), F.last().answer = true;
     if (pt.scan.tth.size() < 20 || pt.bg.isEmpty()) return r;   // not analysed (the reason is above)
     if (pt.peaks.isEmpty()) {
         add(F, Finding::Stop, QStringLiteral("peaks"), QStringLiteral("No reflections above the counting noise."),
@@ -169,6 +171,9 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                     m.why += QStringLiteral("; most peaks of this scan belong to something not among the references, so these lines may fit by chance");
                 }
     }
+    for (Match &m : r.matches)   // strong lines missing, and the rest expected by chance with this many references tried: not worth naming
+        if (m.verdict == Match::Possible && m.twinOf.isEmpty() && m.found < 8 && !m.missingStrong.isEmpty() && m.chance * r.matches.size() >= 0.5)
+            m.verdict = Match::Absent, m.why += QStringLiteral("; easily met by chance among %1 references").arg(r.matches.size());
     std::stable_sort(r.matches.begin(), r.matches.end(), [](const Match &x, const Match &y) { return int(x.verdict) > int(y.verdict); });
     for (const Match &m : r.matches) {
         QSet<int> others;   // peaks that a line of another phase found also falls on: not used for this cell or its sizes
@@ -279,6 +284,11 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         const QString &name = refs[m.phase].name;
         if (m.verdict == Match::Present) {
             ++present;
+            if (refs[m.phase].airSensitive) {
+                add(F, Finding::Note, name, QStringLiteral("Does not last in air: right only if the sample was measured without air contact."),
+                    QStringLiteral("If it was in air, look for another phase with these lines."));
+                F.last().answer = true;
+            }
             if (std::isfinite(m.x)) {
                 add(F, Finding::Note, name, QStringLiteral("Li roughly %1 per formula unit (x), from the cell volume %2 Å³.").arg(f(m.x, 1), f(m.cell.volume(), 1)),
                     QStringLiteral("An estimate: it assumes that the volume is linear in x between FePO₄ and LiFePO₄ and that nothing but Li differs "
@@ -318,7 +328,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         for (const QString &o : m.twins)
             for (const Match &c : r.matches) if (c.cell.name == o && c.verdict != Match::Present) underFound = false;
         for (const Match &c : r.matches)   // the same structure with nearly the same cell: another composition of what was found, not one more phase
-            if (underFound && c.verdict == Match::Present && c.twinOf.isEmpty() && sameStructure(m.cell, c.cell)) {
+            if (underFound && c.verdict == Match::Present && c.twinOf.isEmpty() && m.twins.contains(c.cell.name) && sameStructure(m.cell, c.cell)) {
                 sameKind[c.cell.name] << m.cell.name;
                 if (std::any_of(c.cell.atoms.cbegin(), c.cell.atoms.cend(), [](const Atom &a) { return a.element == QLatin1String("Li"); })) withLi << c.cell.name;
                 underFound = false;
