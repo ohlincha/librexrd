@@ -398,7 +398,7 @@ void MainWindow::addReferences(const QStringList &paths) {
         QVector<xrd::Phase> test;
         QString e;
         if (!xrd::readReference(p, &test, &e)) {
-            bad[e] << QFileInfo(p).fileName();
+            bad << QStringLiteral("%1 (%2)").arg(QFileInfo(p).fileName(), e);
             continue;
         }
         const QFileInfo fi(p);
