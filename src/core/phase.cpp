@@ -499,7 +499,7 @@ struct Cover {   // the share of the scan within ±t of some measured peak: the 
 void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
     double oneOff = INFINITY;   // how far the nearest line lies from its peak, unshifted: what counts when there is only one
     for (int i = 0; i < m.refl.size(); ++i)
-        if (m.peakOf[i] >= 0) oneOff = std::min(oneOff, std::abs(pt.peaks[m.peakOf[i]].tth - m.refl[i].tth));
+        if (m.peakOf[i] >= 0 && m.refl[i].intensity >= 2) oneOff = std::min(oneOff, std::abs(pt.peaks[m.peakOf[i]].tth - m.refl[i].tth));
     // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
     // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
     // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
@@ -637,7 +637,7 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                                : QStringLiteral("%1 of %2 lines found, weaker evidence").arg(m.found).arg(m.lines)) + missing;
     } else {
         m.verdict = Match::Absent;
-        m.why = QStringLiteral("%1 of %2 lines found (%3 % expected by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
+        m.why = QStringLiteral("%1 of %2 lines found (about %3 % of its lines would meet a peak by chance)").arg(m.found).arg(m.lines).arg(100 * m.cover, 0, 'f', 0);
     }
 }
 
@@ -903,7 +903,7 @@ Match matchMix(const Pattern &pt, const Phase &mix, int ip, double tol, const Co
         q.a = c.a, q.b = c.b, q.c = c.c, q.cellRefined = true;
         Match s = matchOne(pt, powderPattern(q, pt.l1, hi, lo), ip, std::max(-0.30, c.zero - 0.03), std::min(0.30, c.zero + 0.03), tol, 0, cov, c.parameters);
         s.cell = q, s.x = x;
-        if (c.zeroFixed) s.chance *= (0.60 / tol + 1) / (0.06 / tol + 1);   // the zero of the wide search, as for the other phases
+        if (c.zeroFixed) s.chance *= (0.60 / tol + 1) / ((std::min(0.30, c.zero + 0.03) - std::max(-0.30, c.zero - 0.03)) / tol + 1);   // the zero of the wide search, as for the other phases
         s.chance = std::min(1.0, s.chance * steps);   // the compositions tried
         judge(pt, s, {});
         if (s.verdict == Match::Present) return s;
@@ -1036,7 +1036,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     }
     for (Match &m : out)   // before the lines are shared out, so that a phase left out here takes none from another
         if (phases[m.phase].airSensitive && m.verdict == Match::Possible)
-            m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
+            m.verdict = Match::Absent, m.twins.clear(), m.twinOf.clear(), m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
     for (Match &m : out) m.explains = explainedBy(pt, m);
     auto peaksOf = [](const Match &m) {   // the peaks it accounts for; by position alone when its intensities fix none
@@ -1071,7 +1071,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         if (!phases[m.phase].airSensitive) continue;
         if (m.verdict == Match::Present) m.why += QStringLiteral("; this phase does not last in air: likely only if the sample was measured without air contact");
         else if (m.verdict == Match::Possible)
-            m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
+            m.verdict = Match::Absent, m.twins.clear(), m.twinOf.clear(), m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     }
     std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return int(a.verdict) > int(b.verdict); });
     return out;

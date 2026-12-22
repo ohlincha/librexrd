@@ -755,7 +755,7 @@ void MainWindow::fillPeaks(const xrd::Result &r) {
         const auto z = xrd::scherrer(p, r.pt.l1, o.instFwhm);
         const int cls = i < r.peakClass.size() ? r.peakClass[i] : xrd::Result::Unexplained;
         const QString what = cls == xrd::Result::TubeLine ? QStringLiteral("tube line")
-                           : who[i].isEmpty() ? (r.named ? QStringLiteral("not explained") : QStringLiteral("–"))
+                           : who[i].isEmpty() ? cls == xrd::Result::TooStrong ? QStringLiteral("stronger than predicted") : (r.named ? QStringLiteral("not explained") : QStringLiteral("–"))
                            : who[i].join(QStringLiteral("; ")) + (cls == xrd::Result::TooStrong ? QStringLiteral(" — stronger than predicted") : QString());
         setRow(peaks_, i, {what, f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
                            f(p.height, 0), f(p.area, 0), std::isfinite(z.nm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.nm, 0) : QStringLiteral("–")});

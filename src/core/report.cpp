@@ -111,7 +111,7 @@ void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVecto
                        .arg(x >= 1 ? QStringLiteral("stronger") : QStringLiteral("weaker"));
     }
     if (!off.isEmpty())
-        addF(QStringLiteral("Line intensities differ from a powder: %1. Usual causes: mild preferred orientation (a foil, flat crystals) or "
+        addF(QStringLiteral("Line intensities differ from a powder: %1. Usual causes: preferred orientation (a foil, flat crystals) or "
                             "another phase on that line.").arg(off.join(QStringLiteral(", "))),
              QStringLiteral("Fine for identifying the phase; do not quantify from these intensities."));
 }
@@ -130,7 +130,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         else if (n.startsWith(QLatin1String("step too fine"))) add(F, Finding::Stop, QStringLiteral("scan"), QStringLiteral("The step is too fine for this range to analyse here."), QStringLiteral("Rebin the scan (fewer points) and open it again."));
     for (const QString &n : pt.scan.notes) if (!n.startsWith(QLatin1String("no wavelength")))   // (that has its own warning)
         // what the reader found in the file (a refinement export, points left out)
-        add(F, Finding::Note, QStringLiteral("file"), n.endsWith(QLatin1Char('.')) ? n : n + QLatin1Char('.'), QStringLiteral("Analyse the scan as measured if you have it.")), F.last().answer = true;
+        add(F, Finding::Note, QStringLiteral("file"), n.endsWith(QLatin1Char('.')) ? n : n + QLatin1Char('.'), n.startsWith(QLatin1String("from a refinement")) ? QStringLiteral("Analyse the scan as measured if you have it.") : QStringLiteral("Check that nothing you need is missing.")), F.last().answer = true;
     if (pt.scan.tth.size() < 20 || pt.bg.isEmpty()) return r;   // not analysed (the reason is above)
     if (pt.peaks.isEmpty()) {
         add(F, Finding::Stop, QStringLiteral("peaks"), QStringLiteral("No reflections above the counting noise."),
@@ -302,7 +302,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 F.last().answer = true;
             }
             if (std::isfinite(m.x)) {
-                add(F, Finding::Note, name, QStringLiteral("Li roughly %1 per formula unit (x), from the cell volume %2 Å³.").arg(f(m.x, 1), f(m.cell.volume(), 1)),
+                add(F, Finding::Note, name, QStringLiteral("Li roughly %1 per formula unit (x), from the cell volume %2 Å³.").arg(f(m.x, 1), f(r.cells.value(i).ok ? r.cells.value(i).volume : m.cell.volume(), 1)),
                     QStringLiteral("An estimate: it assumes that the volume is linear in x between FePO₄ and LiFePO₄ and that nothing but Li differs "
                                    "(no Mn or other metal, no defects). Confirm Li by ICP."));
                 F.last().answer = true;
@@ -394,7 +394,9 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         r.peakClass.fill(Result::Unexplained, pt.peaks.size());   // one classification for the Summary, plot, Peaks and Compare
         for (int k = 0; k < pt.peaks.size(); ++k)
             r.peakClass[k] = conf.contains(k) ? Result::ByPhase : tent.contains(k) ? Result::ByPossible : tube.contains(k) ? Result::TubeLine
-                           : !left.contains(k) ? Result::TooStrong : Result::Unexplained;   // on a line, but not carried by it
+                           : left.contains(k) ? Result::Unexplained
+                           : !hit.contains(k) && pt.peaks[k].snr < 10 ? (present ? Result::ByPhase : Result::ByPossible)   // a weak peak on a weak line
+                           : Result::TooStrong;   // on a line, but not carried by it
         if (all > 0) r.assigned = a / all;
         // the smallest isolated peak the search would find: minSnr × the counting noise of the background
         QVector<double> b = pt.bg;
@@ -412,7 +414,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             if (t > 0) extra += QStringLiteral(" Possible phases could account for %1 %.").arg(pc(t / all));
             if (u > 0) extra += QStringLiteral(" %1 % tube lines.").arg(pc(u / all));
             const double rest = 1 - r.assigned - (t + u) / all;
-            if (rest > 0.005) extra += QStringLiteral(" %1 % not explained, or stronger than the phases predict.").arg(100 * rest, 0, 'f', 0);
+            if (rest > 0.005) extra += (r.peakClass.contains(Result::TooStrong) ? QStringLiteral(" %1 % not explained, or stronger than the phases predict.") : QStringLiteral(" %1 % not explained.")).arg(100 * rest, 0, 'f', 0);
             add(F, Finding::Note, QStringLiteral("assigned"),
                 QStringLiteral("%1 % of the peak intensity is explained by the phases found.%2%3 Weaker phases, and lines under other "
                                "phases' peaks, may be missed.")
@@ -443,7 +445,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         for (int k = 0; k < r.peakClass.size(); ++k) if (r.peakClass[k] == Result::TooStrong && !texturedPeaks.contains(k)) t << f(pt.peaks[k].tth, 2);
         if (!t.isEmpty())
             add(F, Finding::Note, QStringLiteral("intensities"), QStringLiteral("Peak(s) stronger than the phases predict: %1°.").arg(t.join(QStringLiteral(", "))),
-                QStringLiteral("Texture (preferred orientation) or an unlisted phase on the same line."));
+                QStringLiteral("Look for another phase with a line there; if there is none, preferred orientation is likely: do not quantify from intensities."));
     }
     bool anySize = false;
     for (int i = 0; i < r.sizes.size(); ++i) anySize |= r.matches[i].verdict == Match::Present && std::isfinite(r.sizes[i].scherrerNm);
