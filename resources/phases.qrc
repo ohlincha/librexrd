@@ -4,7 +4,8 @@
   <file alias="Goethite_9003076.cif">phases/Goethite_9003076.cif</file>
   <file alias="Li3Fe2PO43_4002254.cif">phases/Li3Fe2PO43_4002254.cif</file>
   <file alias="Li4Ti5O12_1001098.cif">phases/Li4Ti5O12_1001098.cif</file>
-  <file alias="NMC811_1520789.cif">phases/NMC811_1520789.cif</file>
+  <file alias="NMC622_Xia2021.cif">phases/NMC622_Xia2021.cif</file>
+  <file alias="NMC811_Friedrich2019.cif">phases/NMC811_Friedrich2019.cif</file>
   <file alias="LiPF6_Roehr1994.cif">phases/LiPF6_Roehr1994.cif</file>
   <file alias="LiC6_Missyul2017.cif">phases/LiC6_Missyul2017.cif</file>
   <file alias="LiC12_Missyul2017.cif">phases/LiC12_Missyul2017.cif</file>

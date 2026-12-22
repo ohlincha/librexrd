@@ -19,7 +19,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - CIFs: your own, or from other sources.
   - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
     intensity.
-  - 51 common battery and standard phases are built in, from the Crystallography Open Database (CC0) and, for LiPF₆ and lithiated graphite, from the published structure tables.
+  - 52 common battery and standard phases are built in, from the Crystallography Open Database (CC0) and, for LiPF₆, lithiated graphite, NMC622 and NMC811, from the published structure tables.
 
 ## What it reports
 
