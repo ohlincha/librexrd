@@ -21,6 +21,7 @@ struct Phase {
     QVector<Atom> atoms;             // the asymmetric unit as the CIF gives it
     QVector<Reflection> sticks;      // a reference card's lines (d, I, hkl; hkl 0 0 0 when the card gives none)
     QStringList notes;
+    bool airSensitive = false;       // built-in phases that do not last in air (lithiated graphite, LiPF6): only clear evidence counts
     bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
     double volume() const;
     double d(int h, int k, int l) const;

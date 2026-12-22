@@ -1,4 +1,4 @@
-file,name
+file,name,note
 Aluminium_9008460.cif,Al (aluminium)
 Copper_9008468.cif,Cu (copper)
 Graphite_2H_9011577.cif,Graphite (2H)
@@ -47,7 +47,7 @@ Li3Fe2PO43_4002254.cif,Li₃Fe₂(PO₄)₃ (rhombohedral)
 Li4Ti5O12_1001098.cif,Li₄Ti₅O₁₂ (LTO)
 NMC622_Xia2021.cif,NMC622
 NMC811_Friedrich2019.cif,NMC811
-LiPF6_Roehr1994.cif,LiPF₆
-LiC6_Missyul2017.cif,LiC₆
-LiC12_Missyul2017.cif,LiC₁₂
-LiC18_Missyul2017.cif,LiC₁₈
+LiPF6_Roehr1994.cif,LiPF₆,air
+LiC6_Missyul2017.cif,LiC₆,air
+LiC12_Missyul2017.cif,LiC₁₂,air
+LiC18_Missyul2017.cif,LiC₁₈,air

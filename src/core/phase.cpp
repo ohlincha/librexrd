@@ -829,11 +829,12 @@ QVector<Phase> builtInPhases() {
     if (!idx.open(QIODevice::ReadOnly | QIODevice::Text)) return out;
     const QStringList lines = QString::fromUtf8(idx.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (int k = 1; k < lines.size(); ++k) {
-        const QString file = lines[k].section(QLatin1Char(','), 0, 0), name = lines[k].section(QLatin1Char(','), 1).trimmed();
+        const QString file = lines[k].section(QLatin1Char(','), 0, 0), name = lines[k].section(QLatin1Char(','), 1, 1).trimmed();
         QVector<Phase> one;
         QFile f(QStringLiteral(":/phases/") + file);
         if (!f.open(QIODevice::ReadOnly) || !parseCif(QString::fromUtf8(f.readAll()), &one, nullptr) || one.isEmpty()) continue;
         one[0].name = name;
+        one[0].airSensitive = lines[k].section(QLatin1Char(','), 2).trimmed() == QLatin1String("air");
         static const QRegularExpression id(QStringLiteral("_(\\d{7})\\.cif$"));
         if (id.match(file).hasMatch()) one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
         out << one[0];
@@ -966,6 +967,12 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         out[j].twinOf = names.join(QStringLiteral(" and "));
         if (out[j].verdict == Match::Present) out[j].verdict = Match::Possible;
         out[j].why += QStringLiteral("; its lines are accounted for by %1: the data cannot tell it apart").arg(out[j].twinOf);
+    }
+    for (Match &m : out) {   // a phase that does not last in air: a few lines that happen to fit are no reason to name it
+        if (!phases[m.phase].airSensitive) continue;
+        if (m.verdict == Match::Present) m.why += QStringLiteral("; this phase does not last in air: likely only if the sample was measured without air contact");
+        else if (m.verdict == Match::Possible && m.twinOf.isEmpty())
+            m.verdict = Match::Absent, m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     }
     std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return int(a.verdict) > int(b.verdict); });
     return out;

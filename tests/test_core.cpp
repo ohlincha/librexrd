@@ -592,9 +592,51 @@ static void testCod() {
     check(!xrd::parseCodList("<html>busy</html>", &v, &e), "COD: a web page is not a list");
 }
 
+void testAirSensitiveAndSameStructure() {
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    xrd::Phase lic6, nmc;
+    for (const auto &p : lib) {
+        if (p.name == QStringLiteral("LiC₆")) lic6 = p;
+        if (p.name.startsWith(QLatin1String("NMC (layered"))) nmc = p;
+    }
+    check(lic6.airSensitive && !nmc.airSensitive && !nmc.name.isEmpty(), "library: LiC6 does not last in air, NMC does");
+    auto lines = [](const xrd::Phase &p, double from, int nth, int of) {
+        QVector<Refl> refl;
+        int k = 0;
+        for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15))
+            if (r.intensity >= from && k++ % of < nth) refl << Refl{r.d, r.intensity * 60};
+        return refl;
+    };
+    {   // all of LiC6: found, with the condition said
+        const auto m = xrd::matchPhases(xrd::analyse(synthetic(lines(lic6, 1, 1, 1), 60, 0.5, 5)), {lic6});
+        check(!m.isEmpty() && m[0].verdict == xrd::Match::Present && m[0].why.contains(QLatin1String("without air contact")), "whole LiC6 pattern: Present, with the condition");
+    }
+    {   // part of its lines: weak evidence names an ordinary phase as possible, never this one
+        xrd::Phase plain = lic6;
+        plain.airSensitive = false;
+        int weak = 0;
+        for (const auto &part : {qMakePair(1, 2), qMakePair(2, 5), qMakePair(1, 3)}) {
+            const auto pt = xrd::analyse(synthetic(lines(lic6, 1, part.first, part.second), 60, 0.5, 5));
+            const auto was = xrd::matchPhases(pt, {plain}), now = xrd::matchPhases(pt, {lic6});
+            if (was.isEmpty() || was[0].verdict != xrd::Match::Possible) continue;
+            ++weak;
+            check(!now.isEmpty() && now[0].verdict == xrd::Match::Absent, "LiC6 on weak evidence: not named");
+        }
+        check(weak > 0, "a test pattern gives weak evidence", weak, 1);
+    }
+    {   // NMC: the other compositions are alternatives, not hidden extra phases
+        const xrd::Result r = xrd::analyseScan(synthetic(lines(nmc, 1, 1, 1), 60, 0.5, 6), lib);
+        QString text;
+        for (const auto &f : r.findings) text += f.what + QLatin1Char('\n');
+        check(text.contains(QLatin1String("Same structure, other composition")), "NMC: other compositions named as such");
+        check(!r.hidden.join(QLatin1Char(' ')).contains(QLatin1String("NMC622")), "NMC622 is not a hidden extra phase");
+    }
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
+    testAirSensitiveAndSameStructure();
     testWeakAndBroad();
     testScaledValues();
     testFilesBesideScans();
