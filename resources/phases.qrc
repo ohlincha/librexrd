@@ -1,5 +1,8 @@
 <RCC><qresource prefix="/phases">
   <file alias="Aluminium_9008460.cif">phases/Aluminium_9008460.cif</file>
+  <file alias="AlPO4_berlinite_9006404.cif">phases/AlPO4_berlinite_9006404.cif</file>
+  <file alias="Goethite_9003076.cif">phases/Goethite_9003076.cif</file>
+  <file alias="Li3Fe2PO43_4002254.cif">phases/Li3Fe2PO43_4002254.cif</file>
   <file alias="Anatase_9009086.cif">phases/Anatase_9009086.cif</file>
   <file alias="CeO2_9009008.cif">phases/CeO2_9009008.cif</file>
   <file alias="Copper_9008468.cif">phases/Copper_9008468.cif</file>
@@ -42,4 +45,5 @@
   <file alias="CaF2_2300449.cif">phases/CaF2_2300449.cif</file>
   <file alias="Na2CO3_9011304.cif">phases/Na2CO3_9011304.cif</file>
   <file alias="Na3V2PO43_2225132.cif">phases/Na3V2PO43_2225132.cif</file>
+  <file alias="spacegroups.csv">spacegroups.csv</file>
 </qresource></RCC>

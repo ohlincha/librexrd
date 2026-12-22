@@ -1,3 +1,4 @@
+#include <array>
 #include "core/phase.h"
 
 #include "core/hall.h"
@@ -173,6 +174,51 @@ double Phase::volume() const {
 }
 double Phase::d(int h, int k, int l) const { return 1 / std::sqrt(q(inv(metric(a, b, c, alpha, beta, gamma)), h, k, l)); }
 
+// The operators for a space group given by name only (cards exported by other programs). Rhombohedral cells: hexagonal or
+// primitive axes by the angles. Two possible origins: the one that gives the multiplicities stated for the atoms, else none.
+static QVector<SymOp> operatorsByName(const QString &hm, Phase &p, const QVector<int> &mult) {
+    QFile f(QStringLiteral(":/phases/spacegroups.csv"));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+    QVector<QVector<SymOp>> found;
+    for (const QString &line : QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringList c = line.split(QLatin1Char(';'));
+        if (c.size() < 5 || (c[1] != hm && c[4] != hm)) continue;
+        if (c[2] == QLatin1String("H") && std::abs(p.gamma - 120) > 0.5) continue;
+        if (c[2] == QLatin1String("R") && std::abs(p.gamma - 120) <= 0.5) continue;
+        const QVector<SymOp> ops = hallOperators(c[3]);
+        if (!ops.isEmpty()) found << ops;
+    }
+    if (found.size() > 1) {
+        QVector<QVector<SymOp>> fit;
+        for (const auto &ops : found) {
+            bool ok = false;
+            for (int i = 0; i < p.atoms.size() && i < mult.size(); ++i) {
+                if (mult[i] <= 0) continue;
+                const Atom &a = p.atoms[i];
+                QVector<std::array<double, 3>> at;
+                for (const SymOp &o : ops) {
+                    std::array<double, 3> q;
+                    for (int k = 0; k < 3; ++k) q[k] = o.r[k][0] * a.x + o.r[k][1] * a.y + o.r[k][2] * a.z + o.t[k];
+                    bool seen = false;
+                    for (const auto &w : at) {
+                        double far = 0;
+                        for (int k = 0; k < 3; ++k) far = std::max(far, std::abs(q[k] - w[k] - std::round(q[k] - w[k])));
+                        seen |= far < 0.003;
+                    }
+                    if (!seen) at << q;
+                }
+                ok = at.size() == mult[i];
+                if (!ok) break;
+            }
+            if (ok) fit << ops;
+        }
+        found = fit;
+    }
+    if (found.size() != 1) return {};
+    p.notes << QStringLiteral("symmetry operators from the space group's name");
+    return found[0];
+}
+
 bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
     const QStringList t = tokens(text);
     struct Block { QString name; QHash<QString, QString> items; QVector<QPair<QStringList, QVector<QStringList>>> loops; };
@@ -228,6 +274,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         const QString hm = str(item({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_H-M_alt",
                                      "_symmetry_space_group_name_H-M"})).remove(QLatin1Char(' '));
         p.system = crystalSystem(sg > 0 ? sg : 0, p);
+        QVector<int> mult;   // per atom: its multiplicity as the file states it (0: not stated)
         for (const auto &L : b.loops) {
             const QStringList &h = L.first;
             int ix = -1;
@@ -248,6 +295,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
             const int oc = h.indexOf(QLatin1String("_atom_site_occupancy")), ui = h.indexOf(QLatin1String("_atom_site_u_iso_or_equiv")),
                       bi = h.indexOf(QLatin1String("_atom_site_b_iso_or_equiv"));
             if (fy < 0 || fz < 0) continue;
+            const int mu = h.indexOf(QLatin1String("_atom_site_symmetry_multiplicity"));
             for (const auto &r : L.second) {
                 Atom a;
                 a.label = lab >= 0 ? str(r[lab]) : QString();
@@ -261,8 +309,10 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
                 }
                 if (oc >= 0 && std::isfinite(num(r[oc]))) a.occ = num(r[oc]);
                 if (ui >= 0 && num(r[ui]) > 0) a.B = 8 * kPi * kPi * num(r[ui]);
+                else if (bi >= 0 && num(r[bi]) > 20) p.notes << QStringLiteral("atom %1: B = %2 Å² is not possible, the usual value used").arg(a.label).arg(num(r[bi]));
                 else if (bi >= 0 && num(r[bi]) > 0) a.B = num(r[bi]);
                 p.atoms << a;
+                mult << (mu >= 0 ? int(num(r[mu])) : 0);
             }
         }
         // without atoms there are no intensities and no absences; without operators only P1 is complete
@@ -274,6 +324,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
             p.ops = hallOperators(str(item({"_space_group_name_hall", "_symmetry_space_group_name_hall"})));
             if (!p.ops.isEmpty()) p.notes << QStringLiteral("symmetry operators from the Hall symbol");
         }
+        if (p.ops.isEmpty() && !hm.isEmpty()) p.ops = operatorsByName(hm, p, mult);
         if (p.ops.isEmpty()) {
             if (sg > 1 || (!hm.isEmpty() && hm != QLatin1String("P1"))) {
                 if (error) *error = QStringLiteral("%1: no symmetry operators for space group %2").arg(b.name, sg > 1 ? QString::number(sg) : hm);

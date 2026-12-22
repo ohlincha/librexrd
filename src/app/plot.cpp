@@ -412,7 +412,14 @@ void Plot::paintEvent(QPaintEvent *) {
     const double bandH = bandCount() ? (r.bottom() - rdat.bottom()) / bandCount() : 0;
     for (const Series &s : m_s) {
         if (s.band >= 0) {   // reference sticks: y 0..1 of the band's height, band 0 at the top of the strip
-            const double b0 = rdat.bottom() + (s.band + 1) * bandH - 2, h = bandH - 5;
+            // a row of its own: the name at the top left, the lines under it, clear of the frame
+            const double name = 13, b0 = rdat.bottom() + (s.band + 1) * bandH - 4, h = std::max(4.0, bandH - name - 6);
+            p.setPen(QPen(grid, 1));
+            p.drawLine(QPointF(r.left(), b0 + 4 - bandH), QPointF(r.right(), b0 + 4 - bandH));
+            p.setFont(Theme::ui(10));
+            p.setPen(s.color);
+            p.drawText(QRectF(r.left() + 6, b0 + 5 - bandH, r.width() - 12, name), Qt::AlignLeft | Qt::AlignVCenter, s.label);
+            p.setFont(small);
             QPainterPath path;
             bool started = false;
             for (const QPointF &q : s.pts) {
@@ -525,7 +532,7 @@ void Plot::paintEvent(QPaintEvent *) {
         const int room = std::max(60, int(r.width()) - 8);
         int x = 0;
         for (const Series &s : m_s) {
-            if (s.label.isEmpty()) continue;
+            if (s.label.isEmpty() || s.band >= 0) continue;   // a reference row carries its own name
             const int w = p.fontMetrics().horizontalAdvance(s.label) + 46;
             if (x > 0 && x + w - 6 > room) x = 0, ++rows;
             entries.push_back({&s, QPoint(x, rows * 22)});
@@ -643,12 +650,12 @@ void Plot::paintEvent(QPaintEvent *) {
             p.setBrush(Qt::NoBrush);
         }
     }
-    // the mouse over the plot: how to zoom, in one faint line at the bottom left
+    // the mouse over the plot: how to zoom, in one faint line above it, clear of the data
     if (m_interactive && m_mouse.x() >= 0 && !m_s.isEmpty()) {
         const QRectF r = area();
         p.setFont(Theme::ui(10));
         p.setPen(Theme::current().muted);
-        p.drawText(QRectF(r.left() + 8, r.bottom() - 24, r.width() - (m_resetRect.isNull() ? 16 : m_resetRect.width() + 24), 20),
+        p.drawText(QRectF(r.left(), 0, r.width(), 15),
                    Qt::AlignLeft | Qt::AlignVCenter,
                    p.fontMetrics().elidedText(m_freeZoom ? QStringLiteral("Wheel: zoom · Shift+wheel: up-down only · right-drag: zoom to a box · drag: move · double-click: back")
                                                          : QStringLiteral("Wheel: zoom in on a range · Shift+wheel: taller/shorter · right-drag: zoom to a box · "

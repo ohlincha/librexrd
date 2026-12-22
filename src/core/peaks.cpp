@@ -133,6 +133,27 @@ QVector<double> snipBackground(const QVector<double> &y, int m) {
     return v;
 }
 
+// How large the scatter is compared with sqrt(value): 1 for raw counts. From second differences of the points near the
+// background, at three distances, the largest: smoothed data scatter less between neighbours than they really do.
+static double noiseFactor(const QVector<double> &y, const QVector<double> &bg) {
+    const int n = y.size();
+    bool whole = true;   // raw counts are whole numbers: their noise is known
+    for (int i = 0; i < n && whole; ++i) whole = std::abs(y[i] - std::round(y[i])) < 1e-6;
+    double best = 0;
+    for (int lag = 1; lag <= 3; ++lag) {
+        QVector<double> r;
+        for (int i = lag; i + lag < n; ++i) {
+            const double v = y[i - lag] + 4 * y[i] + y[i + lag];
+            if (!(v > 0) || y[i] > 1.3 * std::max(bg[i], 0.0) + 1e-12) continue;   // on a peak the shape itself bends
+            r << std::abs(y[i - lag] - 2 * y[i] + y[i + lag]) / std::sqrt(v);
+        }
+        if (r.size() < 50) continue;
+        std::nth_element(r.begin(), r.begin() + r.size() / 2, r.end());
+        best = std::max(best, 1.4826 * r[r.size() / 2]);
+    }
+    return whole || !(best > 1e-6) || (best > 0.75 && best < 1.35) ? 1.0 : best;
+}
+
 Pattern analyse(const Scan &scan, const PeakOptions &o) {
     Pattern pt;
     pt.scan = scan;
@@ -153,8 +174,10 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         return pt;
     }
     pt.bg = snipBackground(y, std::max(2, int(points(o.bgWindow / 2))));
-    // counting noise: counts are Poisson when the file gives counts; cps files carry no counting time
-    auto sigma = [&](int i) { return std::sqrt(std::max(y[i], 1.0)); };
+    // counting noise: sqrt(counts) when the file holds counts. Scaled values (a refinement's export, normalised data, cps)
+    // have the same form with another factor, taken from the scatter in the data
+    pt.noise = noiseFactor(y, pt.bg);
+    auto sigma = [&](int i) { return pt.noise * std::sqrt(std::max(y[i], pt.noise * pt.noise)); };
     QVector<double> net(n);
     for (int i = 0; i < n; ++i) net[i] = y[i] - pt.bg[i];
     // search: local maxima of the 5-point smoothed net signal that stand minSnr σ above the background

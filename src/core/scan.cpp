@@ -196,7 +196,7 @@ bool readRaw4(const QByteArray &b, Scan *s, QString *error) {
 bool readColumns(const QByteArray &data, Scan *s, QString *error) {
     QTextStream in(data);
     static const QRegularExpression sep(QStringLiteral("[\\s,;]+"));
-    int row = 0, badAt = 0;
+    int row = 0, badAt = 0, whole = 0, five = 0, balanced = 0;
     while (!in.atEnd()) {
         const QString line = in.readLine().trimmed();
         ++row;
@@ -211,7 +211,20 @@ bool readColumns(const QByteArray &data, Scan *s, QString *error) {
         }
         if (badAt) return fail(error, QStringLiteral("line %1 is not two numbers (2θ, intensity)").arg(badAt));
         s->tth << a, s->counts << c;
+        if (f.size() >= 4) {
+            const double d = f[2].toDouble(), e = f[3].toDouble();
+            balanced += std::abs(c - d - e) <= 2e-4 * (1 + std::abs(c));
+            five += f.size() == 5;
+            whole += c == std::round(c) && d == std::round(d) && e == std::round(e) && std::abs(c) < 100 && std::abs(d) < 100;
+        }
     }
+    // files other programs leave beside the scans
+    if (five > 2 && five == s->tth.size() && whole == five && !std::is_sorted(s->tth.cbegin(), s->tth.cend()))
+        return fail(error, QStringLiteral("a list of reflections (2θ, h, k, l, intensity) from a refinement, not a scan"));
+    if (s->tth.size() >= 2 && std::all_of(s->counts.cbegin(), s->counts.cend(), [](double v) { return v == 0; }))
+        return fail(error, QStringLiteral("every intensity in it is 0: the export holds no pattern"));
+    if (balanced > 10 && balanced > 0.95 * s->tth.size())
+        s->notes << QStringLiteral("from a refinement: measured, calculated and difference; the measured pattern is shown");
     if (s->tth.size() < 2) return fail(error, QStringLiteral("no two numeric columns (2θ, intensity)"));
     if (badAt) s->notes << QStringLiteral("text after the data (line %1 on) left out").arg(badAt);
     return true;

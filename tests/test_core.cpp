@@ -93,6 +93,59 @@ void testWeakAndBroad() {
     check(hump, "amorphous hump at 22° reported as broad");
 }
 
+void testScaledValues() {
+    // the same scan with its values divided (a refinement's export, normalised data): the same peaks as from the counts
+    const xrd::Scan raw = synthetic({{4.0, 60}, {3.4, 9000}, {3.0, 250}, {2.5, 5000}, {2.2, 160}, {1.9, 900}, {1.6, 120}}, 40, 0.5, 11);
+    const auto want = xrd::analyse(raw).peaks;
+    for (const double f : {40.0, 0.01}) {
+        xrd::Scan s = raw;
+        for (double &y : s.counts) y = y / f + 0.0001;
+        const xrd::Pattern pt = xrd::analyse(s);
+        int same = 0;
+        for (const auto &w : want)
+            for (const auto &q : pt.peaks) if (std::abs(q.tth - w.tth) < 0.05) { ++same; break; }
+        check(same >= want.size() - 1 && pt.peaks.size() <= want.size() + 1, "scaled values: the same peaks", same, want.size());
+        check(std::abs(pt.noise / std::sqrt(1 / f) - 1) < 0.15, "scaled values: noise from the scatter", pt.noise, std::sqrt(1 / f));
+    }
+    check(xrd::analyse(raw).noise == 1, "raw counts keep their counting noise");
+    xrd::Scan sm = raw;   // smoothed data: the scatter between neighbours must not pass for the noise
+    for (int i = 2; i + 2 < raw.counts.size(); ++i) sm.counts[i] = (raw.counts[i - 2] + raw.counts[i - 1] + raw.counts[i] + raw.counts[i + 1] + raw.counts[i + 2]) / 5;
+    check(xrd::analyse(sm).peaks.size() <= want.size() + 2, "smoothed data: no crowd of false peaks", xrd::analyse(sm).peaks.size(), want.size());
+}
+
+void testFilesBesideScans() {
+    // what refinement programs leave beside the scans: told apart, never plotted as a scan
+    QTemporaryDir d;
+    auto write = [&](const char *name, const QString &t) { QFile f(d.filePath(name)); if (f.open(QIODevice::WriteOnly)) f.write(t.toUtf8()); return d.filePath(name); };
+    QString zero, hkl, riet;
+    for (int i = 0; i < 200; ++i) {
+        zero += QStringLiteral("%1\t0\n").arg(10 + 0.03 * i);
+        hkl += QStringLiteral("%1 %2 %3 %4 %5\n").arg(20 + (i * 37 % 60) + 0.123).arg(i % 4).arg(i % 3).arg(-(i % 5)).arg(1.5 + i);
+        const double m = 5 + std::sin(i), c = 5;
+        riet += QStringLiteral("%1 %2 %3 %4\n").arg(10 + 0.03 * i).arg(m, 0, 'f', 5).arg(c, 0, 'f', 5).arg(m - c, 0, 'f', 5);
+    }
+    xrd::Scan s;
+    QString e;
+    check(!xrd::readScan(write("zero.xy", zero), &s, &e) && e.contains("holds no pattern"), "an export with only zeros is refused");
+    check(!xrd::readScan(write("a_hkl.txt", hkl), &s, &e) && e.contains("reflections"), "a list of reflections is refused");
+    check(xrd::readScan(write("r.txt", riet), &s, &e) && s.notes.join(' ').contains("refinement"), "a refinement's export is read and named");
+}
+
+void testSpaceGroupByName() {
+    const QString cell = "data_x\n_chemical_formula_sum 'X'\n_cell_length_a %1\n_cell_length_b %2\n_cell_length_c %3\n_cell_angle_alpha 90\n"
+                         "_cell_angle_beta 90\n_cell_angle_gamma %4\n_symmetry_space_group_name_H-M '%5'\nloop_\n_atom_site_label\n_atom_site_type_symbol\n"
+                         "_atom_site_symmetry_multiplicity\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_B_iso_or_equiv\n%6\n";
+    QVector<xrd::Phase> p;
+    QString e;
+    check(xrd::parseCif(cell.arg("4.937").arg("4.937").arg("10.94").arg("120").arg("P3121").arg("1 Al 3 0.4662 0 0.33333 232.9"), &p, &e) && p.size() == 1 && p[0].ops.size() == 6,
+          "P3121 by name: 6 operators");
+    check(!p.isEmpty() && p[0].atoms[0].B < 20, "an impossible B is not used");
+    p.clear();   // diamond: origin 1 has the atom at 0 0 0, origin 2 at 1/8 1/8 1/8
+    check(xrd::parseCif(cell.arg("5.43").arg("5.43").arg("5.43").arg("90").arg("Fd-3m").arg("1 Si 8 0.125 0.125 0.125 0.5"), &p, &e) && p[0].ops.size() == 192, "Fd-3m: the origin that fits the atoms");
+    p.clear();
+    check(!xrd::parseCif(cell.arg("5.43").arg("5.43").arg("5.43").arg("90").arg("Fd-3m").arg("1 Si ? 0.125 0.125 0.125 0.5"), &p, &e), "Fd-3m with an unknown origin is refused, not guessed");
+}
+
 void testScherrerInstrument() {
     xrd::Peak p;
     p.tth = 40, p.fwhm = 0.30, p.eta = 1;   // Lorentzian: widths subtract
@@ -543,6 +596,9 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     testSilicon();
     testWeakAndBroad();
+    testScaledValues();
+    testFilesBesideScans();
+    testSpaceGroupByName();
     testScherrerInstrument();
     testColumnsReader();
     testCif();

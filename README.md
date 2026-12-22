@@ -19,7 +19,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - CIFs: your own, or from other sources.
   - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
     intensity.
-  - 42 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
+  - 45 common battery and standard phases are built in, all from the Crystallography Open Database (CC0).
 
 ## What it reports
 

@@ -338,14 +338,9 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         QVector<double> b = pt.bg;
         std::sort(b.begin(), b.end());
         const double bgMed = b.isEmpty() ? NAN : b[b.size() / 2];
-        // as the peak search tests it: height ≥ k √(background + height), i.e. h = (k² + √(k⁴ + 4k²B)) / 2 counts
-        const double k = o.minSnr;
-        double hMin = NAN;
-        if (bgMed >= 0 && !pt.scan.countsPerSecond) hMin = (k * k + std::sqrt(k * k * k * k + 4 * k * k * bgMed)) / 2;
-        else if (bgMed >= 0 && pt.scan.timePerStep > 0) {   // cps: in counts, then back
-            const double B = bgMed * pt.scan.timePerStep;
-            hMin = (k * k + std::sqrt(k * k * k * k + 4 * k * k * B)) / 2 / pt.scan.timePerStep;
-        }
+        // as the peak search tests it: height ≥ k f √(background + height), i.e. h = (k² + √(k⁴ + 4k²B)) / 2 in counts, value / f²
+        const double k = o.minSnr, f2 = pt.noise * pt.noise;
+        const double hMin = bgMed >= 0 ? f2 * (k * k + std::sqrt(k * k * k * k + 4 * k * k * bgMed / f2)) / 2 : NAN;
         double top = 0;
         for (const Peak &q : pt.peaks) top = std::max(top, q.height);
         if (hMin > 0 && top > 0) r.detect = hMin / top;
