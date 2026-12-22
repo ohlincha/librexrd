@@ -269,6 +269,7 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
         const QString cod = item({"_cod_database_code"}), icsd = item({"_database_code_icsd"});
         if (!cod.isEmpty()) p.source = QStringLiteral("COD ") + str(cod);
         else if (!icsd.isEmpty()) p.source = QStringLiteral("ICSD ") + str(icsd);
+        else if (const QString doi = str(item({"_journal_paper_doi"})); !doi.isEmpty() && doi != QLatin1String("?")) p.source = QStringLiteral("doi:") + doi;
         const double sgv = num(item({"_space_group_it_number", "_symmetry_int_tables_number"}));
         const int sg = std::isfinite(sgv) && sgv >= 1 && sgv <= 230 ? int(sgv) : 0;
         const QString hm = str(item({"_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_H-M_alt",
@@ -834,7 +835,7 @@ QVector<Phase> builtInPhases() {
         if (!f.open(QIODevice::ReadOnly) || !parseCif(QString::fromUtf8(f.readAll()), &one, nullptr) || one.isEmpty()) continue;
         one[0].name = name;
         static const QRegularExpression id(QStringLiteral("_(\\d{7})\\.cif$"));
-        one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
+        if (id.match(file).hasMatch()) one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
         out << one[0];
     }
     return out;

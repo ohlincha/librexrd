@@ -1,0 +1,25 @@
+# LibreXRD reference, written from the structure table in the paper
+# Missyul, A., Bolshakov, I. & Shpanchenko, R., Powder Diffr. 32 (2017) S56-S62, Table I
+# the table takes LiC6 from Ohzuku et al. (1993)
+data_LiC6_Missyul2017
+_journal_paper_doi 10.1017/S0885715617000458
+_chemical_name_common 'LiC6'
+_chemical_formula_sum 'C6 Li'
+_cell_length_a 4.316
+_cell_length_b 4.316
+_cell_length_c 3.703
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt 'P 6/m m m'
+_space_group_name_Hall '-P 6 2'
+_space_group_IT_number 191
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+Li1 Li 0 0 0.5 1
+C1 C 0.333333 0 0 1

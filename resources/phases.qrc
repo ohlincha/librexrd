@@ -3,6 +3,12 @@
   <file alias="AlPO4_berlinite_9006404.cif">phases/AlPO4_berlinite_9006404.cif</file>
   <file alias="Goethite_9003076.cif">phases/Goethite_9003076.cif</file>
   <file alias="Li3Fe2PO43_4002254.cif">phases/Li3Fe2PO43_4002254.cif</file>
+  <file alias="Li4Ti5O12_1001098.cif">phases/Li4Ti5O12_1001098.cif</file>
+  <file alias="NMC811_1520789.cif">phases/NMC811_1520789.cif</file>
+  <file alias="LiPF6_Roehr1994.cif">phases/LiPF6_Roehr1994.cif</file>
+  <file alias="LiC6_Missyul2017.cif">phases/LiC6_Missyul2017.cif</file>
+  <file alias="LiC12_Missyul2017.cif">phases/LiC12_Missyul2017.cif</file>
+  <file alias="LiC18_Missyul2017.cif">phases/LiC18_Missyul2017.cif</file>
   <file alias="Anatase_9009086.cif">phases/Anatase_9009086.cif</file>
   <file alias="CeO2_9009008.cif">phases/CeO2_9009008.cif</file>
   <file alias="Copper_9008468.cif">phases/Copper_9008468.cif</file>

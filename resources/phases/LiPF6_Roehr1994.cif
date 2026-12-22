@@ -1,0 +1,27 @@
+# LibreXRD reference, written from the structure table in the paper
+# Roehr, C. & Kniep, R., Z. Naturforsch. B 49 (1994) 650-654
+# single crystal
+data_LiPF6_Roehr1994
+_journal_paper_doi 10.1515/znb-1994-0514
+_chemical_name_common 'LiPF6'
+_chemical_formula_sum 'F6 Li P'
+_cell_length_a 4.932
+_cell_length_b 4.932
+_cell_length_c 12.658
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 120
+_space_group_name_H-M_alt 'R -3 H'
+_space_group_name_Hall '-R 3'
+_space_group_IT_number 148
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+_atom_site_U_iso_or_equiv
+Li1 Li 0 0 0.5 1 0.023
+P1 P 0 0 0 1 0.012
+F1 F 0.0571 0.2893 0.0730 1 0.022
