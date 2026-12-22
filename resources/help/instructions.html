@@ -11,7 +11,7 @@ empty patterns, which refinement programs write beside the scans, are left out i
 </ol>
 <h3>Modes</h3>
 <ul>
-<li><b>Phases</b>: every reference with its verdict. <i>Present</i>: its lines fall on measured peaks far more often than chance. <i>Possible</i>: weaker evidence. <i>Not needed</i>: its lines coincide with those of a phase already found. <i>Absent</i>: no better than chance.<br>
+<li><b>Phases</b>: every reference with its verdict. <i>Present</i>: its lines fall on measured peaks far more often than chance. <i>Possible</i>: weaker evidence. <i>Not needed</i>: its lines coincide with those of a phase already found. <i>Absent</i>: no better than chance; a small amount below the detection limit is still possible.<br>
 <b>Evidence</b>: one answer to "is it there?", from everything the verdict uses: how many lines fall on peaks and how unlikely that is by chance (allowing for the number of references tried), whether the intensities fit, and whether another phase already explains those peaks.
 <i>Strong</i>: found, beyond reasonable doubt. <i>Some</i>: found, but the match could still be luck now and then; confirm if it matters. <i>Weak</i>: possible, not confirmed. <i>None</i>: no support. <i>Shared</i>: its lines are those of a phase already found, so this scan can neither show nor rule it out (e.g. LiF under Al). Hover a cell for the numbers behind it.</li>
 <li><b>Peaks</b>: positions, d-spacings, widths, sizes, and the phase line(s) each peak belongs to. In the plot, a red mark is a peak that no phase explains, an amber one a peak much stronger than its phase predicts, a grey one a line of the X-ray tube.</li>
@@ -21,7 +21,7 @@ empty patterns, which refinement programs write beside the scans, are left out i
 </ul>
 <h3>The answer in one line</h3>
 <ul>
-<li><i>Usable</i> or <i>Usable, with care</i>: the phases found account for at least half of the measured intensity. With care: read the findings first.</li>
+<li><i>Usable</i> or <i>Usable, with care</i>: the phases found account for at least half of the intensity of the peaks (the background is left out). With care: read the findings first.</li>
 <li><i>Phases identified in part</i>: a phase was found, but less than half of the intensity belongs to phases found. Something else is there: add references for it.</li>
 <li><i>Phases not identified</i>: none of the references was found. This says nothing against the scan. The phase may simply not be
 among the references.</li>

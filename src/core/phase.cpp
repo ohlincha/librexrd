@@ -1023,7 +1023,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
                 Match &m = out[it.value().first()];
                 if (m.verdict == Match::Present) continue;
                 m.verdict = Match::Present;
-                m.why = QStringLiteral("%1 of %2 lines found; its strongest line is the only explanation of the peak at %3°")
+                m.why = QStringLiteral("%1 of %2 lines found; no other reference explains the peak at %3°, on its strongest line")
                             .arg(m.found).arg(m.lines).arg(t, 0, 'f', 2);
             } else {
                 QStringList names;
