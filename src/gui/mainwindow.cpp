@@ -52,6 +52,12 @@ QString withErr(double v, double e, int d) {   // 10.3223(30)
     if (!(e > 0) || !std::isfinite(e)) return f(v, d);
     return f(v, d) + QStringLiteral("(%1)").arg(std::max(1LL, std::llround(e * std::pow(10, d))));
 }
+QString readable(QString s) {   // the Summary's colours are for the dark panel: darker ones on the light theme's white
+    if (Theme::current().name == QLatin1String("light"))
+        for (const auto &[dark, light] : {std::pair{"#e5534b", "#c0261f"}, {"#d4a72c", "#8a5a00"}, {"#3fb950", "#1f7a4f"}, {"#4493f8", "#1f64d6"}, {"#8b949e", "#5d6670"}})
+            s.replace(QLatin1String(dark), QLatin1String(light));
+    return s;
+}
 QString levelColour(xrd::Finding::Level l) {
     return l == xrd::Finding::Stop ? QStringLiteral("#e5534b") : l == xrd::Finding::Warning ? QStringLiteral("#d4a72c") : QStringLiteral("#8b949e");
 }
@@ -639,7 +645,7 @@ void MainWindow::showScan(int k) {
     if (k < 0 || k >= results_.size()) {
         plot_->clear();
         verdict_->clear();
-        summary_->setHtml(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>"));
+        summary_->setHtml(readable(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<span style='color:#8b949e'>Open scans to analyse them.</span>")));
         fillCompare();
         if (modes_->currentRow() == 4) showMode();
         return;
@@ -647,7 +653,7 @@ void MainWindow::showScan(int k) {
     const xrd::Result &r = results_[k];
     const QString v = r.verdict();
     verdict_->setText(v);
-    verdict_->setStyleSheet(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) || v == QLatin1String("Phases not identified") ? "#e5534b" : v != QLatin1String("Usable") ? "#d4a72c" : "#3fb950"));
+    verdict_->setStyleSheet(readable(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) || v == QLatin1String("Phases not identified") ? "#e5534b" : v != QLatin1String("Usable") ? "#d4a72c" : "#3fb950")));
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
         if (m.verdict == xrd::Match::Present) top += QStringLiteral("<b style='color:#3fb950'>Present</b> %1<br>").arg(m.cell.name.toHtmlEscaped());
@@ -667,8 +673,8 @@ void MainWindow::showScan(int k) {
     for (const auto &b : r.basal)
         top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
     // the scan picked under Scan, named, in every mode
-    summary_->setHtml(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
-                      + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings, notesOpen_));
+    summary_->setHtml(readable(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
+                      + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings, notesOpen_)));
     if (modes_->currentRow() == 4) showMode();   // the comparison follows the scans open
     else plotScan(r);
     fillPhases(r);

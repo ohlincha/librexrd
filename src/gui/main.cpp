@@ -9,7 +9,9 @@
 #include <QMouseEvent>
 #include <QListWidget>
 #include <QTabBar>
+#include <QTextBrowser>
 #include <QTimer>
+#include <QUrl>
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -44,6 +46,9 @@ int main(int argc, char **argv) {
         const int tab = shot.section(',', 2, 2).isEmpty() ? -1 : shot.section(',', 2, 2).toInt();
         if (tab >= 0) QTimer::singleShot(500, &w, [&w, tab] { if (auto *t = w.findChild<QTabBar *>()) t->setCurrentIndex(tab); });
         QTimer::singleShot(int(1000 * (shot.section(',', 1, 1).isEmpty() ? 2 : shot.section(',', 1, 1).toDouble())), &w, [&w, shot] {
+            if (qEnvironmentVariableIsSet("LIBREXRD_DETAILS"))   // with the notes behind Details open
+                for (auto *b : w.findChildren<QTextBrowser *>()) emit b->anchorClicked(QUrl(QStringLiteral("notes")));
+            QApplication::processEvents();
             w.grab().save(shot.section(',', 0, 0));
             QApplication::quit();
         });
