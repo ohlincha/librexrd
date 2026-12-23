@@ -25,7 +25,7 @@ QString codQuery(const QString &typed, QString *why = nullptr);
 bool parseCodList(const QByteArray &json, QVector<CodEntry> *out, QString *error);
 QStringList codServers();                     // base addresses, tried in this order
 bool codIdValid(const QString &id);           // seven digits
-// where structures fetched from COD are kept
+// where structures fetched from COD are kept; LibreMaterials uses them too
 QString codFolder();
 
 }  // namespace xrd

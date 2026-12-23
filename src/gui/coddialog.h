@@ -1,5 +1,5 @@
 #pragma once
-// Find structures in the Crystallography Open Database and fetch the chosen ones as CIFs.
+// Find structures in the Crystallography Open Database and fetch the chosen ones as CIFs. Shared with LibreMaterials.
 #include <QDialog>
 #include <QStringList>
 
