@@ -1185,6 +1185,26 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
             if (out[best].verdict != Match::Present || out[best].found < m.found) out[best] = m;
             if (out[best].verdict != Match::Present) out[best].verdict = Match::Present, out[best].why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines);
         }
+        {   // a displaced sample: a cell and an offset that follow its lines, so that none is left over for another phase
+            Match &m = out[best];
+            const auto miss = [&](const Match &x) {
+                double s = 0;
+                int n = 0;
+                for (int q = 0; q < x.refl.size(); ++q) if (x.peakOf[q] >= 0 && x.refl[q].intensity >= 2) s += std::pow(pt.peaks[x.peakOf[q]].tth - x.refl[q].tth - x.shift, 2), ++n;
+                return n ? std::sqrt(s / n) : INFINITY;
+            };
+            Match from = m;   // the lines of the first match, which found them
+            if (from.found < first.found) from = first;
+            const CellFit f = refineCell(pt, phases[m.phase], from);
+            if (miss(m) > 0.02 && f.ok && !f.zeroFixed && std::abs(f.a / phases[m.phase].a - 1) < 0.006 && std::abs(f.zero) < 0.45) {
+                Phase q = phases[m.phase];
+                q.a = q.b = q.c = f.a, q.cellRefined = true;
+                Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), m.phase, f.zero - 0.01, f.zero + 0.01, tol, 0, cov, f.parameters);
+                s.cell = q, s.cellOff = std::abs(f.a / phases[m.phase].a - 1);
+                judge(pt, s, {});
+                if (s.verdict == Match::Present && s.found >= m.found && miss(s) < 0.5 * miss(m)) m = s;
+            }
+        }
         const QString name = phases[out[best].phase].name;
         QStringList either;
         for (int j : group) {
