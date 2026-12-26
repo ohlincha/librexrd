@@ -1045,12 +1045,13 @@ QVector<OwnLine> ownLines(const QVector<Reflection> &refl, bool cubic, double lo
     return out;
 }
 
-// free: peaks left over. cellErr: relative error of the reference's d. zeroErr: standard error of the offset (°)
+double weakWindow(double fwhm, double sigma) { return std::max(0.6 * fwhm, 1.2 * sigma); }   // ± around the line, °
+
 // a line too weak for the peak search, measured where it must be: net counts within the peak width over those beside it
 double lineSignificance(const Pattern &pt, double t, double fwhm, double sigma, double *height) {
     const QVector<double> &x = pt.scan.tth, &c = pt.scan.counts;
     const bool up = x.first() <= x.last();
-    const double in = std::max(0.6 * fwhm, 1.2 * sigma), from = in + 0.4 * fwhm, to = from + std::max(fwhm, 0.15);
+    const double in = weakWindow(fwhm, sigma), from = in + 0.4 * fwhm, to = from + std::max(fwhm, 0.15);
     auto at = [&](int i) { return up ? i : int(x.size()) - 1 - i; };
     int i = 0;
     for (int a = 0, b = int(x.size()); a < b;) { const int m = (a + b) / 2; if (x[at(m)] < t - to) a = m + 1, i = a; else b = m; }
@@ -1067,6 +1068,13 @@ double lineSignificance(const Pattern &pt, double t, double fwhm, double sigma, 
     return net / std::sqrt(std::max(var, 1e-12));
 }
 
+// a result that can be used comes before one whose second line is missing, then the larger gain
+bool better(const Own &a, const Own &b) {
+    const bool ua = a.lines >= 2 && !a.secondMissing, ub = b.lines >= 2 && !b.secondMissing;
+    return ua != ub ? ua : a.gain > b.gain;
+}
+
+// free: peaks left over. cellErr: relative error of the reference's d. zeroErr: standard error of the offset (°)
 Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, const QSet<int> &free, const QVector<QPair<double, double>> &known, double shift, double zeroErr, double cellErr) {
     Own best;
     best.shift = shift;
@@ -1097,6 +1105,7 @@ Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, co
         Own o;
         o.gain = 0, o.shift = shift;
         double zz = 0;
+        QVector<double> bumps;   // where weak lines were measured: the same counts are not used twice
         for (int i = 0; i < lines.size(); ++i) {
             const bool other = lines[i].group != lines[b].group && (!cubic || lines[i].group || lines[b].group);   // texture may scale it apart
             const double t = lines[i].tth + shift, expected = scale * lines[i].I;
@@ -1119,16 +1128,25 @@ Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, co
                 hidden = hidden || (std::abs(p.tth - t) < std::max(0.12, 1.2 * p.fwhm) && p.area > 0.5 * expected);
             if (hidden) { if (i == first) o.strongest = true; continue; }
             const int at = std::clamp(int((t - std::min(pt.scan.tth.first(), pt.scan.tth.last())) / step), 0, int(pt.scan.counts.size()) - 1);
-            const double y = std::max(1.0, pt.scan.counts[pt.scan.tth.first() <= pt.scan.tth.last() ? at : pt.scan.counts.size() - 1 - at]);
+            const int point = pt.scan.tth.first() <= pt.scan.tth.last() ? at : int(pt.scan.counts.size()) - 1 - at;
+            const double y = std::max(1.0, pt.scan.counts[point]);
             const double h = pb.height * lines[i].I / lines[b].I, snr = h / (std::max(pt.noise, 1e-9) * std::sqrt(y + h));
             const bool slack = other && (cubic || plates);
             // a weaker line than the peak search finds still counts when the scan rises there as it should
             for (const auto &q : known) hidden = hidden || (std::abs(q.first - t) < 1.5 * pb.fwhm + 0.05 && q.second > 0.25 * expected);
+            if (hidden && pt.scan.counts[point] - pt.bg.value(point) > 0.5 * h) {   // on the flank of a taken line, which is high enough to hold it
+                if (i == first) o.strongest = true;
+                continue;
+            }
+            const double in = weakWindow(pb.fwhm, hits[i].sigma);
+            // the counts of a listed peak are no weak line
+            for (const Peak &p : pt.peaks) hidden = hidden || (std::abs(p.tth - t) < in + 0.5 * p.fwhm && p.area > 0.15 * expected);
             if (!hidden && snr > 1.2 && snr < 25) {
+                if (std::any_of(bumps.cbegin(), bumps.cend(), [&](double b) { return std::abs(b - t) < 2 * in; })) continue;
                 double top = 0;
                 const double sig = lineSignificance(pt, t, pb.fwhm, hits[i].sigma, &top), f = top > 0 ? std::abs(std::log(top / h)) : INFINITY;
                 if (sig >= 3.5 && f < std::log(other ? 5.0 : 2.5)) {
-                    o.gain += std::min(5.0, 1.1 * sig - 0.5), ++o.lines, ++o.weak;
+                    o.gain += std::min(5.0, 1.1 * sig - 0.5), ++o.lines, ++o.weak, bumps << t;
                     if (i == second) o.secondMissing = false;
                     continue;
                 }
@@ -1138,7 +1156,9 @@ Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, co
             if (snr >= 15 && !slack && (i == second || i == first)) o.secondMissing = true;
         }
         if (o.lines) o.off = zz / o.lines;
-        if (o.gain > best.gain) best = o;
+        // texture can take a strong line away; many clear peaks of its own outweigh that
+        if (!cubic && o.lines - o.weak >= 5 && o.gain >= kOwnPresent + 8) o.secondMissing = false;
+        if (better(o, best)) best = o;
     }
     return best;
 }
@@ -1192,17 +1212,18 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
     QVector<QPair<double, double>> known;   // the lines of the phases taken: position, area expected
     for (int k = 0; k < pt.peaks.size(); ++k) free << k;
     takeAway(pt, out[lead], zero, zeroErr, &free, &known);
-    struct Way { QVector<OwnLine> lines; double cost; int parameters; bool reference; };
+    struct Way { QVector<OwnLine> lines; double cost; int least; bool reference; };   // least: peaks of its own needed
     QVector<QVector<Way>> ways(out.size());
     for (int j = 0; j < out.size(); ++j) {
         const Match &m = out[j];
         if (j == lead || m.ruledOut || (!phases[m.phase].ends.isEmpty() && m.verdict != Match::Present)) continue;
         const Phase &ref = phases[m.phase];
         const bool cubic = ref.system == QLatin1String("cubic");
-        if (ref.ends.isEmpty()) ways[j] << Way{ownLines(powderPattern(ref, pt.l1, cov.hi, cov.lo), cubic, cov.lo, cov.hi), 0, 0, true};
-        if (m.cell.cellRefined && m.found >= 4) {
+        if (ref.ends.isEmpty()) ways[j] << Way{ownLines(powderPattern(ref, pt.l1, cov.hi, cov.lo), cubic, cov.lo, cov.hi), 0, 1, true};
+        else ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5, 3, false};   // a solid solution: one parameter, its composition
+        if (ref.ends.isEmpty() && m.cell.cellRefined && m.found >= 4) {
             const int n = cubic ? 1 : ref.system == QLatin1String("hexagonal") || ref.system == QLatin1String("trigonal") || ref.system == QLatin1String("tetragonal") ? 2 : 3;
-            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(8.0, std::pow(m.cellOff / 0.002, 2) / 2), n, false};
+            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(8.0, std::pow(m.cellOff / 0.002, 2) / 2), n + 3, false};
         }
     }
     auto evidence = [&](int j, Phase *cell) {
@@ -1212,17 +1233,17 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
             auto consider = [&](Own o, double cost, int least) {
                 if (o.lines < least) return;
                 o.gain -= cost;
-                if (o.gain > best.gain) best = o, *cell = w.reference ? phases[out[j].phase] : out[j].cell;
+                if (better(o, best)) best = o, *cell = w.reference ? phases[out[j].phase] : out[j].cell;
             };
             const double cellErr = w.reference ? 0.0007 : 0.0003;
-            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.parameters ? w.parameters + 3 : 1);
+            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.least);
             // at another height than the rest (a sheet under a powder): only when three lines and more agree on it
             if (free.size() < 3) continue;
             for (double d = -0.20; d <= 0.201; d += 0.02) {
                 if (std::abs(d) < 0.03) continue;
                 Own o = ownEvidence(pt, w.lines, cubic, free, known, zero + d, 0.012, w.reference ? 0.0005 : 0.0003);
                 o.ownOffset = true;
-                consider(o, w.cost + 4, w.parameters + 3);
+                consider(o, w.cost + 4, std::max(3, w.least));
             }
         }
         return best;
@@ -1420,13 +1441,6 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         }
         std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
     }
-    judgeMinor(pt, phases, out, tol, cov);
-    std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
-    for (Match &m : out)   // before the lines are shared out, so that a phase left out here takes none from another
-        if (phases[m.phase].airSensitive && m.verdict == Match::Possible)
-            m.verdict = Match::Absent, m.twins.clear(), m.twinOf.clear(), m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
-    // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
-    for (Match &m : out) m.explains = explainedBy(pt, m);
     auto peaksOf = [](const Match &m) {   // the peaks it accounts for; by position alone when its intensities fix none
         QSet<int> s(m.explains.cbegin(), m.explains.cend());
         if (s.isEmpty())
@@ -1435,32 +1449,43 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
     };
     // Two phases for the same peaks (Si and CaF₂ have nearly the same cell): a scan has one offset, that of the clearest
     // other phase; without one, the cells decide. The one that needs an offset of its own comes second, unless it finds clearly more.
-    for (int j = 1; j < out.size(); ++j) {
-        const Match b = out[j];
-        if (b.verdict == Match::Absent) continue;
-        const QSet<int> sb = peaksOf(b);
-        for (int i = 0; i < j; ++i) {
-            const Match a = out[i];
-            const QSet<int> sa = peaksOf(a);
-            const int both = QSet<int>(sa).intersect(sb).size();
-            if (a.own >= 2 || b.own >= 2 || a.verdict != b.verdict || both < 2 || both < 0.8 * sa.size() || both < 0.8 * sb.size() || b.found < a.found - 1 || b.score < a.score - 0.1) continue;
-            const Match *clear = nullptr;   // a clear phase that shares hardly a line with the two
-            for (const Match &o : out)
-                if (&o != &out[i] && &o != &out[j] && o.verdict == Match::Present && o.found >= 6 && o.chance < 1e-5
-                    && peaksOf(o).intersect(sa).size() <= std::max(1.0, 0.34 * sa.size())) { clear = &o; break; }
-            if (clear) {
-                if (std::abs(b.shift - clear->shift) + 0.1 > std::abs(a.shift - clear->shift)) continue;
-            } else {   // no offset is assumed: the one that needs the smaller change of its cell comes first
-                const double ca = cellChange(pt, phases[a.phase], a), cb = cellChange(pt, phases[b.phase], b);
-                if (!(cb + 0.002 < ca)) {
-                    if (std::abs(ca - cb) <= 0.002) out[i].why += QStringLiteral("; %1 fits the same peaks: one or the other").arg(phases[b.phase].name);
-                    continue;
+    auto orderLookAlikes = [&](bool last) {
+        for (Match &m : out) m.explains = explainedBy(pt, m);
+        for (int j = 1; j < out.size(); ++j) {
+            const Match b = out[j];
+            if (b.verdict == Match::Absent) continue;
+            const QSet<int> sb = peaksOf(b);
+            for (int i = 0; i < j; ++i) {
+                const Match a = out[i];
+                const QSet<int> sa = peaksOf(a);
+                const int both = QSet<int>(sa).intersect(sb).size();
+                if (a.own >= 2 || b.own >= 2 || a.verdict != b.verdict || both < 2 || both < 0.8 * sa.size() || both < 0.8 * sb.size() || b.found < a.found - 1 || b.score < a.score - 0.1) continue;
+                const Match *clear = nullptr;   // a clear phase that shares hardly a line with the two
+                for (const Match &o : out)
+                    if (&o != &out[i] && &o != &out[j] && o.verdict == Match::Present && o.found >= 6 && o.chance < 1e-5
+                        && peaksOf(o).intersect(sa).size() <= std::max(1.0, 0.34 * sa.size())) { clear = &o; break; }
+                if (clear) {
+                    if (std::abs(b.shift - clear->shift) + 0.1 > std::abs(a.shift - clear->shift)) continue;
+                } else {   // no offset is assumed: the one that needs the smaller change of its cell comes first
+                    const double ca = cellChange(pt, phases[a.phase], a), cb = cellChange(pt, phases[b.phase], b);
+                    if (!(cb + 0.002 < ca)) {
+                        if (last && std::abs(ca - cb) <= 0.002) out[i].why += QStringLiteral("; %1 fits the same peaks: one or the other").arg(phases[b.phase].name);
+                        continue;
+                    }
                 }
+                out.move(j, i);
+                break;
             }
-            out.move(j, i);
-            break;
         }
-    }
+    };
+    orderLookAlikes(false);   // before the clear phase is chosen: it must be the right one of two
+    judgeMinor(pt, phases, out, tol, cov);
+    std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return rank(a) > rank(b); });
+    for (Match &m : out)   // before the lines are shared out, so that a phase left out here takes none from another
+        if (phases[m.phase].airSensitive && m.verdict == Match::Possible)
+            m.verdict = Match::Absent, m.twins.clear(), m.twinOf.clear(), m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
+    orderLookAlikes(true);
+    // phases whose found lines are (nearly) all lines of a stronger match: the data cannot tell them apart
     for (int j = 1; j < out.size(); ++j) {
         if (out[j].verdict == Match::Absent || out[j].own >= 1) continue;   // peaks of its own: not a twin
         const QSet<int> sj = peaksOf(out[j]);
