@@ -550,11 +550,14 @@ QString reportText(const QVector<Result> &results, const Options &o) {
                 QStringList e, l;
                 for (const ElementAmount &a : q.elements) e << QStringLiteral("%1 %2").arg(a.element, pm(a.at, a.sAt));
                 if (!e.isEmpty()) t += QStringLiteral("    Elements in these phases, at.%: %1\n").arg(e.join(QStringLiteral(", ")));
-                for (const PhaseLimit &a : q.limits) if (a.possible || !std::isfinite(a.wt)) l << (std::isfinite(a.wt) ? QStringLiteral("%1 below %2 wt%").arg(a.name, f(a.wt, 1)) : QStringLiteral("%1, amount unknown").arg(a.name));
+                for (const PhaseLimit &a : q.limits) if (a.possible) l << (std::isfinite(a.wt) ? QStringLiteral("%1 below %2 wt%").arg(a.name, f(a.wt, 1)) : QStringLiteral("%1, amount unknown").arg(a.name));
                 if (!l.isEmpty()) t += QStringLiteral("    Not decided: %1\n").arg(l.join(QStringLiteral(", ")));
                 l.clear();
                 for (const PhaseLimit &a : q.limits) if (!a.possible && std::isfinite(a.wt)) l << QStringLiteral("%1 < %2").arg(a.name, f(a.wt, 1));
                 if (!l.isEmpty()) t += QStringLiteral("    Not found, upper limits in wt%: %1\n").arg(l.join(QStringLiteral(", ")));
+                l.clear();
+                for (const PhaseLimit &a : q.limits) if (!a.possible && !std::isfinite(a.wt)) l << a.name;
+                if (!l.isEmpty()) t += QStringLiteral("    No upper limit (lines under those of a phase found, or too few in range): %1\n").arg(l.join(QStringLiteral(", ")));
             }
         }
         for (const Finding &x : r.findings)

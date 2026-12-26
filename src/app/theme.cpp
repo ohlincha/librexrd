@@ -153,7 +153,8 @@ void Theme::apply(QApplication* app, const QString& name0) {
     p.setColor(QPalette::Disabled, QPalette::ButtonText, t.faint);
     p.setColor(QPalette::Disabled, QPalette::WindowText, t.faint);
     app->setPalette(p);
-    app->setStyleSheet(t.qss());
+    // lists and tables in the window's font: Windows gives them a smaller one of its own
+    app->setStyleSheet(QStringLiteral("QAbstractItemView, QHeaderView { font-family: \"%1\"; font-size: %2px; }\n").arg(app->font().family()).arg(QFontInfo(app->font()).pixelSize()) + t.qss());
 }
 
 QString Theme::saved(const char *envVar) {
