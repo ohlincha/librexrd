@@ -1,0 +1,375 @@
+#include "core/amount.h"
+#include "core/scattering.h"
+
+#include <QRegularExpression>
+#include <algorithm>
+#include <functional>
+
+// W_i ∝ S_i (Z M V)_i with S_i on the scale I = S |F|² m LP: R. J. Hill & C. J. Howard, J. Appl. Cryst. 20 (1987) 467.
+// The reference intensity ratio of a card is the same thing measured: F. H. Chung, J. Appl. Cryst. 7 (1974) 519.
+// Microabsorption: G. W. Brindley, Philos. Mag. 36 (1945) 347 (contrast (µ_i - µ_mean) × grain size).
+namespace xrd {
+namespace {
+constexpr double kStructure = 0.12;   // relative error of one line: structure model, texture, particle statistics
+constexpr double kPhase = 0.08;       // relative error of a phase's scale that no scan can show (calculated I/Ic of standards against published ones)
+
+double density(const Phase &p) { return cellContent(p).mass / p.volume() * 1.66053907; }   // g/cm³
+
+// strongest line; lines closer than 0.02° count as one
+double strongest(const QVector<Reflection> &v) {
+    double top = 0;
+    for (const Reflection &a : v) {
+        double s = 0;
+        for (const Reflection &b : v) if (std::abs(a.tth - b.tth) < 0.02) s += b.intensity;
+        top = std::max(top, s);
+    }
+    return top;
+}
+
+double corundumPerGram(double lambda) {   // R-3c, a 4.759, c 12.991 Å (the built-in structure)
+    static const Phase al2o3 = [] {
+        for (const Phase &p : builtInPhases()) if (p.source.contains(QLatin1String("9008081"))) return p;
+        return Phase();
+    }();
+    return strongest(absolutePattern(al2o3, lambda, 120)) / density(al2o3);
+}
+
+using Vec = QVector<double>;
+using Mat = QVector<Vec>;
+
+bool solve(Mat a, Vec b, Vec *x) {
+    const int n = int(b.size());
+    for (int i = 0; i < n; ++i) {
+        int p = i;
+        for (int r = i + 1; r < n; ++r) if (std::abs(a[r][i]) > std::abs(a[p][i])) p = r;
+        if (!(std::abs(a[p][i]) > 1e-12)) return false;
+        std::swap(a[p], a[i]), std::swap(b[p], b[i]);
+        for (int r = 0; r < n; ++r) {
+            if (r == i) continue;
+            const double q = a[r][i] / a[i][i];
+            for (int c = i; c < n; ++c) a[r][c] -= q * a[i][c];
+            b[r] -= q * b[i];
+        }
+    }
+    x->resize(n);
+    for (int i = 0; i < n; ++i) (*x)[i] = b[i] / a[i][i];
+    return true;
+}
+
+struct Row { Vec c; double obs = 0, count = 0; bool limit = false; };   // limit: no peak seen, area below obs
+
+// non-negative robust least squares; errors relative to the model, so that weak outliers do not pull it down
+Vec fit(const QVector<Row> &rows, Vec s, int skip, Mat *normal, double *chi2) {
+    const int n = int(s.size());
+    for (int it = 0; it < 25; ++it) {
+        Mat A(n, Vec(n, 0));
+        Vec b(n, 0);
+        double q = 0;
+        int used = 0;
+        for (int k = 0; k < rows.size(); ++k) {
+            if (k == skip) continue;
+            const Row &r = rows[k];
+            double m = 0;
+            for (int i = 0; i < n; ++i) m += r.c[i] * s[i];
+            if (r.limit && m <= r.obs) continue;
+            const double sd = std::sqrt(r.count * r.count + std::pow(kStructure * m, 2)), z = std::abs(r.obs - m) / sd;
+            const double w = (z > 1.5 ? 1.5 / z : 1) / (sd * sd);
+            q += std::min(z * z, 1.5 * z), ++used;
+            for (int i = 0; i < n; ++i) {
+                b[i] += w * r.c[i] * r.obs * s[i];
+                for (int j = 0; j < n; ++j) A[i][j] += w * r.c[i] * r.c[j] * s[i] * s[j];   // in units of s: well scaled
+            }
+        }
+        Mat reg = A;
+        for (int i = 0; i < n; ++i) reg[i][i] += 1e-6 * A[i][i] + 1e-9;
+        for (int i = 0; i < n; ++i) b[i] += 1e-6 * A[i][i] + 1e-9;
+        Vec x;
+        if (!solve(reg, b, &x)) break;
+        double change = 0;
+        for (int i = 0; i < n; ++i) {
+            const double g = std::clamp(x[i], 0.3, 3.0);   // stays positive; a phase that is not needed shrinks away
+            change = std::max(change, std::abs(g - 1)), s[i] *= g;
+        }
+        if (normal) *normal = A;
+        if (chi2) *chi2 = q / std::max(1, used - n);
+        if (change < 1e-5) break;
+    }
+    return s;
+}
+
+QString num1(double v) { return v < 9.95 ? QString::number(v, 'f', 1) : QString::number(v, 'f', 0); }
+}  // namespace
+
+double corundumRatio(const Phase &p, double lambda) { return strongest(absolutePattern(p, lambda, 120)) / density(p) / corundumPerGram(lambda); }
+
+QString Amounts::verdictText() const {
+    return verdict == Report ? QStringLiteral("Can be reported, as semi-quantitative") : verdict == Check ? QStringLiteral("Check first") : QStringLiteral("Do not report");
+}
+QString Amounts::basis() { return QStringLiteral("% of the crystalline phases found, by weight; semi-quantitative, from peak areas and calculated intensities"); }
+QString Amounts::notSeen() { return QStringLiteral("Amorphous material and phases not identified are not included."); }
+
+Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
+    Amounts out;
+    const auto stop = [&](const QString &w, const QString &t) { out.reasons.push_back({true, w, t}); };
+    const auto check = [&](const QString &w, const QString &t) { out.reasons.push_back({false, w, t}); };
+    if (pt.scan.tth.size() < 20 || pt.bg.size() != pt.scan.tth.size()) return out;
+    const double lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
+
+    // the lines of a phase, scaled so that area = S × intensity and weight = S (the density is divided out)
+    const auto linesOf = [&](const Match &m) {
+        QVector<Reflection> v = absolutePattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));
+        double per = density(m.cell);
+        if (v.isEmpty() && m.cell.atoms.isEmpty() && m.cell.iic > 0 && std::abs(pt.l1 / 1.540598 - 1) < 0.005) {   // a card: I/Ic, stated for Cu Kα
+            const double whole = strongest(powderPattern(m.cell, pt.l1, 179)), here = strongest(powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift)));
+            v = powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));   // relative to the strongest in range
+            double card = 0, inRange = 0;
+            for (const Reflection &r : m.cell.sticks) {
+                card = std::max(card, r.intensity);
+                const double t = twoTheta(r.d, pt.l1);
+                if (t >= lo - m.shift && t <= hi - m.shift) inRange = std::max(inRange, r.intensity);
+            }
+            if (!(whole > 0 && here > 0 && card > 0)) return QVector<Reflection>();
+            for (Reflection &r : v) r.intensity *= inRange / card / 100 * m.cell.iic * corundumPerGram(pt.l1);
+            per = 1;
+        }
+        if (!(per > 0)) return QVector<Reflection>();
+        for (Reflection &r : v) r.intensity /= per, r.tth += m.shift;
+        return v;
+    };
+    const auto at = [&](double t) { return std::clamp(int((t - pt.scan.tth.first()) / pt.scan.step() + 0.5), 0, int(pt.scan.tth.size()) - 1); };
+
+    // peaks closer than their width are one group
+    struct Group { double from, to, area = 0, var = 0; };
+    QVector<Group> groups;
+    Vec widths;
+    double total = 0;
+    for (const Peak &p : pt.peaks) {
+        if (!(p.area > 0 && p.fwhm > 0)) continue;
+        const double var = std::pow(p.area / std::max(1.0, p.snr), 2) + (p.fitted ? 0 : std::pow(0.3 * p.area, 2));
+        if (!groups.isEmpty() && p.tth - groups.last().to < 1.2 * p.fwhm) groups.last().to = p.tth, groups.last().area += p.area, groups.last().var += var;
+        else groups.push_back({p.tth, p.tth, p.area, var});
+        widths << p.fwhm, total += p.area;
+    }
+    if (groups.isEmpty()) return out;
+    std::sort(widths.begin(), widths.end());
+    const double width = widths[widths.size() / 2], reach = 0.08 + 0.6 * width;
+    const auto groupAt = [&](double t) {
+        int best = -1;
+        double away = reach;
+        for (int g = 0; g < groups.size(); ++g) {
+            const double d = t < groups[g].from ? groups[g].from - t : t > groups[g].to ? t - groups[g].to : 0;
+            if (d < away) away = d, best = g;
+        }
+        return best;
+    };
+    const auto limitAt = [&](double t) {   // area of the weakest peak the search finds there
+        const double k2 = minSnr * minSnr, f2 = pt.noise * pt.noise, B = std::max(1.0, pt.bg[at(t)]) / f2;
+        return (k2 + std::sqrt(k2 * k2 + 4 * k2 * B)) / 2 * f2 * width * 1.3;
+    };
+
+    QVector<int> found;
+    for (int i = 0; i < ms.size(); ++i) if (ms[i].verdict == Match::Present && ms[i].twinOf.isEmpty()) found << i;
+    const int n = int(found.size());
+    if (!n) {
+        stop(QStringLiteral("No phase identified."), QStringLiteral("Add references for the phases you expect."));
+        return out;
+    }
+    QVector<QVector<Reflection>> lines;
+    QStringList noScale;
+    static const QRegularExpression cod(QStringLiteral("COD (\\d{7})"));
+    for (int i : found) {
+        const Phase &c = ms[i].cell;
+        PhaseAmount a;
+        a.match = i, a.name = c.name, a.formula = QString(c.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), a.cod = cod.match(c.source).captured(1);
+        lines << linesOf(ms[i]);
+        if (lines.last().isEmpty()) noScale << c.name;
+        const CellContent cc = cellContent(c);
+        if (cc.known) {
+            double mu = 0;
+            for (auto e = cc.atoms.cbegin(); e != cc.atoms.cend(); ++e) { const Dispersion d = dispersion(e.key(), pt.l1); mu += e.value() * d.mass * d.mu; }
+            a.absorption = mu / cc.mass * density(c);
+            if (!cc.added.isEmpty()) out.notes << QStringLiteral("%1: %2 has no place in the structure file; taken from the formula").arg(a.name, cc.added.join(QStringLiteral(", ")));
+        }
+        for (int j = 0; j < ms.size(); ++j) {   // another reference whose lines lie on these, and these on its
+            if (j == i || (ms[j].verdict == Match::Present && ms[j].twinOf.isEmpty())) continue;
+            const auto share = [&](const Match &x, const Match &y) {
+                double all = 0, in = 0;
+                for (const Reflection &r : x.refl) {
+                    if (r.intensity < 5) continue;
+                    all += r.intensity;
+                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < reach; })) in += r.intensity;
+                }
+                return all > 0 ? in / all : 0;
+            };
+            if ((ms[j].verdict != Match::Absent || !ms[j].twinOf.isEmpty()) && share(ms[i], ms[j]) > 0.9 && share(ms[j], ms[i]) > 0.9) a.orElse << ms[j].cell.name;
+        }
+        out.phases << a;
+    }
+    if (!noScale.isEmpty()) {
+        const bool tube = std::isfinite(dispersion(QStringLiteral("O"), pt.l1).f1);
+        if (tube) stop(QStringLiteral("No calculated intensities for %1.").arg(noScale.join(QStringLiteral(", "))), QStringLiteral("Use a CIF, or a card with I/Ic (Cu Kα)."));
+        else stop(QStringLiteral("Wavelength %1 Å: no absorption data.").arg(pt.l1, 0, 'f', 4), QStringLiteral("Use a scan with a Cr, Fe, Co, Cu, Mo or Ag tube."));
+        return out;
+    }
+
+    // one row per group of peaks, and one per calculated line without a peak
+    QVector<Row> rows(groups.size());
+    for (int g = 0; g < groups.size(); ++g) rows[g] = {Vec(n, 0), groups[g].area, std::sqrt(groups[g].var), false};
+    for (int i = 0; i < n; ++i)
+        for (const Reflection &r : lines[i]) {
+            if (r.tth < lo + width || r.tth > hi - width) continue;   // cut off by the end of the scan
+            if (const int g = groupAt(r.tth); g >= 0) rows[g].c[i] += r.intensity;
+        }
+    const int seen = int(rows.size());
+    for (int i = 0; i < n; ++i) {
+        const double top = strongest(lines[i]);
+        for (const Reflection &r : lines[i])
+            if (r.intensity > 0.05 * top && r.tth >= lo + width && r.tth <= hi - width && groupAt(r.tth) < 0) {
+                Row w{Vec(n, 0), limitAt(r.tth), 0, true};
+                w.count = 0.5 * w.obs, w.c[i] = r.intensity;
+                rows << w;
+            }
+    }
+    Vec s(n, 0);
+    for (int i = 0; i < n; ++i) {   // start: the median over the peaks it takes part in
+        Vec v;
+        double top = 0;
+        for (int g = 0; g < seen; ++g) top = std::max(top, rows[g].c[i]);
+        for (int g = 0; g < seen; ++g) if (rows[g].c[i] > 0.05 * top) v << rows[g].obs / rows[g].c[i];
+        std::sort(v.begin(), v.end());
+        s[i] = v.isEmpty() ? 1e-30 : v[v.size() / 2];
+    }
+    Mat normal(n, Vec(n, 0));
+    double chi2 = 1;
+    s = fit(rows, s, -1, &normal, &chi2);
+
+    // per phase: the lines that judge it, and their scatter
+    double extra = 0;
+    for (int g = 0; g < seen; ++g) {
+        double m = 0;
+        for (int i = 0; i < n; ++i) m += rows[g].c[i] * s[i];
+        if (rows[g].obs > 2 * m) extra += rows[g].obs - m;   // no line of the phases there, or far more than they give
+        for (int i = 0; i < n; ++i) {
+            const double mine = rows[g].c[i] * s[i];
+            if (mine < 0.7 * m || mine < limitAt((groups[g].from + groups[g].to) / 2)) continue;
+            const double ratio = std::clamp((rows[g].obs - (m - mine)) / mine, 0.1, 10.0);
+            PhaseAmount &a = out.phases[i];
+            a.scatter = (std::isfinite(a.scatter) ? a.scatter : 0) + std::pow(std::log(ratio), 2), ++a.lines;
+        }
+    }
+    out.unexplained = extra / total;
+    for (PhaseAmount &a : out.phases) a.scatter = a.lines > 1 ? std::sqrt(a.scatter / (a.lines - 1)) : NAN;
+
+    Vec w(n);
+    double sum = 0;
+    for (double v : s) sum += v;
+    for (int i = 0; i < n; ++i) w[i] = s[i] / sum;
+    // covariance of ln S: from the fit, or from leaving out one line after the other, whichever is larger
+    Mat cov(n, Vec(n, 0)), jack(n, Vec(n, 0));
+    Mat reg = normal;
+    for (int i = 0; i < n; ++i) reg[i][i] = reg[i][i] * (1 + 1e-6) + 1e-9;
+    for (int j = 0; j < n; ++j) {
+        Vec e(n, 0), x;
+        e[j] = 1;
+        if (solve(reg, e, &x)) for (int i = 0; i < n; ++i) cov[i][j] = x[i] * std::max(1.0, chi2);
+        else cov[j][j] = 1;
+    }
+    double tc = 0, tj = 0;
+    if (n > 1)
+        for (int k = 0; k < seen; ++k) {
+            if (std::all_of(rows[k].c.cbegin(), rows[k].c.cend(), [](double v) { return v <= 0; })) continue;
+            const Vec q = fit(rows, s, k, nullptr, nullptr);
+            for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) jack[i][j] += std::log(q[i] / s[i]) * std::log(q[j] / s[j]);
+        }
+    for (int i = 0; i < n; ++i) tc += cov[i][i], tj += jack[i][i];
+    if (tj > tc) cov = jack;
+    for (int i = 0; i < n; ++i) cov[i][i] += kPhase * kPhase + std::pow(std::min(0.2, 0.01 / std::max(1e-6, w[i] * (1 - w[i]))), 2);   // about 1 wt% at least; 20 % of a small amount
+
+    // wt% and at.% as functions of ln S; errors by the derivatives, so the sums of 100 % are kept
+    QVector<CellContent> cc;
+    bool everyElement = true;
+    for (int i : found) cc << cellContent(ms[i].cell), everyElement &= cc.last().known;
+    const auto weights = [&](const Vec &t) { double z = 0; Vec v = t; for (double q : t) z += q; for (double &q : v) q *= 100 / z; return v; };
+    const auto atoms = [&](const Vec &t) {
+        QMap<QString, double> e;
+        double z = 0;
+        for (int i = 0; i < n; ++i) for (auto k = cc[i].atoms.cbegin(); k != cc[i].atoms.cend(); ++k) e[k.key()] += t[i] * k.value() / cc[i].mass, z += t[i] * k.value() / cc[i].mass;
+        for (double &v : e) v *= 100 / z;
+        return e;
+    };
+    const auto w0 = weights(s);
+    const auto e0 = everyElement ? atoms(s) : QMap<QString, double>();
+    QVector<Vec> dw;
+    QVector<QMap<QString, double>> de;
+    for (int j = 0; j < n; ++j) {
+        Vec up = s, down = s;
+        up[j] *= 1.01, down[j] /= 1.01;
+        const Vec a = weights(up), b = weights(down);
+        Vec d(n);
+        for (int i = 0; i < n; ++i) d[i] = (a[i] - b[i]) / (2 * std::log(1.01));
+        dw << d;
+        if (!everyElement) continue;
+        auto x = atoms(up);
+        const auto y = atoms(down);
+        for (auto k = x.begin(); k != x.end(); ++k) *k = (*k - y[k.key()]) / (2 * std::log(1.01));
+        de << x;
+    }
+    const auto error = [&](const std::function<double(int)> &g) {
+        double v = 0;
+        for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) v += g(i) * g(j) * cov[i][j];
+        return std::sqrt(std::max(0.0, v));
+    };
+
+    // what speaks against a number
+    if (out.unexplained > 0.2) stop(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Identify the other phases first."));
+    else if (out.unexplained > 0.05) check(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Look for another phase."));
+    for (const PhaseAmount &a : out.phases) {
+        if (n < 2) break;
+        if (a.lines < 2) stop(QStringLiteral("%1: only %2 usable line.").arg(a.name, a.lines ? QStringLiteral("one") : QStringLiteral("no")).replace(QLatin1String("only no"), QLatin1String("no")), QStringLiteral("Measure a wider range, or count longer."));
+        else if (a.scatter > 0.6) stop(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
+        else if (a.scatter > 0.3) check(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
+        else if (a.lines == 2) check(QStringLiteral("%1: only two usable lines.").arg(a.name), QStringLiteral("Measure a wider range."));
+        if (!a.orElse.isEmpty()) check(QStringLiteral("%1 or %2: nearly the same lines.").arg(a.name, a.orElse.join(QStringLiteral(" or "))), QStringLiteral("Tell them apart by another method; the amount is calculated for %1.").arg(a.name));
+    }
+    if (n == 1) check(QStringLiteral("Only one phase found: 100 % by definition."), QStringLiteral("See the limits for other phases."));
+    double mean = 0, worst = 0;
+    for (int i = 0; i < n; ++i) mean += w[i] * out.phases[i].absorption / density(ms[found[i]].cell);
+    double rho = 0;
+    for (int i = 0; i < n; ++i) rho += w[i] / density(ms[found[i]].cell);
+    mean /= rho;   // the linear coefficient of the solid mixture
+    for (const PhaseAmount &a : out.phases) worst = std::max(worst, std::abs(a.absorption - mean));
+    if (n > 1 && worst * 5e-4 > 0.1) {   // grains of 5 µm: beyond Brindley's "medium" powders
+        out.grain = 0.1 / worst * 1e4;
+        check(QStringLiteral("The phases absorb X-rays very differently: the strong absorber is underestimated in coarse powder."), QStringLiteral("Grind below %1 µm.").arg(num1(out.grain)));
+    }
+    std::stable_sort(out.reasons.begin(), out.reasons.end(), [](const Amounts::Reason &a, const Amounts::Reason &b) { return a.stops > b.stops; });
+    out.verdict = out.reasons.isEmpty() ? Amounts::Report : out.reasons.first().stops ? Amounts::None : Amounts::Check;
+
+    if (out.shown()) {
+        for (int i = 0; i < n; ++i) {
+            out.phases[i].wt = w0[i];
+            if (n > 1) out.phases[i].sWt = error([&](int j) { return dw[j][i]; });
+        }
+        for (auto k = e0.cbegin(); k != e0.cend(); ++k) out.elements.push_back({k.key(), k.value(), n > 1 ? error([&](int j) { return de[j].value(k.key()); }) : NAN});
+        // the least of each reference not found that would have shown: at its strongest line clear of the peaks
+        for (int pass = 0; pass < 2; ++pass)
+            for (const Match &m : ms) {
+                if ((m.verdict == Match::Present && m.twinOf.isEmpty()) || (m.verdict == Match::Possible) != (pass == 0)) continue;
+                double least = INFINITY;
+                const auto v = linesOf(m);
+                for (const Reflection &r : v)
+                    if (r.intensity > 0 && r.tth > lo + width && r.tth < hi - width && groupAt(r.tth) < 0) least = std::min(least, limitAt(r.tth) / r.intensity);
+                const double x = 100 * least / (sum + least);
+                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), std::isfinite(least) && x < 50 ? x : NAN, m.verdict == Match::Possible});
+            }
+    }
+    // light atoms scatter as the square of their electrons: badly placed and badly counted beside heavy ones
+    static const QStringList light{QStringLiteral("H"), QStringLiteral("He"), QStringLiteral("Li"), QStringLiteral("Be"), QStringLiteral("B")};
+    for (const CellContent &c : cc)
+        for (const QString &e : light) if (c.atoms.contains(e) && !out.weak.contains(e)) out.weak << e;
+    out.notes << QStringLiteral("Fixed divergence slit assumed; intensities of a scan with an automatic slit must be converted first");
+    out.notes << QStringLiteral("Occupancies and displacement factors as in the structure files, not refined");
+    return out;
+}
+
+}  // namespace xrd

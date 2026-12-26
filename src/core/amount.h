@@ -1,0 +1,40 @@
+#pragma once
+// How much of each phase: weight % of the crystalline phases found, from the peak areas and the calculated absolute
+// intensities, and the atomic % of the elements that follow from it. Semi-quantitative: no refinement of a whole pattern.
+#include "core/phase.h"
+
+namespace xrd {
+
+struct PhaseAmount {
+    int match = -1;              // index into the matches
+    QString name, formula, cod;  // cod: the COD number, empty for another source
+    double wt = NAN, sWt = NAN;  // % by weight of the crystalline phases found; 1 σ (NaN for the only phase found)
+    int lines = 0;               // peaks that are mostly this phase's and strong enough to judge it by
+    double scatter = NAN;        // relative scatter of observed / calculated intensity between them
+    double absorption = NAN;     // linear absorption coefficient, 1/cm
+    QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
+};
+struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
+struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; };   // not found: less than wt %; NaN: hidden under other lines
+
+struct Amounts {
+    enum Verdict { Report, Check, None } verdict = None;
+    bool shown() const { return verdict != None; }
+    struct Reason { bool stops = false; QString what, todo; };
+    QVector<Reason> reasons;          // why not "Can be reported", the most important first
+    QVector<PhaseAmount> phases;      // the phases found (wt NaN when no amounts are given)
+    QVector<ElementAmount> elements;  // empty when no amounts are given
+    QVector<PhaseLimit> limits;       // the references not found, "possible" ones first
+    double unexplained = NAN;         // share of the peak intensity the phases found do not account for
+    QStringList weak;                 // light elements XRD sees badly in these phases (H, Li ... beside heavier ones)
+    QStringList notes;                // what the numbers rest on
+    double grain = NAN;               // µm: grains must be smaller than this for a small microabsorption error; NaN: no concern
+    QString verdictText() const;
+    static QString basis();           // of what the percentages are
+    static QString notSeen();         // what they leave out
+};
+// minSnr: the threshold of the peak search
+Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5);
+double corundumRatio(const Phase &p, double lambda);   // I/Ic: strongest line against corundum's strongest, 1:1 by weight
+
+}  // namespace xrd

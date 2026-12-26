@@ -1,7 +1,7 @@
 #pragma once
 // One scan's analysis: peaks, phases with refined cells and sizes, layer series, and the findings (verdict and
 // what to do), shared by the window and librexrd-cli.
-#include "core/phase.h"
+#include "core/amount.h"
 
 namespace xrd {
 
@@ -39,6 +39,7 @@ struct Result {
     QVector<int> confirmed;    // peaks the phases found (Present) explain
     enum PeakClass { ByPhase, ByPossible, TubeLine, TooStrong, Unexplained };
     QVector<int> peakClass;    // per peak: what accounts for it (one classification for every view)
+    Amounts amounts;           // how much of each phase found, by weight, and of each element
     bool named = false;        // references were compared
     double detect = NAN;       // the weakest peak that would be found, as a share of the strongest peak's height
     QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al")
@@ -47,6 +48,7 @@ struct Result {
 };
 
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o = Options());
+QByteArray amountsJson(const QVector<Result> &results);   // the amounts for another program (docs/amounts-json.md)
 QString reportHead(const Options &o);   // what holds for the whole report
 QString reportText(const QVector<Result> &results, const Options &o);
 

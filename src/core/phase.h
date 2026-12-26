@@ -3,6 +3,7 @@
 // matching against a measured pattern, and refinement of the cell from the measured peak positions.
 #include "core/peaks.h"
 
+#include <QMap>
 #include <QSet>
 #include <array>
 
@@ -26,6 +27,7 @@ struct Phase {
     QVector<std::array<double, 3>> ends;
     QStringList endNames;
     QString mixElement;             // the element whose amount changes between them
+    double iic = NAN;               // a card's I/Ic (strongest line against corundum's, 1:1 by weight); NaN: the card gives none
     bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
     double volume() const;
     double d(int h, int k, int l) const;
@@ -47,6 +49,12 @@ Phase solidSolution(const Phase &without, const Phase &with, const QString &elem
 QString ownPhaseFolder();         // LibreXRD/phases in the user's data folder
 QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases), then the user's own
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
+// the same lines on an absolute scale: |F|² × multiplicity × LP / V² (e²/Å⁶), with the dispersion corrections of the
+// tube's wavelength. For amounts. Empty for a card and for a wavelength without tabulated corrections.
+QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
+struct CellContent { double mass = NAN; QMap<QString, double> atoms; bool known = true; QStringList added; };   // g/mol per cell, atoms per cell
+CellContent cellContent(const Phase &p);   // from the sites and occupancies; elements only the formula names (H, often) are added
+QMap<QString, double> formulaAtoms(const QString &formula);   // "Al2 O3", "Al₂O₃", "Ni(OH)2"; empty when not readable
 
 struct Match {
     enum Verdict { Absent, Possible, Present } verdict = Absent;

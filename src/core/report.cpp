@@ -470,6 +470,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (Finding &x : F)   // of the notes only those about what the phase is are shown at once
         x.detail = x.level == Finding::Note && !x.answer;
     std::stable_sort(F.begin(), F.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });   // stops, then warnings, then notes
+    if (r.named) r.amounts = quantify(pt, r.matches, o.minSnr);
+    if (std::any_of(F.cbegin(), F.cend(), [](const Finding &x) { return x.level == Finding::Stop; })) r.amounts = Amounts();
     return r;
 }
 

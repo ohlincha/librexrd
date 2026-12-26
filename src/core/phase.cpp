@@ -364,7 +364,35 @@ bool readCif(const QString &path, QVector<Phase> *phases, QString *error) {
     return true;
 }
 
-QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) {
+// the whole cell from the operators, duplicates (special positions) dropped
+namespace {
+struct Site { QString el; double x, y, z, occ, B; };
+QVector<Site> sitesOf(const Phase &p) {
+    QVector<Site> cell;
+    for (const Atom &a : p.atoms)
+        for (const SymOp &o : p.ops) {
+            double r[3];
+            for (int k = 0; k < 3; ++k) {
+                r[k] = o.r[k][0] * a.x + o.r[k][1] * a.y + o.r[k][2] * a.z + o.t[k];
+                r[k] -= std::floor(r[k]);
+            }
+            bool dup = false;
+            for (const Site &s : cell) {
+                if (s.el != a.element || s.occ != a.occ) continue;
+                double dd = 0;
+                for (const auto &[u, v] : {std::pair{s.x, r[0]}, std::pair{s.y, r[1]}, std::pair{s.z, r[2]}}) {
+                    double e = std::abs(u - v);
+                    e = std::min(e, 1 - e);
+                    dd = std::max(dd, e);
+                }
+                if (dd < 1e-3) { dup = true; break; }
+            }
+            if (!dup) cell.push_back({a.element, r[0], r[1], r[2], a.occ, a.B});
+        }
+    return cell;
+}
+
+QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double tthMin, bool absolute) {
     QVector<Reflection> out;
     if (p.atoms.isEmpty() && !p.sticks.isEmpty()) {   // a card: its lines at this wavelength (the cell, when refined, moves them)
         // listed d-spacings stand; only a cell refined on this scan moves them
@@ -387,32 +415,16 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
     // index limits: |h| ≤ a × (1/d)max is enough for any cell (|h| = |r·a*| ≤ |r||a|)
     const int hm = int(p.a * smax) + 1, km = int(p.b * smax) + 1, lm = int(p.c * smax) + 1;
     if (double(2 * hm + 1) * (2 * km + 1) * (2 * lm + 1) > 4e6) return out;   // a cell too large for a powder pattern here
-    // the whole cell from the operators, duplicates (special positions) dropped
-    struct Site { QString el; double x, y, z, occ, B; };
-    QVector<Site> cell;
-    for (const Atom &a : p.atoms)
-        for (const SymOp &o : p.ops) {
-            double r[3];
-            for (int k = 0; k < 3; ++k) {
-                r[k] = o.r[k][0] * a.x + o.r[k][1] * a.y + o.r[k][2] * a.z + o.t[k];
-                r[k] -= std::floor(r[k]);
-            }
-            bool dup = false;
-            for (const Site &s : cell) {
-                if (s.el != a.element || s.occ != a.occ) continue;
-                double dd = 0;
-                for (const auto &[u, v] : {std::pair{s.x, r[0]}, std::pair{s.y, r[1]}, std::pair{s.z, r[2]}}) {
-                    double e = std::abs(u - v);
-                    e = std::min(e, 1 - e);
-                    dd = std::max(dd, e);
-                }
-                if (dd < 1e-3) { dup = true; break; }
-            }
-            if (!dup) cell.push_back({a.element, r[0], r[1], r[2], a.occ, a.B});
-        }
+    const QVector<Site> cell = sitesOf(p);
     struct Raw { int h, k, l; double qq, f2; };
     QVector<Raw> raw;
-    QHash<QString, double> fcache;
+    QHash<QString, std::complex<double>> fcache, extra;
+    if (absolute)
+        for (const Site &st : cell) {
+            const Dispersion d = dispersion(st.el, lambda);
+            if (!std::isfinite(d.f1)) return out;
+            extra.insert(st.el, {d.f1, d.f2});
+        }
     for (int h = -hm; h <= hm; ++h)
         for (int k = -km; k <= km; ++k)
             for (int l = -lm; l <= lm; ++l) {
@@ -424,7 +436,7 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
                 fcache.clear();
                 for (const Site &st : cell) {
                     auto it = fcache.find(st.el);
-                    if (it == fcache.end()) it = fcache.insert(st.el, f0(st.el, s));
+                    if (it == fcache.end()) it = fcache.insert(st.el, f0(st.el, s) + extra.value(st.el));
                     const double ph = 2 * kPi * (h * st.x + k * st.y + l * st.z);
                     F += st.occ * it.value() * std::exp(-st.B * s * s) * std::complex<double>(std::cos(ph), std::sin(ph));
                 }
@@ -461,9 +473,64 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
         top = std::max(top, sumI);
         i = j;
     }
-    for (auto &r : out) r.intensity = top > 0 ? 100 * r.intensity / top : 100;
+    const double v2 = p.volume() * p.volume();
+    for (auto &r : out) r.intensity = absolute ? r.intensity / v2 : top > 0 ? 100 * r.intensity / top : 100;
     std::sort(out.begin(), out.end(), [](const Reflection &a, const Reflection &b) { return a.tth < b.tth; });
     return out;
+}
+}  // namespace
+
+QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) { return pattern(p, lambda, tthMax, tthMin, false); }
+
+QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax, double tthMin) {
+    return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, true);
+}
+
+QMap<QString, double> formulaAtoms(const QString &formula) {
+    QString t;
+    for (const QChar &c : formula) t += c.unicode() >= 0x2080 && c.unicode() <= 0x2089 ? QChar('0' + c.unicode() - 0x2080) : c;
+    t.remove(QLatin1Char(' '));
+    t.remove(QLatin1Char('\''));
+    static const QRegularExpression tok(QStringLiteral("\\G(?:([A-Z][a-z]?)|(\\()|(\\)))(\\d*\\.?\\d*)"));
+    QVector<QMap<QString, double>> stack{{}};
+    int at = 0;
+    while (at < t.size()) {
+        const auto m = tok.match(t, at);
+        if (!m.hasMatch()) return {};
+        const double n = m.captured(4).isEmpty() ? 1 : m.captured(4).toDouble();
+        if (!m.captured(1).isEmpty()) {
+            if (!knownElement(m.captured(1))) return {};
+            stack.last()[m.captured(1)] += n;
+        } else if (!m.captured(2).isEmpty()) {
+            if (!m.captured(4).isEmpty()) return {};
+            stack.push_back({});
+        } else {
+            if (stack.size() < 2) return {};
+            const auto in = stack.takeLast();
+            for (auto i = in.cbegin(); i != in.cend(); ++i) stack.last()[i.key()] += n * i.value();
+        }
+        at = int(m.capturedEnd());
+    }
+    return stack.size() == 1 ? stack.first() : QMap<QString, double>();
+}
+
+CellContent cellContent(const Phase &p) {
+    CellContent c;
+    const auto named = formulaAtoms(p.formula);
+    for (const Site &s : sitesOf(p)) c.atoms[s.el] += s.occ;
+    if (p.atoms.isEmpty()) c.atoms = named;
+    else {   // formula units per cell from the elements that have sites; then the elements without a site
+        QVector<double> z;
+        for (auto i = c.atoms.cbegin(); i != c.atoms.cend(); ++i) if (named.value(i.key()) > 0) z << i.value() / named.value(i.key());
+        std::sort(z.begin(), z.end());
+        if (!z.isEmpty())
+            for (auto i = named.cbegin(); i != named.cend(); ++i)
+                if (!c.atoms.contains(i.key())) c.atoms[i.key()] = i.value() * z[z.size() / 2], c.added << i.key();
+    }
+    c.mass = 0;
+    for (auto i = c.atoms.cbegin(); i != c.atoms.cend(); ++i) c.mass += i.value() * dispersion(i.key(), 1.540598).mass;
+    c.known = !c.atoms.isEmpty() && c.mass > 0;
+    return c;
 }
 
 namespace {
@@ -724,6 +791,9 @@ bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> 
         }
         if ((d >= 0 || t >= 0) && i >= 0) head = k, cd = d, ct = t, ci = i, ch = h, ck = kk, cl = l;
     }
+    static const QRegularExpression rir(QStringLiteral("(?:I/Ic(?:or)?|RIR)\\b[^\\d\\n]{0,12}(\\d+\\.?\\d*)"), QRegularExpression::CaseInsensitiveOption);
+    for (int k = 0; k < head && !std::isfinite(p.iic); ++k)
+        if (const auto m = rir.match(lines[k]); m.hasMatch() && m.captured(1).toDouble() > 0.05 && m.captured(1).toDouble() < 100) p.iic = m.captured(1).toDouble();
     if (head < 0) {
         if (error) *error = QStringLiteral("no table with d (or 2θ) and intensity columns");
         return false;
