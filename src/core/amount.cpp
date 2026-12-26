@@ -255,10 +255,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         }
         for (int j = 0; j < ms.size(); ++j) {   // another reference whose lines lie on these, and these on its
             if (j == i || (ms[j].verdict == Match::Present && ms[j].twinOf.isEmpty())) continue;
+            const bool open = ms[i].orElse.contains(ms[j].cell.name);
+            if (ms[i].settled.contains(ms[j].cell.name)) continue;   // told apart by the cell or the intensities
             // a scan has one offset: a clear other phase shows it, and a phase that needs another one by 0.1° or more is out
             const auto clear = std::find_if(ms.cbegin(), ms.cend(), [&](const Match &o) { return &o != &ms[i] && &o != &ms[j] && o.verdict == Match::Present && o.twinOf.isEmpty() && o.found >= 6 && o.chance < 1e-5; });
-            if (clear != ms.cend() && std::abs(ms[j].shift - clear->shift) > std::abs(ms[i].shift - clear->shift) + 0.1) continue;
-            if (ms[i].cellOff < 0.001 && ms[j].cellOff > 0.003 && ms[i].found >= 6) continue;   // this one fits with its own cell, the other only with a changed one
+            if (!open && clear != ms.cend() && std::abs(ms[j].shift - clear->shift) > std::abs(ms[i].shift - clear->shift) + 0.1) continue;
+            if (!open && ms[i].cellOff < 0.001 && ms[j].cellOff > 0.003 && ms[i].found >= 6) continue;   // this one fits with its own cell, the other only with a changed one
             const auto misfit = [&](const Match &m) {   // how far the peak areas are from the calculated intensities (ln, weighted)
                 QMap<int, double> calc;
                 for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity;
@@ -269,7 +271,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 }
                 return calc.size() < 3 ? NAN : std::sqrt(std::max(0.0, wxx / w - wx * wx / w / w));
             };
-            if (const double mine = misfit(ms[i]), other = misfit(ms[j]); mine < 0.2 && other > 0.25 && other > 2 * mine) continue;   // the intensities decide
+            if (const double mine = misfit(ms[i]), other = misfit(ms[j]); mine < 0.2 && other > 0.25 && other > 2 * mine && !open) continue;   // the intensities decide
             const auto share = [&](const Match &x, const Match &y) {
                 double all = 0, in = 0;
                 for (const Reflection &r : x.refl) {
@@ -279,7 +281,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 }
                 return all > 0 ? in / all : 0;
             };
-            if ((ms[j].verdict != Match::Absent || !ms[j].twinOf.isEmpty()) && share(ms[i], ms[j]) > 0.9 && share(ms[j], ms[i]) > 0.9) {
+            if (open || ((ms[j].verdict != Match::Absent || !ms[j].twinOf.isEmpty()) && share(ms[i], ms[j]) > 0.9 && share(ms[j], ms[i]) > 0.9)) {
                 a.orElse << ms[j].cell.name;
                 const CellContent o = cellContent(ms[j].cell);   // the same composition and the same strength: the same answer either way
                 const auto fraction = [](const CellContent &x, const QString &e) { double z = 0; for (double v : x.atoms) z += v; return x.atoms.value(e) / z; };

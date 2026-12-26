@@ -214,7 +214,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         for (const Match &o2 : r.matches)
             if (&o2 != &m && o2.verdict != Match::Absent && o2.twinOf.isEmpty())
                 for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
-        r.cells << (m.verdict != Match::Absent ? refineCell(pt, m.cell, m, others) : CellFit());
+        r.cells << (m.verdict != Match::Absent ? refineSampleCell(pt, m.cell, m, others) : CellFit());
         CellFit &cf = r.cells.last();
         if (cf.ok && m.verdict == Match::Possible && (cf.sa > 0.005 * cf.a || cf.sb > 0.005 * cf.b || cf.sc > 0.005 * cf.c))
             cf.ok = false, cf.why = QStringLiteral("the lines found do not fix the cell (error above 0.5 %)");   // numbers that mean nothing
@@ -332,6 +332,9 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             if (!m.missingStrong.isEmpty())
                 add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
                     QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
+            if (!m.orElse.isEmpty())
+                add(F, Finding::Warning, name, QStringLiteral("%1 or %2: check first. Their cells are nearly the same, and a displaced sample moves the lines as much as the difference.").arg(name, m.orElse.join(QStringLiteral(" or "))),
+                    QStringLiteral("Measure again with the sample height set, up to 120° 2θ or with an internal standard whose lines are elsewhere, or find the elements by another method."));
             if (!m.textured.isEmpty())
                 add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled sheet "
                                                            "gives, or with another phase on those lines.").arg(m.textured),

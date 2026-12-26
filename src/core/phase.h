@@ -69,6 +69,8 @@ struct Match {
     QString why;                // the verdict in words
     QString twinOf;             // a stronger match that accounts for the same peaks
     QStringList twins;          // the same, as separate names
+    QStringList orElse;         // references that fit the same peaks as well: one or the other
+    QStringList settled;        // look-alikes (cells within 1.5 %) that the cell or the intensities rule out
     int own = -1;               // peaks that only this phase explains, beside a clear one; -1: not judged that way
     bool ruledOut = false;      // a solid solution or its end member, when the other is the answer: not judged again
     double x = NAN;             // solid solution: the share of the second end member, from the cell volume (volume linear in x)
@@ -96,6 +98,7 @@ struct CellFit {
     bool ok = false;
     double a = NAN, b = NAN, c = NAN, alpha = NAN, beta = NAN, gamma = NAN, zero = 0, volume = NAN;
     double sa = NAN, sb = NAN, sc = NAN, salpha = NAN, sbeta = NAN, sgamma = NAN, szero = NAN, svolume = NAN;
+    double displacement = 0, sdisplacement = NAN;   // s in s·cos θ (°), when a displaced sample was fitted
     int used = 0;             // reflections used
     bool zeroFixed = false;
     int parameters = 0;       // fitted (cell terms + zero)   // too few lines to fit the zero shift too: held at the matched one
@@ -103,5 +106,7 @@ struct CellFit {
     QString why;
 };
 CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude = {});   // exclude: peaks of other phases
+// the same for the cell reported: with the sample displacement (s·cos θ) where the lines show one
+CellFit refineSampleCell(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude = {});
 
 }  // namespace xrd

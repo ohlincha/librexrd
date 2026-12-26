@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
                 for (const auto &o2 : ms)
                     if (&o2 != &m && o2.verdict != xrd::Match::Absent && o2.twinOf.isEmpty())
                         for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
-                const auto f = xrd::refineCell(pt, m.cell, m, others);
+                const auto f = xrd::refineSampleCell(pt, m.cell, m, others);
                 if (f.ok) std::printf("  a %.5f(%.0f) b %.5f c %.5f  V %.2f  zero shift %+.3f°  lines used %d  misfit rms %.4f° 2θ", f.a, 1e5 * f.sa, f.b, f.c, f.volume, f.zero, f.used, f.rms);
                 else std::printf("  cell: %s", qPrintable(f.why));
             }
