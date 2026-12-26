@@ -32,6 +32,9 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - whether the observed intensities agree with the calculated ones.
 
   Phases that only coincide with lines of a phase already found are called "not needed".
+- **Amounts.** Weight % of each phase found and atomic % of each element, with ±, a verdict and, for phases not found, an
+  upper limit. Semi-quantitative, and of the crystalline phases found only: amorphous material is not included.
+  Tested on calculated mixtures, not yet on weighed ones.
 - **Peaks.** Positions, d-spacings and widths from pseudo-Voigt Kα1 + Kα2 fits, and the phase line(s) each
   peak belongs to.
 - **Cell and size.** The cell of each phase, refined on its own lines, with errors. Scherrer and
@@ -57,6 +60,7 @@ Compare scans. File ▸ Save report writes the results as text.
 On the command line:
 
     librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...
+    librexrd-cli --json SCAN...       # amounts for another program
     librexrd-cli --peaks SCAN...
     librexrd-cli --remote COMMAND     # drives the open window
     librexrd-cli --report --example

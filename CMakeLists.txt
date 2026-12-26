@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXRD VERSION 0.1.6 LANGUAGES CXX)
+project(LibreXRD VERSION 0.2.0 LANGUAGES CXX)
 # LibreXRD: powder XRD analysis (analysis only).  src/core: files + analysis (Qt Core)
 #   src/cli: librexrd-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)

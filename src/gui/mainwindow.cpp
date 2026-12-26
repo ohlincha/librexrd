@@ -109,6 +109,7 @@ private:
         int h = height();
         if (auto *t = qobject_cast<QTableWidget *>(s_->currentWidget())) {
             const int top = std::max(t->horizontalHeader()->height(), t->horizontalHeader()->sizeHint().height()) + 2 * t->frameWidth();
+            if (t->property("narrowHides").isValid()) t->setColumnHidden(t->property("narrowHides").toInt(), width() < 900);   // room for the names
             const int row = t->verticalHeader()->defaultSectionSize();
             if (row > 0 && h > top + row) h = top + (h - top) / row * row;
         }
@@ -149,7 +150,7 @@ QString amountsHtml(const xrd::Amounts &q) {   // how much of each phase and ele
     h += QStringLiteral("</table>");
     QStringList e;
     for (const auto &a : q.elements) e << QStringLiteral("<span style='white-space:nowrap'>%1&nbsp;<b>%2</b></span>").arg(a.element, xrd::Amounts::number(a.at, a.sAt).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")));
-    h += QStringLiteral("<p style='margin:4px 0 4px 0'><b>Elements (at.%)</b> %1</p><p style='margin:0 0 6px 0'>%2</p>").arg(e.join(QStringLiteral(" · ")), q.statement());
+    h += QStringLiteral("<p style='margin:4px 0 4px 0'><b>Elements (at.%)</b><br>%1</p><p style='margin:0 0 6px 0'>%2</p>").arg(e.join(QStringLiteral(" · ")), q.statement());
     return h;
 }
 }  // namespace
@@ -238,6 +239,7 @@ MainWindow::MainWindow() {
                    QStringLiteral("Lines of the reference that fall on a measured peak, of its lines in the range of the scan"), QString(),
                    QStringLiteral("Measured minus reference 2θ, one value for all lines of the phase (sample height, zero error or a different cell)"),
                    QStringLiteral("Where the reference comes from")});
+    phases_->setProperty("narrowHides", 6);   // Source: also in the tooltip of the phase
     phases_->horizontalHeaderItem(4)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
                                                                 "None: no support. Lines shared: its lines are those of a phase already found. Hover a cell for the numbers."));
     peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)")}, stack_);
@@ -811,7 +813,7 @@ void MainWindow::fillPhases(const xrd::Result &r) {
         setRow(phases_, i, {m.cell.name, verdict, amount, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
                             evidence, QString::asprintf("%+.2f", m.shift), m.cell.source},
                m.verdict == xrd::Match::Present ? QColor() : muted);
-        phases_->item(i, 0)->setToolTip(m.why);
+        phases_->item(i, 0)->setToolTip(m.why + QStringLiteral("\nSource: ") + m.cell.source);
         phases_->item(i, 1)->setToolTip(m.why);
         phases_->item(i, 4)->setToolTip(tip);
         phases_->item(i, 2)->setToolTip(why);

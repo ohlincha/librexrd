@@ -112,7 +112,7 @@ QString Amounts::verdictText() const {
 QString Amounts::statement() const {
     if (!shown()) return {};
     if (phases.size() == 1) return QStringLiteral("100 % of the crystalline phases, because only one was found; amorphous material is not included.");
-    return QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
+    return QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
 }
 QString Amounts::number(double v, double s) {
     if (!std::isfinite(v)) return QStringLiteral("–");

@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon.png")));
     MainWindow w;
     w.resize(1536, 864);
+    if (const QStringList wh = qEnvironmentVariable("LIBREXRD_SIZE").split(QLatin1Char('x')); wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());   // for pictures: 1366x768
     w.show();
     Remote remote(&w);   // librexrd-cli --remote COMMAND
     if (QString why; !remote.listen(&why)) qInfo("%s", qPrintable(why));

@@ -1,5 +1,14 @@
 # Changes
 
+## 0.2.0 (26 December 2026)
+
+- **Amounts:** weight % of each phase found and atomic % of each element, with ±, a verdict and what to do. On the Phases page, in the
+  Summary, the report, `--json` and `--remote`. Of the crystalline phases found: amorphous material is not included.
+- Phases not found: an upper limit in wt%, where the scan allows one.
+- The example scan is calculated from corundum 80, quartz 14 and silicon 6 wt%.
+- Tested on calculated mixtures, not yet on weighed ones.
+- Lists use the same font as the rest of the window.
+
 ## 0.1.6 (26 December 2026)
 
 - **Corrected:** silicon could be named fluorite (CaF₂), whose cell is nearly the same. When two phases fit the same peaks, the one that
