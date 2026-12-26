@@ -69,6 +69,7 @@ struct Match {
     QString why;                // the verdict in words
     QString twinOf;             // a stronger match that accounts for the same peaks
     QStringList twins;          // the same, as separate names
+    int own = -1;               // peaks that only this phase explains, beside a clear one; -1: not judged that way
     bool ruledOut = false;      // a solid solution or its end member, when the other is the answer: not judged again
     double x = NAN;             // solid solution: the share of the second end member, from the cell volume (volume linear in x)
     QString textured;           // cubic: the one line family (h00, hh0 or hhh) scaled apart, e.g. "220 4.8× stronger"
