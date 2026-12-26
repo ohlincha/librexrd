@@ -1016,7 +1016,7 @@ double cellChange(const Pattern &pt, const Phase &ref, const Match &m) {
 // Si, CaF₂ and CeO₂ (Al and LiF; NiO and LaB₆) have lines at nearly the same angles. A displaced sample moves its lines by
 // s·cos θ and so looks like another cell. Each reference is asked: how well do its own cell, a zero error, a displacement
 // and its intensities explain the measured lines?
-struct Fits { double lines = 0, sizes = 0, cell = 0; bool ok = false; };   // χ² of the positions, of the intensities; the change of cell in standard errors
+struct Fits { double lines = 0, sizes = 0, cell = 0; int used = 0; bool ok = false; };   // χ² of the positions, of the intensities; the change of cell in standard errors
 
 double solve(std::vector<std::vector<double>> n, std::vector<double> g, std::vector<double> *x) {   // N x = g; returns g·x
     const int k = int(g.size());
@@ -1077,6 +1077,7 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
         }
     }
     if (used < 2) return f;
+    f.used = used;
     f.lines = yy - solve(n, g, &x);
     f.cell = std::abs(x[2]) / kCell;
     // intensities: every line that one of the two references has, found or not
@@ -1149,6 +1150,17 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
                     const double t = pt.peaks[out[j].peakOf[q]].tth;
                     if (std::none_of(first.refl.cbegin(), first.refl.cend(), [&](const Reflection &r) { return std::abs(r.tth + first.shift - t) < 0.2; })) ++alone;
                 }
+            // two peaks where each has one line: both are there (a displaced sample has one peak per line)
+            for (int q = 0; q < out[j].peakOf.size() && !alone; ++q) {
+                const Reflection &r = out[j].refl[q];
+                const int pk = out[j].peakOf[q], N = r.h * r.h + r.k * r.k + r.l * r.l;
+                if (pk < 0 || r.intensity < 5 || peaks.contains(pk)) continue;
+                for (int z = 0; z < first.peakOf.size(); ++z) {
+                    const Reflection &o = first.refl[z];
+                    const int pz = first.peakOf[z];
+                    if (pz >= 0 && o.intensity >= 5 && o.h * o.h + o.k * o.k + o.l * o.l == N && std::min(pt.peaks[pk].area, pt.peaks[pz].area) > 0.03 * std::max(pt.peaks[pk].area, pt.peaks[pz].area)) alone = 2;
+                }
+            }
             if (alone < 2) group << j;
         }
         if (group.size() < 2) continue;
@@ -1173,6 +1185,11 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
         };
         int best = i;
         for (int j : group) if (j != best && better(j, best) > 0) best = j;
+        {   // the lines are not those of any of them: another phase of this kind, judged as before
+            const int o = group[best == group[0] ? 1 : 0];
+            const Fits f = howWell(pt, first, phases[out[best].phase], phases[out[o].phase], clear, clearRef);
+            if (f.ok && f.lines > 4 * f.used + 20) continue;
+        }
         QVector<int> open;
         for (int j : group) if (j != best && better(best, j) <= kSure) open << j;
         if (best != i) {   // the same peaks, read as the other phase
