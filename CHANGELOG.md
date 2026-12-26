@@ -1,5 +1,15 @@
 # Changes
 
+## 0.2.1 (26 December 2026)
+
+- **Minor phases beside a phase of many lines:** the wrong one was often named (quartz instead of graphite), in 0.2.0 and in earlier versions. They are now judged on
+  the peaks that the clear phase leaves over, at its line offset. In calculated mixtures a wrong phase is Present in 0.6 % of the scans (9 % before).
+- **Look again at earlier results** where a phase of many lines dominates and quartz, graphite, LiF, CaF₂ or CeO₂ was named beside it on a few lines, or where graphite
+  was missing; and at the weight % of these scans from 0.2.0. Open the scan again: nothing has to be measured again.
+- Weak lines of a minor phase are measured where they must be, also when the peak search does not find them.
+- One peak of its own: Possible, with the names of all references that fit it, best first.
+- Silicon and fluorite are told apart by their cells when no other phase shows the line offset.
+
 ## 0.2.0 (26 December 2026)
 
 - **Amounts:** weight % and mol% (formula units) of each phase found and atomic % of each element, with ±, a verdict and what to do. On the Phases page, in the

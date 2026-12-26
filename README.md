@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.2.0](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): weight % and mol% of each phase and atomic % of the elements. [All versions](CHANGELOG.md)
+**Latest release: [0.2.1](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): minor phases beside a phase of many lines are named correctly much more often. [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 

@@ -996,6 +996,20 @@ Match matchMix(const Pattern &pt, const Phase &mix, int ip, double tol, const Co
 // the clear phase is no evidence. The clear phase also gives the offset of the scan, so the lines of the others are
 // expected within a few hundredths of a degree.
 namespace {
+// the relative change of all axes that this phase's lines ask for, fitted together with a free offset
+double cellChange(const Pattern &pt, const Phase &ref, const Match &m) {
+    double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (int i = 0; i < m.refl.size(); ++i) {
+        const Reflection &r = m.refl[i];
+        const double sine = pt.l1 / (2 * ref.d(r.h, r.k, r.l));
+        if (m.peakOf[i] < 0 || r.intensity < 2 || !(sine > 0 && sine < 1)) continue;
+        const double th = std::asin(sine), x = -2 * std::tan(th) / kDeg, y = pt.peaks[m.peakOf[i]].tth - 2 * th / kDeg, w = std::sqrt(r.intensity);
+        n += w, sx += w * x, sy += w * y, sxx += w * x * x, sxy += w * x * y;
+    }
+    const double det = n * sxx - sx * sx;
+    return det > 1e-6 * n * n ? std::abs((n * sxy - sx * sy) / det) : INFINITY;
+}
+
 struct Own {            // what a phase finds among the peaks the phases before it leave over
     double gain = -99;  // log of the odds against chance: positions and sizes that agree, less the lines that should be there
     int lines = 0;      // peaks of its own
@@ -1420,7 +1434,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         return s;
     };
     // Two phases for the same peaks (Si and CaF₂ have nearly the same cell): a scan has one offset, that of the clearest
-    // other phase, else none. The one that needs an offset of its own comes second, unless it finds clearly more.
+    // other phase; without one, the cells decide. The one that needs an offset of its own comes second, unless it finds clearly more.
     for (int j = 1; j < out.size(); ++j) {
         const Match b = out[j];
         if (b.verdict == Match::Absent) continue;
@@ -1430,10 +1444,19 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             const QSet<int> sa = peaksOf(a);
             const int both = QSet<int>(sa).intersect(sb).size();
             if (a.own >= 2 || b.own >= 2 || a.verdict != b.verdict || both < 2 || both < 0.8 * sa.size() || both < 0.8 * sb.size() || b.found < a.found - 1 || b.score < a.score - 0.1) continue;
-            double offset = 0;
+            const Match *clear = nullptr;   // a clear phase that shares hardly a line with the two
             for (const Match &o : out)
-                if (&o != &out[i] && &o != &out[j] && o.verdict == Match::Present && o.found >= 6 && o.chance < 1e-5 && !peaksOf(o).intersects(sa)) { offset = o.shift; break; }
-            if (std::abs(b.shift - offset) + 0.1 > std::abs(a.shift - offset)) continue;
+                if (&o != &out[i] && &o != &out[j] && o.verdict == Match::Present && o.found >= 6 && o.chance < 1e-5
+                    && peaksOf(o).intersect(sa).size() <= std::max(1.0, 0.34 * sa.size())) { clear = &o; break; }
+            if (clear) {
+                if (std::abs(b.shift - clear->shift) + 0.1 > std::abs(a.shift - clear->shift)) continue;
+            } else {   // no offset is assumed: the one that needs the smaller change of its cell comes first
+                const double ca = cellChange(pt, phases[a.phase], a), cb = cellChange(pt, phases[b.phase], b);
+                if (!(cb + 0.002 < ca)) {
+                    if (std::abs(ca - cb) <= 0.002) out[i].why += QStringLiteral("; %1 fits the same peaks: one or the other").arg(phases[b.phase].name);
+                    continue;
+                }
+            }
             out.move(j, i);
             break;
         }

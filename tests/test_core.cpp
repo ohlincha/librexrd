@@ -672,7 +672,7 @@ void testSiliconOrFluorite() {   // nearly the same cell: the offset of the othe
     };
     check(first(xrd::matchPhases(xrd::analyse(xrd::demoScan()), lib)) == "Si", "example scan: silicon, not fluorite");
     for (const char *of : {"Si", "Ca"})
-        for (double zero : {-0.1, 0.0, 0.1})
+        for (double zero : {-0.2, -0.1, 0.0, 0.1, 0.2})
             for (bool mixed : {true, false}) {
                 QVector<Refl> refl;
                 for (const auto &p : lib)
@@ -680,6 +680,34 @@ void testSiliconOrFluorite() {   // nearly the same cell: the offset of the othe
                         for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15)) if (r.intensity >= 2) refl << Refl{r.d, r.intensity * 60};
                 check(first(xrd::matchPhases(xrd::analyse(synthetic(refl, 60, 0.5, 5, 200, zero)), lib)) == of, qPrintable(QString("%1 named as itself, zero %2, %3").arg(of).arg(zero).arg(mixed ? "with corundum" : "alone")));
             }
+}
+
+void testMinorBesideClear() {   // a minor phase is judged on the peaks a clear phase leaves over, at the offset of the scan
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    auto named = [&](const QString &n) -> const xrd::Phase & { for (const auto &p : lib) if (p.name.contains(n)) return p; return lib[0]; };
+    auto verdicts = [&](const QVector<QPair<QString, double>> &mix, double zero, unsigned seed) {   // name, wt%
+        QVector<Refl> refl;
+        double top = 0;
+        for (const auto &[n, wt] : mix) {
+            const xrd::Phase &p = named(n);
+            for (const auto &r : xrd::absolutePattern(p, 1.5406, 82, 12)) refl << Refl{r.d, wt * p.volume() / xrd::cellContent(p).mass * r.intensity}, top = std::max(top, refl.last().height);
+        }
+        for (Refl &r : refl) r.height *= 20000 / top;
+        QStringList present;
+        for (const auto &m : xrd::matchPhases(xrd::analyse(synthetic(refl, 50, 0.5, seed, 200, zero)), lib))
+            if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty()) present << lib[m.phase].name;
+        present.sort();
+        return present.join(QStringLiteral(", "));
+    };
+    const QString he = named("hematite").name, gr = named("Graphite").name, al = named("Al").name, qu = named("quartz").name;
+    auto list = [](QStringList l) { l.sort(); return l.join(QStringLiteral(", ")); };
+    for (double zero : {-0.08, 0.0, 0.08})
+        for (unsigned seed : {1u, 2u}) {
+            const QString g = verdicts({{he, 83}, {gr, 12}, {al, 5}}, zero, seed), q = verdicts({{he, 83}, {qu, 12}, {al, 5}}, zero, seed), none = verdicts({{he, 100}}, zero, seed);
+            check(g == list({he, gr, al}), qPrintable("graphite beside hematite, not quartz: " + g));
+            check(q == list({he, qu, al}), qPrintable("quartz beside hematite, not graphite: " + q));
+            check(none == he, qPrintable("hematite alone: " + none));
+        }
 }
 
 void testNotIdentified() {
@@ -859,7 +887,7 @@ int main(int argc, char **argv) {
     testSilicon();
     testAmounts();
     testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testMinorBesideClear();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
