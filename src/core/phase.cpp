@@ -1212,18 +1212,17 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
     QVector<QPair<double, double>> known;   // the lines of the phases taken: position, area expected
     for (int k = 0; k < pt.peaks.size(); ++k) free << k;
     takeAway(pt, out[lead], zero, zeroErr, &free, &known);
-    struct Way { QVector<OwnLine> lines; double cost; int least; bool reference; };   // least: peaks of its own needed
+    struct Way { QVector<OwnLine> lines; double cost; int parameters; bool reference; };
     QVector<QVector<Way>> ways(out.size());
     for (int j = 0; j < out.size(); ++j) {
         const Match &m = out[j];
         if (j == lead || m.ruledOut || (!phases[m.phase].ends.isEmpty() && m.verdict != Match::Present)) continue;
         const Phase &ref = phases[m.phase];
         const bool cubic = ref.system == QLatin1String("cubic");
-        if (ref.ends.isEmpty()) ways[j] << Way{ownLines(powderPattern(ref, pt.l1, cov.hi, cov.lo), cubic, cov.lo, cov.hi), 0, 1, true};
-        else ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5, 3, false};   // a solid solution: one parameter, its composition
-        if (ref.ends.isEmpty() && m.cell.cellRefined && m.found >= 4) {
+        if (ref.ends.isEmpty()) ways[j] << Way{ownLines(powderPattern(ref, pt.l1, cov.hi, cov.lo), cubic, cov.lo, cov.hi), 0, 0, true};
+        if (m.cell.cellRefined && m.found >= 4) {
             const int n = cubic ? 1 : ref.system == QLatin1String("hexagonal") || ref.system == QLatin1String("trigonal") || ref.system == QLatin1String("tetragonal") ? 2 : 3;
-            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(8.0, std::pow(m.cellOff / 0.002, 2) / 2), n + 3, false};
+            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(8.0, std::pow(m.cellOff / 0.002, 2) / 2), n, false};
         }
     }
     auto evidence = [&](int j, Phase *cell) {
@@ -1236,14 +1235,14 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
                 if (better(o, best)) best = o, *cell = w.reference ? phases[out[j].phase] : out[j].cell;
             };
             const double cellErr = w.reference ? 0.0007 : 0.0003;
-            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.least);
+            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.parameters ? w.parameters + 3 : 1);
             // at another height than the rest (a sheet under a powder): only when three lines and more agree on it
             if (free.size() < 3) continue;
             for (double d = -0.20; d <= 0.201; d += 0.02) {
                 if (std::abs(d) < 0.03) continue;
                 Own o = ownEvidence(pt, w.lines, cubic, free, known, zero + d, 0.012, w.reference ? 0.0005 : 0.0003);
                 o.ownOffset = true;
-                consider(o, w.cost + 4, std::max(3, w.least));
+                consider(o, w.cost + 4, w.parameters + 3);
             }
         }
         return best;
