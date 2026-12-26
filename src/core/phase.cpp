@@ -1844,14 +1844,14 @@ CellFit refineCell(const Pattern &pt, const Phase &p, const Match &m, const QSet
 
 CellFit refineSampleCell(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude) {
     CellFit plain = refineLines(pt, p, m, exclude, false);
-    if (!plain.ok || plain.zeroFixed) return plain;
+    if (!plain.ok) return plain;
     const CellFit s = refineLines(pt, p, m, exclude, true);
-    if (!s.ok || !(s.sa < 0.002 * s.a && s.sb < 0.002 * s.b && s.sc < 0.002 * s.c)) return plain;   // the lines do not allow it
-    if (std::abs(s.displacement) > 3 * s.sdisplacement) return s;
-    // no displacement seen: the plain fit, whose error must allow for one too small to be seen
-    const auto wider = [](double &e, double x, double y) { e = std::hypot(e, x - y); };
-    wider(plain.sa, plain.a, s.a), wider(plain.sb, plain.b, s.b), wider(plain.sc, plain.c, s.c), wider(plain.svolume, plain.volume, s.volume);
-    wider(plain.salpha, plain.alpha, s.alpha), wider(plain.sbeta, plain.beta, s.beta), wider(plain.sgamma, plain.gamma, s.gamma);
+    if (!s.ok) return plain;
+    if (std::abs(s.displacement) > 2 * s.sdisplacement) return s;
+    // no displacement seen: the plain fit. A small one could still be there: at least the uncertainty of the fit that allows it
+    const auto wider = [](double &e, double se, double x, double y) { e = std::hypot(std::max(e, se), x - y); };
+    wider(plain.sa, s.sa, plain.a, s.a), wider(plain.sb, s.sb, plain.b, s.b), wider(plain.sc, s.sc, plain.c, s.c), wider(plain.svolume, s.svolume, plain.volume, s.volume);
+    wider(plain.salpha, s.salpha, plain.alpha, s.alpha), wider(plain.sbeta, s.sbeta, plain.beta, s.beta), wider(plain.sgamma, s.sgamma, plain.gamma, s.gamma);
     return plain;
 }
 
@@ -1892,14 +1892,10 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
         if (!shared && !again) obs.push_back({m.refl[i].h, m.refl[i].k, m.refl[i].l, pt.peaks[pk].tth});
     }
     f.used = obs.size();
-    bool fitZero = obs.size() >= np + 1;   // too few lines: the zero shift stays at the matched one
+    bool fitZero = displaced || obs.size() >= np + 1;   // too few lines: the zero shift stays at the matched one
     if (!fitZero) np -= 1;
-    if (obs.size() < np + 1) {
+    if (obs.size() < np + (displaced ? 0 : 1)) {   // displaced: the limits below stand for the lines missing
         f.why = QStringLiteral("%1 resolved reflections for %2 cell parameters: too few to refine").arg(obs.size()).arg(np);
-        return f;
-    }
-    if (displaced && obs.size() < np + 2) {
-        f.why = QStringLiteral("too few lines to fit the displacement");
         return f;
     }
     np += displaced;
@@ -1916,6 +1912,9 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
     }
     par[basis.size()] = displaced ? 0 : m.shift;
     const double lam = pt.l1;
+    // a zero error and a displacement move the lines nearly alike over a short range; both have limits (standard deviations in
+    // degrees). Few lines say little about their own scatter: kLine counts as much as kLineWeight lines.
+    constexpr double kZero = 0.08, kDisplaced = 0.25, kLine = 0.004, kLineWeight = 2;
     auto terms = [&](const QVector<double> &pp) {
         std::array<double, 6> T{};
         for (int j = 0; j < basis.size(); ++j) for (int k = 0; k < 6; ++k) T[k] += pp[j] * basis[j][k];
@@ -1930,7 +1929,7 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
         return 2 * std::asin(sn) / kDeg;
     };
     QVector<double> N(np * np), cov(np * np);
-    double rss = 0;
+    double rss = 0, s2 = kLine * kLine;   // the variance of one line
     bool converged = false;
     for (int it = 0; it < 30; ++it) {
         const auto T = terms(par);
@@ -1958,11 +1957,19 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
                 for (int b = 0; b < np; ++b) N[a * np + b] += J[a] * J[b];
             }
         }
-        if (displaced)   // the two are nearly alike over a short range: a zero error is small (±0.05°), a displacement can be large (±0.25°)
-            for (const auto &[k, limit] : {std::pair<int, double>{int(basis.size()), 0.05}, {int(basis.size()) + 1, 0.25}}) {
-                const double w = 0.003 * 0.003 / (limit * limit);
+        if (displaced) {
+            // the limits are in degrees, the lines in units of their scatter, which the fit itself shows (settled in a few rounds)
+            const std::pair<int, double> limits[] = {{int(basis.size()), kZero}, {int(basis.size()) + 1, kDisplaced}};
+            if (it > 0 && it < 12) {
+                double free = obs.size() - np + kLineWeight;
+                for (const auto &[k, limit] : limits) free += std::clamp(s2 / (limit * limit) * cov[k * np + k], 0.0, 1.0);   // as far as its limit holds it, a parameter is not fitted
+                s2 = (rss + kLineWeight * kLine * kLine) / free;
+            }
+            for (const auto &[k, limit] : limits) {
+                const double w = s2 / (limit * limit);
                 N[k * np + k] += w, g[k] -= w * par[k];
             }
+        }
         if (bad) { f.why = QStringLiteral("the refinement left the reachable range"); return f; }
         // invert N (Gauss–Jordan) for the step and the covariance
         QVector<double> M(np * 2 * np, 0);
@@ -1989,10 +1996,10 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
             par[a] += da;
             step = std::max(step, std::abs(da) / std::max(std::abs(par[a]), 1e-6));
         }
-        if (step < 1e-10) { converged = true; break; }
+        if (step < 1e-10 && (!displaced || it >= 12)) { converged = true; break; }
     }
     if (!converged) { f.why = QStringLiteral("the refinement did not converge"); return f; }
-    const double s2 = displaced ? std::max(rss / std::max(1, int(obs.size()) - np), 0.002 * 0.002) : rss / std::max(1, int(obs.size()) - np);
+    if (!displaced) s2 = rss / std::max(1, int(obs.size()) - np);
     f.rms = std::sqrt(rss / obs.size());
     // the direct cell from the reciprocal terms; its errors by propagating the covariance numerically
     auto cellOf = [&](const QVector<double> &pp, double out[7]) {

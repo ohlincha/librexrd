@@ -682,6 +682,33 @@ void testSiliconOrFluorite() {   // nearly the same cell: the offset of the othe
             }
 }
 
+void testSampleCellUncertainty() {   // the +- of a cell counts the zero error and the displacement, seen or not, fitted or not
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    int n = 0, within = 0, few = 0, fewWithin = 0;
+    for (const char *name : {"Al", "LiF", "Si", "SiO₂ (α-quartz)", "TiO₂ (rutile)"})
+        for (double hi : {62., 90., 125.})
+            for (double s : {-0.2, 0.0, 0.2})
+                for (double zero : {-0.12, 0.0, 0.12}) {
+                    const auto p = *std::find_if(lib.cbegin(), lib.cend(), [&](const xrd::Phase &q) { return q.name == QString::fromUtf8(name); });
+                    QVector<Refl> refl;
+                    for (const auto &r : xrd::powderPattern(p, 1.540598, 150, 15)) {
+                        const double t = xrd::twoTheta(r.d, 1.540598);
+                        if (std::isfinite(t)) refl << Refl{xrd::dSpacing(t + s * std::cos(t * M_PI / 360), 1.540598), r.intensity * 80};
+                    }
+                    const xrd::Pattern pt = xrd::analyse(synthetic(refl, 60, 0.5, 21, 200, zero, 0.02, hi));
+                    const auto ms = xrd::matchPhases(pt, {p});
+                    const xrd::CellFit f = xrd::refineSampleCell(pt, ms.first().cell, ms.first());
+                    if (!f.ok) continue;
+                    const double off = std::abs(f.a - p.a) / f.sa;
+                    check(off < 4, qPrintable(QStringLiteral("%1 to %2°, displaced %3°, zero %4°: the cell within 4 standard errors").arg(p.name).arg(hi).arg(s).arg(zero)), off, 0);
+                    check(f.sa > 2e-5 * f.a, qPrintable(QStringLiteral("%1 to %2°: a displacement not seen still counts in the uncertainty").arg(p.name).arg(hi)), 1e5 * f.sa / f.a, 2);
+                    ++n, within += off <= 2;
+                    if (f.used <= 4) ++few, fewWithin += off <= 2;
+                }
+    check(n > 100 && within >= 0.9 * n, "the cell is within two standard errors in nine of ten scans", within, n);
+    check(few > 10 && fewWithin >= 0.85 * few, "also with three or four lines", fewWithin, few);
+}
+
 void testDisplacedLookAlikes() {   // a sample above or below the axis moves its lines by s·cos θ, which looks like another cell
     QVector<xrd::Phase> lib = xrd::builtInPhases();
     const auto at = [&](const QString &n) { for (int i = 0; i < lib.size(); ++i) if (lib[i].name.startsWith(n)) return i; return -1; };
@@ -1027,7 +1054,7 @@ int main(int argc, char **argv) {
     testSilicon();
     testAmounts();
     testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testMinorBesideClear(); testMinorRepairs();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testSampleCellUncertainty(); testMinorBesideClear(); testMinorRepairs();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
