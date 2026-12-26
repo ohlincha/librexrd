@@ -1,6 +1,6 @@
 # Changes
 
-## 0.2.2
+## 0.2.2 (26 December 2026)
 
 - **Displaced samples:** a pure Si, CaF₂ or CeO₂ sample that sat too high or too low could be named as another of the three, or as two of them; so could Al and LiF, or
   NiO and LaB₆. The cell, the zero error, the displacement and the intensities now decide together. In 480 calculated scans of the three (lines moved by up to 0.23°)
