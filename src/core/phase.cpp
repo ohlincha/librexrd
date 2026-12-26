@@ -1188,7 +1188,7 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
         if (ref.ends.isEmpty()) ways[j] << Way{ownLines(powderPattern(ref, pt.l1, cov.hi, cov.lo), cubic, cov.lo, cov.hi), 0, 0, true};
         if (m.cell.cellRefined && m.found >= 4) {
             const int n = cubic ? 1 : ref.system == QLatin1String("hexagonal") || ref.system == QLatin1String("trigonal") || ref.system == QLatin1String("tetragonal") ? 2 : 3;
-            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(6.0, std::pow(m.cellOff / 0.003, 2) / 2), n, false};
+            ways[j] << Way{ownLines(m.refl, cubic, cov.lo, cov.hi), 3.5 * n + std::min(8.0, std::pow(m.cellOff / 0.002, 2) / 2), n, false};
         }
     }
     auto evidence = [&](int j, Phase *cell) {
@@ -1201,7 +1201,7 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
                 if (o.gain > best.gain) best = o, *cell = w.reference ? phases[out[j].phase] : out[j].cell;
             };
             const double cellErr = w.reference ? 0.0007 : 0.0003;
-            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.parameters ? w.parameters + 2 : 1);
+            consider(ownEvidence(pt, w.lines, cubic, free, known, zero, zeroErr, cellErr), w.cost, w.parameters ? w.parameters + 3 : 1);
             // at another height than the rest (a sheet under a powder): only when three lines and more agree on it
             if (free.size() < 3) continue;
             for (double d = -0.20; d <= 0.201; d += 0.02) {
@@ -1218,16 +1218,24 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
         int best = -1;
         Own bo;
         Phase bc;
+        QVector<Own> all(out.size());
+        QVector<Phase> cells(out.size());
         for (int j = 0; j < out.size(); ++j) {
             if (done.contains(j) || ways[j].isEmpty()) continue;
-            Phase c;
-            const Own o = evidence(j, &c);
-            if (o.lines < 2 || o.secondMissing || o.gain < kOwnPresent + (phases[out[j].phase].airSensitive ? 4 : 0)) continue;
-            if (best < 0 || o.gain > bo.gain) best = j, bo = o, bc = c;
+            all[j] = evidence(j, &cells[j]);
+        }
+        for (int j = 0; j < out.size(); ++j) {
+            const Own &o = all[j];
+            if (o.lines < 2 || o.secondMissing || (best >= 0 && o.gain <= bo.gain)) continue;
+            double need = kOwnPresent + (phases[out[j].phase].airSensitive ? 4 : 0) + (o.lines - o.weak < 2 ? 1 : 0);
+            // somewhat less is enough when nothing else comes near for the same peaks
+            bool alone = true;
+            for (int i = 0; i < out.size(); ++i) alone = alone && (i == j || all[i].gain < o.gain - 3 || !all[i].peaks.intersects(o.peaks));
+            if (alone) need -= 2;
+            if (o.gain >= need) best = j, bo = o, bc = cells[j];
         }
         if (best < 0) break;
         done << best;
-        if (getenv("DBG")) fprintf(stderr, "TAKE %s gain %.1f lines %d weak %d sh %.3f own %d\n", qPrintable(phases[out[best].phase].name), bo.gain, bo.lines, bo.weak, bo.shift, bo.ownOffset);
         Match &m = out[best];
         if (std::abs(m.shift - bo.shift) > 0.04 || m.verdict == Match::Absent) {   // the lines at the offset found
             Match s = matchOne(pt, powderPattern(bc, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), m.phase, bo.shift - 0.02, bo.shift + 0.02, tol, 0, cov, 0);
@@ -1251,7 +1259,6 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
         Phase c;
         const Own o = evidence(j, &c);
         m.own = o.lines;
-        if (getenv("DBG")) fprintf(stderr, "  %s gain %.1f lines %d weak %d strongest %d second %d off %.2f sh %.3f zero %.3f±%.3f free %d\n", qPrintable(phases[m.phase].name), o.gain, o.lines, o.weak, o.strongest, o.secondMissing, o.off, o.shift, zero, zeroErr, int(free.size()));
         if (o.lines >= 1 && o.strongest && !o.secondMissing && o.gain > 1) {
             for (int k : o.peaks) claim[k] << qMakePair(o.gain, j);
             if (std::abs(m.shift - o.shift) > 0.04 || m.found == 0) {
