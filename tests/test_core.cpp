@@ -35,12 +35,12 @@ constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 struct Refl { double d, height; };
 
 // a cubic cell's reflections (allowed hkl given), Kα1 + Kα2, pseudo-Voigt with the width a crystallite size gives
-xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0, double step = 0.02) {
+xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0, double step = 0.02, double hi = 90) {
     const double l1 = 1.540598, l2 = 1.544426;
     xrd::Scan s;
     s.lambda1 = l1, s.lambda2 = l2, s.ratio = 0.5;
     std::mt19937 rng(seed);
-    for (int i = 0; 10 + i * step <= 90.0001; ++i) {
+    for (int i = 0; 10 + i * step <= hi + 0.0001; ++i) {
         const double t = 10 + i * step;
         double y = bg + 300 * std::exp(-(t - 10) / 30);
         for (const Refl &r : refl) {
@@ -710,6 +710,68 @@ void testMinorBesideClear() {   // a minor phase is judged on the peaks a clear 
         }
 }
 
+void testMinorRepairs() {   // calculated cards beside hematite: position (°), intensity, height in the scan
+    struct Line { double tth, intensity, height; };
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    auto named = [&](const char *n) { for (const auto &p : lib) if (p.name.startsWith(QString::fromUtf8(n))) return p; check(false, n); return lib[0]; };
+    const xrd::Phase he = named("α-Fe₂O₃");
+    auto dOf = [](double tth) { return 1.540598 / 2 / std::sin(tth / 2 * kDeg); };
+    auto card = [&](const QVector<Line> &lines) {
+        xrd::Phase p;
+        p.name = p.source = "Card", p.a = 7, p.b = 8, p.c = 9, p.beta = 95, p.system = "monoclinic";
+        for (const Line &l : lines) {
+            xrd::Reflection q;
+            q.d = dOf(l.tth), q.intensity = l.intensity, q.h = 1 + int(p.sticks.size()), q.k = q.l = 1;
+            p.sticks << q;
+        }
+        return p;
+    };
+    auto judged = [&](const QVector<Line> &lines, const QVector<Refl> &also, unsigned seed) {
+        QVector<Refl> refl = also;
+        for (const auto &r : xrd::powderPattern(he, 1.540598, 90, 12)) refl << Refl{r.d, 200 * r.intensity};
+        for (const Line &l : lines) if (l.height > 0) refl << Refl{dOf(l.tth), l.height};
+        for (const auto &m : xrd::matchPhases(xrd::analyse(synthetic(refl, 80, 0.5, seed)), {he, card(lines)})) if (m.phase == 1) return m.verdict;
+        return xrd::Match::Absent;
+    };
+    for (unsigned seed = 1; seed <= 4; ++seed) {
+        // one leftover peak between two lines 0.07° apart; the strongest line lies under hematite's
+        check(judged({{33.15, 100, 0}, {30.00, 40, 0}, {30.07, 90, 0}}, {{dOf(30.03), 300}}, seed) != xrd::Match::Present, "one leftover peak is counted once");
+        // the second line on the flank of a strong line of hematite (35.63°)
+        const QVector<Line> flank{{20.5, 35, 525}, {26.3, 100, 1500}, {29.0, 30, 450}, {35.89, 80, 1200}, {38.0, 40, 600}, {45.9, 35, 525}, {52.0, 30, 450}, {60.0, 25, 375}, {67.0, 20, 300}};
+        check(judged(flank, {}, seed) == xrd::Match::Present, "a line on the flank of a taken line is not missing");
+        // the second line weakened by texture: nine lines are enough, four are not
+        QVector<Line> textured{{26.3, 100, 3000}, {31.0, 80, 0}, {38.0, 40, 1200}, {45.9, 35, 1050}};
+        check(judged(textured, {}, seed) != xrd::Match::Present, "second line missing, three found: not named");
+        textured << Line{20.5, 35, 1050} << Line{29.0, 30, 900} << Line{52.0, 30, 900} << Line{60.0, 25, 750} << Line{67.0, 20, 600};
+        check(judged(textured, {}, seed) == xrd::Match::Present, "second line missing, eight found: named");
+    }
+    // uneven intensities: one scale loses the second line, another keeps it
+    int found = 0;
+    for (unsigned seed = 1; seed <= 6; ++seed)
+        found += judged({{41.69, 12, 64}, {46.9, 16, 93}, {50.11, 100, 612}, {60.77, 69, 463}, {62.04, 37, 216}, {63.16, 33, 312}, {68.54, 19, 84}, {79.11, 19, 60}}, {}, seed) == xrd::Match::Present;
+    check(found == 6, "a scale that loses the second line does not replace one that keeps it", found, 6);
+    // two cells 0.6 % apart; the right one has lines too weak to be seen, so that the other matches a larger share
+    const xrd::Phase fluorite = named("CaF₂"), silicon = named("Si");
+    auto cubic = [&](const char *name, double a, bool weak) {
+        xrd::Phase p;
+        p.name = p.source = name, p.a = p.b = p.c = a, p.system = "cubic";
+        for (auto r : xrd::powderPattern(fluorite, 1.540598, 139, 15)) if (r.intensity > 5) r.d = p.d(r.h, r.k, r.l), p.sticks << r;
+        for (int h = 2; weak && h < 7; ++h) {
+            xrd::Reflection r;
+            r.h = h, r.k = 1, r.l = 0, r.d = p.d(h, 1, 0), r.intensity = 3;
+            p.sticks << r;
+        }
+        return p;
+    };
+    const xrd::Phase right = cubic("Right", fluorite.a, true), other = cubic("Other", silicon.a, false);
+    for (unsigned seed = 1; seed <= 3; ++seed) {
+        QVector<Refl> refl;
+        for (const auto &r : right.sticks) refl << Refl{r.d, 15 * r.intensity};
+        for (const auto &m : xrd::matchPhases(xrd::analyse(synthetic(refl, 80, 0.5, seed, 200, 0, 0.02, 137)), {right, other}))
+            check((m.verdict == xrd::Match::Present) == (m.phase == 0), "of two look-alikes the one with its own cell is named", m.phase, m.verdict);
+    }
+}
+
 void testNotIdentified() {
     xrd::Phase fe;
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
@@ -928,7 +990,7 @@ int main(int argc, char **argv) {
     testSilicon();
     testAmounts();
     testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testMinorBesideClear();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testMinorBesideClear(); testMinorRepairs();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
