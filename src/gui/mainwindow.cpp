@@ -70,13 +70,13 @@ QString html(const QVector<xrd::Finding> &fs, bool all) {   // what changes the 
     for (const auto &x : fs)
         if (!x.detail)
         h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> <b>%3:</b> %4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
-                 .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
+                 .arg(levelColour(x.level), levelWord(x.level), x.place().toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
     if (more) h += QStringLiteral("<p style='margin:4px 0 6px 0'><a style='color:#4493f8' href='notes'>%1</a></p>")
                        .arg(all ? QStringLiteral("Hide the details") : QStringLiteral("Details (%1)").arg(more));
     for (const auto &x : fs)
         if (x.detail && all)
         h += QStringLiteral("<p style='margin:0 0 6px 0'><b style='color:%1'>%2</b> <b>%3:</b> %4<br><span style='color:#4493f8'>What to do:</span> %5</p>")
-                 .arg(levelColour(x.level), levelWord(x.level), x.where.toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
+                 .arg(levelColour(x.level), levelWord(x.level), x.place().toHtmlEscaped(), x.what.toHtmlEscaped(), x.todo.toHtmlEscaped());
     return h;
 }
 bool numeric(const QString &v) {   // "12", "-0.3", "≥ 59", "< 0.01 %", "12 of 51", "290.49(87)", "–"
@@ -118,7 +118,11 @@ private:
 };
 QTableWidget *table(const QStringList &head, QWidget *p) {
     auto *t = new QTableWidget(0, head.size(), p);
-    t->setHorizontalHeaderLabels(head);
+    QStringList two = head;   // long titles on two lines, the unit under the name
+    for (QString &h : two)
+        if (const int at = h.size() > 11 ? int(h.lastIndexOf(QLatin1String(" ("))) : -1; at > 0) h[at] = QLatin1Char('\n');
+        else if (h.size() > 9 && h.contains(QLatin1Char(' '))) h[h.lastIndexOf(QLatin1Char(' '))] = QLatin1Char('\n');
+    t->setHorizontalHeaderLabels(two);
     for (int j = 0; j < head.size(); ++j)   // titles line up with their cells: text left, numbers right
         t->horizontalHeaderItem(j)->setTextAlignment((j ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     t->verticalHeader()->hide();
@@ -172,6 +176,7 @@ MainWindow::MainWindow() {
     lv->addWidget(section(QStringLiteral("References"), left));
     refList_ = new QListWidget(left);
     refList_->setMinimumHeight(150);
+    refList_->setToolTip(QStringLiteral("Ticked references are compared with the scans"));
     lv->addWidget(refList_, 3);
     auto *rrow = new QHBoxLayout;
     addRef_ = new QPushButton(QStringLiteral("Add…"), left);
@@ -184,11 +189,11 @@ MainWindow::MainWindow() {
     inst_->setRange(0, 1);
     inst_->setDecimals(3);
     inst_->setSingleStep(0.005);
-    inst_->setSpecialValueText(QStringLiteral("unknown"));
-    inst_->setToolTip(QStringLiteral("FWHM of a standard (LaB₆, Si) measured with the same optics; removed from the peak widths for sizes"));
+    inst_->setSpecialValueText(QStringLiteral("not entered"));
+    inst_->setToolTip(QStringLiteral("Width at half height (FWHM) of a peak of a standard (LaB₆, Si) measured with the same optics. It is taken off the peak widths before sizes are calculated; not entered: sizes are lower limits"));
     inst_->setValue(QSettings().value("instFwhm", 0.0).toDouble());
     lv->addSpacing(10);
-    lv->addWidget(section(QStringLiteral("Instrument width (° 2θ)"), left));
+    lv->addWidget(section(QStringLiteral("Instrument peak width (° 2θ)"), left));
     lv->addWidget(inst_);
 
     body->addWidget(left);
@@ -202,22 +207,47 @@ MainWindow::MainWindow() {
     scanTabs_->setElideMode(Qt::ElideRight);
     cv->addWidget(scanTabs_);
     plot_ = new Plot(centre);
-    plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
+    plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Intensity (counts, as in the file)"));
     plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
     stack_ = new QStackedWidget(centre);
-    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found"), QStringLiteral("Evidence"), QStringLiteral("Shift (°)"), QStringLiteral("Source")}, stack_);
+    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Lines found on peaks"), QStringLiteral("Evidence"), QStringLiteral("Line shift (° 2θ)"), QStringLiteral("Source")}, stack_);
+    const auto tips = [](QTableWidget *t, const QStringList &l) { for (int j = 0; j < l.size(); ++j) t->horizontalHeaderItem(j)->setToolTip(l[j]); };
+    tips(phases_, {QStringLiteral("The reference compared with the scan"),
+                   QStringLiteral("Present: found. Possible: not confirmed. Not decidable: a phase found has the same lines. Not found: no better than chance; an amount below the detection limit is still possible."),
+                   QStringLiteral("Lines of the reference that fall on a measured peak, of its lines in the range of the scan"), QString(),
+                   QStringLiteral("Measured minus reference 2θ, one value for all lines of the phase (sample height, zero error or a different cell)"),
+                   QStringLiteral("Where the reference comes from")});
     phases_->horizontalHeaderItem(3)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
-                                                                "None: no support. Shared: its lines are another phase's. Hover a cell for the numbers."));
-    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (°)"), QStringLiteral("η"), QStringLiteral("Height"), QStringLiteral("Area"), QStringLiteral("Size (nm)")}, stack_);
-    cells_ = table({QStringLiteral("Phase"), QStringLiteral("Cell (Å, °)"), QStringLiteral("V (Å³)"),
-                    QStringLiteral("Lines"), QStringLiteral("rms (°)"), QStringLiteral("Scherrer (nm)"), QStringLiteral("W–H (nm)"), QStringLiteral("Strain (%)")}, stack_);
-    layers_ = table({QStringLiteral("Series"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders"), QStringLiteral("CV (%)"), QStringLiteral("χ²ν")}, stack_);
-    compare_ = table({QStringLiteral("Scan"), QStringLiteral("Verdict"), QStringLiteral("Phases present"), QStringLiteral("Peaks not explained (2θ)")}, stack_);
+                                                                "None: no support. Lines shared: its lines are those of a phase already found. Hover a cell for the numbers."));
+    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)")}, stack_);
+    cells_ = table({QStringLiteral("Phase"), QStringLiteral("Refined cell (Å, °)"), QStringLiteral("Cell volume (Å³)"),
+                    QStringLiteral("Lines used"), QStringLiteral("Misfit, rms (° 2θ)"), QStringLiteral("Scherrer size (nm)"), QStringLiteral("W–H size (nm)"), QStringLiteral("W–H strain (%)")}, stack_);
+    layers_ = table({QStringLiteral("Layer series (00l)"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders l found"), QStringLiteral("Scatter of d001 (CV, %)"), QStringLiteral("Reduced χ² of d001")}, stack_);
+    compare_ = table({QStringLiteral("Scan"), QStringLiteral("Peak intensity explained"), QStringLiteral("Phases present"), QStringLiteral("Peaks no phase explains (2θ)")}, stack_);
+    tips(peaks_, {QStringLiteral("The phase and its reflections hkl that fall on this peak"), QStringLiteral("Position of the Kα1 line, from the fit; as measured, no zero correction"),
+                  QStringLiteral("Lattice spacing from this position and the Kα1 wavelength of the scan (written at the 2θ axis)"),
+                  QStringLiteral("Width of the Kα1 line at half its height, as measured: the instrument's width is included"),
+                  QStringLiteral("Shape of the peak: 0 = Gauss, 1 = Lorentz"), QStringLiteral("Height of the Kα1 line above the background"), QStringLiteral("Area of the Kα1 line above the background"),
+                  QStringLiteral("Crystallite size from the width of this one peak (Scherrer, K = 0.9). ≥: instrument peak width not entered, so not taken off")});
+    tips(cells_, {QStringLiteral("Phases present or possible"), QStringLiteral("Refined on the lines of this phase together with a zero shift; with too few lines the shift is held at the matched one and the error leaves it out. In brackets: standard error (1 σ) of the last digits"),
+                  QStringLiteral("Volume of the unit cell; in brackets the standard error (1 σ) of the last digits"), QStringLiteral("Reflections used to refine the cell"),
+                  QStringLiteral("Root mean square of measured minus calculated 2θ after the refinement. Good: well under the peak width"),
+                  QStringLiteral("Crystallite size: Scherrer, K = 0.9, mean over the lines no other phase shares. ≥: instrument peak width not entered, so not taken off"),
+                  QStringLiteral("Crystallite size by Williamson–Hall (size and strain apart). Needs the instrument peak width, 3 lines, and a straight line with R² above 0.8"),
+                  QStringLiteral("Microstrain ε by Williamson–Hall, under the same conditions")});
+    tips(layers_, {QStringLiteral("Reflections 00l of one layer stacking"), QStringLiteral("Mean of l × d over the orders; in brackets the standard error (1 σ) of the last digits"), QStringLiteral("The l of the reflections found"),
+                   QStringLiteral("Standard deviation of l × d over the orders, in % of d001"),
+                   QStringLiteral("Scatter of l × d compared with the errors of the positions. About 1: one repeat distance; well above 1: none")});
+    tips(compare_, {QStringLiteral("Click a row to show that scan"), QStringLiteral("Share of the summed Kα1 peak areas on peaks of the phases present. It is not an amount"), QStringLiteral("Phases with the verdict Present"),
+                    QStringLiteral("Positions of the peaks that belong to no phase found and to no line of the X-ray tube")});
     compare_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     for (int j = 0; j < cells_->columnCount(); ++j) cells_->horizontalHeader()->setSectionResizeMode(j, QHeaderView::ResizeToContents);
     cells_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);   // the cell takes the room left
     compare_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     compare_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
+    compare_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    phases_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Interactive);   // names whole; a long source is read on hover
+    phases_->setColumnWidth(5, 130);
     for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
@@ -238,7 +268,7 @@ MainWindow::MainWindow() {
     open_->setObjectName(QStringLiteral("measure"));
     rv->addWidget(open_);
     auto *row = new QHBoxLayout;
-    clear_ = new QPushButton(QStringLiteral("Clear"), right);
+    clear_ = new QPushButton(QStringLiteral("Close all scans"), right);
     clear_->setObjectName(QStringLiteral("clear"));
     again_ = new QPushButton(QStringLiteral("Analyse again"), right);
     again_->setObjectName(QStringLiteral("clear"));
@@ -250,6 +280,7 @@ MainWindow::MainWindow() {
     rv->addWidget(section(QStringLiteral("Summary"), right));
     verdict_ = new QLabel(right);
     verdict_->setProperty("role", "title");
+    verdict_->setWordWrap(true);
     summary_ = new QTextBrowser(right);
     summary_->setFrameShape(QFrame::NoFrame);
     summary_->viewport()->setAutoFillBackground(false);
@@ -286,9 +317,7 @@ MainWindow::MainWindow() {
     file->addSeparator();
     save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
     copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
-        xrd::Options o;   // the width the results were computed with, not one typed since
-        o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
-        QApplication::clipboard()->setText(xrd::reportText(results_, o));
+        QApplication::clipboard()->setText(report());
     });
     file->addSeparator();
     file->addAction(QStringLiteral("Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -340,8 +369,7 @@ MainWindow::MainWindow() {
     });
     auto *addMenu = new QMenu(addRef_);
     addMenu->addAction(QStringLiteral("Search the open database (COD)…"), this, [this] {
-        CodDialog d(this);
-        if (d.exec() == QDialog::Accepted) addReferences(d.files());
+        openSearch();
     });
     connect(addMenu->addAction(QStringLiteral("From files…")), &QAction::triggered, this, [this] {
         const QStringList fs = QFileDialog::getOpenFileNames(this, QStringLiteral("Add references"), QSettings().value("refDir").toString(),
@@ -399,6 +427,7 @@ void MainWindow::loadReferences() {
 }
 
 void MainWindow::addReferences(const QStringList &paths) {
+    if (busy_) return;
     QStringList bad;
     for (const QString &p : paths) {
         QVector<xrd::Phase> test;
@@ -454,6 +483,7 @@ QVector<xrd::Phase> MainWindow::referencesInUse() const {
 }
 
 void MainWindow::openFiles(const QStringList &paths, bool add) {
+    if (busy_) return;
     QStringList files;
     for (const QString &p : paths) {
         const QFileInfo fi(p);
@@ -490,6 +520,7 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
 }
 
 void MainWindow::openExample() {
+    if (busy_) return;
     if (!paths_.contains(QStringLiteral("example"))) {
         paths_ << QStringLiteral("example");
         scans_ << xrd::demoScan();
@@ -499,6 +530,8 @@ void MainWindow::openExample() {
 }
 
 void MainWindow::analyse() {
+    if (busy_) return;
+    busy_ = true;
     const int keep = scan_->currentIndex();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     xrd::Options o;
@@ -506,7 +539,14 @@ void MainWindow::analyse() {
     o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
     const QVector<xrd::Phase> refs = referencesInUse();
     results_.clear();
-    for (const auto &s : scans_) results_ << xrd::analyseScan(s, refs, o);
+    for (busyAt_ = 1; busyAt_ <= scans_.size(); ++busyAt_) {
+        if (scans_.size() > 1) {   // says where it is; the mouse and keys wait, commands from outside are answered ("busy")
+            status_->setText(QStringLiteral("Analysing scan %1 of %2…").arg(busyAt_).arg(scans_.size()));
+            QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        }
+        results_ << xrd::analyseScan(scans_[busyAt_ - 1], refs, o);
+    }
+    busy_ = false;
     QApplication::restoreOverrideCursor();
     {
         const QSignalBlocker b(scan_);
@@ -526,11 +566,11 @@ void MainWindow::analyse() {
     save_->setEnabled(!scans_.isEmpty());
     copy_->setEnabled(!scans_.isEmpty());
     status_->setText(scans_.isEmpty() ? QStringLiteral("No scans open")
-                                      : QStringLiteral("%1 scan(s) · %2 reference(s) in use").arg(scans_.size()).arg(refs.size()));
+                                      : QStringLiteral("Scans open: %1 · references compared: %2").arg(scans_.size()).arg(refs.size()));
     if (!refNote_.isEmpty()) status_->setText(status_->text() + QStringLiteral(" · ") + refNote_);
     qsizetype refused = 0;
     for (const QStringList &f : notOpened_) refused += f.size();
-    if (refused) status_->setText(status_->text() + QStringLiteral(" · %1 file(s) not opened").arg(refused));
+    if (refused) status_->setText(status_->text() + QStringLiteral(" · files not opened: %1").arg(refused));
     int k = keep >= 0 && keep < scans_.size() ? keep : scans_.isEmpty() ? -1 : 0;
     if (selectAfter_ >= 0 && selectAfter_ < scans_.size()) k = selectAfter_;
     selectAfter_ = -1;
@@ -543,9 +583,11 @@ void MainWindow::analyse() {
         scanTabs_->setCurrentIndex(k);
     }
     showScan(k);
+    emit analysed();
 }
 
 void MainWindow::clearAll() {
+    if (busy_) return;
     plotted_.clear();
     paths_.clear();
     scans_.clear();
@@ -564,8 +606,8 @@ void MainWindow::plotScan(const xrd::Result &r) {
         data.pts << QPointF(s.tth[i], s.counts[i]), ymax = std::max(ymax, s.counts[i]);
         if (i < r.pt.bg.size()) bg.pts << QPointF(s.tth[i], r.pt.bg[i]);
     }
-    data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Data");
-    bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background");
+    data.color = th.text, data.line = true, data.markers = false, data.label = QStringLiteral("Measured");
+    bg.color = th.muted, bg.line = true, bg.markers = false, bg.label = QStringLiteral("Background (estimated)");
     // each measured peak: a short tick just above its top, in the colour of the phase that explains it
     // (red: none; amber: much stronger than its phase predicts; grey: a line of the X-ray tube);
     // the phases' calculated lines in bands under the pattern, in the same colours
@@ -577,9 +619,9 @@ void MainWindow::plotScan(const xrd::Result &r) {
         for (int k : shown[q]->explains)
             if (k >= 0 && k < owner.size() && owner[k] < 0) owner[k] = q;
     const struct { int cls; QColor color; QString label; } other[] = {
-        {xrd::Result::Unexplained, r.named ? th.bad : th.muted, r.named ? QStringLiteral("Peak not explained") : QStringLiteral("Peak")},
-        {xrd::Result::TooStrong, th.warn, QStringLiteral("Peak stronger than predicted")},
-        {xrd::Result::TubeLine, th.muted, QStringLiteral("Tube line")}};
+        {xrd::Result::Unexplained, r.named ? th.bad : th.muted, r.named ? QStringLiteral("Peak no phase explains") : QStringLiteral("Peak (no reference found)")},
+        {xrd::Result::TooStrong, th.warn, QStringLiteral("Peak stronger than its phase predicts")},
+        {xrd::Result::TubeLine, th.muted, QStringLiteral("Line of the X-ray tube (Kβ, W)")}};
     QVector<Plot::Series> ticks(shown.size() + 3);
     const double lift = 0.025 * ymax, len = 0.05 * ymax;
     for (int k = 0; k < r.pt.peaks.size(); ++k) {
@@ -625,6 +667,7 @@ void MainWindow::plotScan(const xrd::Result &r) {
     }
     if (plotted_ != r.pt.scan.path) plot_->resetView();   // another scan: the whole of it; the same scan in another mode keeps the zoom
     plotted_ = r.pt.scan.path;
+    plot_->setLabels(QStringLiteral("2θ (°), wavelength Kα1 %1 Å").arg(f(r.pt.l1, 5)), QStringLiteral("Intensity (counts, as in the file)"));
     plot_->setSeries(ser);
 }
 
@@ -659,7 +702,7 @@ void MainWindow::showScan(int k) {
     }
     const xrd::Result &r = results_[k];
     const QString v = r.verdict();
-    verdict_->setText(v);
+    verdict_->setText(r.answer());
     verdict_->setStyleSheet(readable(QStringLiteral("color:%1").arg(v.startsWith(QLatin1String("Not")) || v == QLatin1String("Phases not identified") ? "#e5534b" : v != QLatin1String("Usable") ? "#d4a72c" : "#3fb950")));
     QString top;   // the phases found first, then the findings
     for (const auto &m : r.matches)
@@ -669,16 +712,16 @@ void MainWindow::showScan(int k) {
         for (int k = 0; k < r.pt.peaks.size() && k < r.peakClass.size(); ++k) at[r.peakClass[k]] << f(r.pt.peaks[k].tth, 2) + QStringLiteral("°");
         const int ok = int(at.value(xrd::Result::ByPhase).size());
         QStringList rest;
-        if (at.contains(xrd::Result::ByPossible)) rest << QStringLiteral("possible phases only: ") + at[xrd::Result::ByPossible].join(QStringLiteral(", "));
+        if (at.contains(xrd::Result::ByPossible)) rest << QStringLiteral("explained by possible phases only: ") + at[xrd::Result::ByPossible].join(QStringLiteral(", "));
         if (at.contains(xrd::Result::TubeLine)) rest << QStringLiteral("tube lines: ") + at[xrd::Result::TubeLine].join(QStringLiteral(", "));
         if (at.contains(xrd::Result::TooStrong)) rest << QStringLiteral("stronger than predicted: ") + at[xrd::Result::TooStrong].join(QStringLiteral(", "));
-        if (at.contains(xrd::Result::Unexplained)) rest << QStringLiteral("no phase: ") + at[xrd::Result::Unexplained].join(QStringLiteral(", "));
-        top += rest.isEmpty() ? QStringLiteral("<b>Peaks explained</b> all %1<br>").arg(r.pt.peaks.size())
-                              : QStringLiteral("<b>Peaks explained</b> %1 of %2 · <span style='color:#d4a72c'>%3</span><br>")
+        if (at.contains(xrd::Result::Unexplained)) rest << QStringLiteral("explained by no phase: ") + at[xrd::Result::Unexplained].join(QStringLiteral(", "));
+        top += rest.isEmpty() ? QStringLiteral("<b>Peaks explained by phases present</b> all %1<br>").arg(r.pt.peaks.size())
+                              : QStringLiteral("<b>Peaks explained by phases present</b> %1 of %2 · <span style='color:#d4a72c'>%3</span><br>")
                                     .arg(ok).arg(r.pt.peaks.size()).arg(rest.join(QStringLiteral("; ")));
     }
     for (const auto &b : r.basal)
-        top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (not rational)"));
+        top += QStringLiteral("<b>Layer spacing</b> %1 Å%2<br>").arg(f(b.d001, 2), b.rational ? QString() : QStringLiteral(" (mean; no single repeat distance)"));
     // the scan picked under Scan, named, in every mode
     summary_->setHtml(readable(notOpenedHtml(notOpened_, allNotOpened_) + QStringLiteral("<p style='margin:0 0 6px 0'><b>%1</b></p>").arg(r.pt.scan.name.toHtmlEscaped())
                       + (top.isEmpty() ? QString() : QStringLiteral("<p>") + top + QStringLiteral("</p>")) + html(r.findings, notesOpen_)));
@@ -706,7 +749,7 @@ void MainWindow::showMode() {
             s.color = th.series(i % 8), s.line = true, s.markers = false, s.label = scans_[i].name;
             ser << s;
         }
-        plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts (each scan scaled to 1, stacked)"));
+        plot_->setLabels(QStringLiteral("2θ (°), each scan at its own wavelength"), QStringLiteral("Intensity (each scan ÷ its highest point, stacked)"));
         const QString key = QStringLiteral(":compare:") + paths_.join(QLatin1Char('|'));
         if (plotted_ != key) plot_->resetView();   // the same scans: the zoom stays while another row or tab is picked
         plotted_ = key;
@@ -714,7 +757,7 @@ void MainWindow::showMode() {
         peaks_->clearSelection();
         plot_->setSeries(ser);
     } else {
-        plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Counts"));
+        plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Intensity (counts, as in the file)"));
         if (k >= 0 && k < results_.size()) plotScan(results_[k]);
     }
 }
@@ -725,12 +768,12 @@ void MainWindow::fillPhases(const xrd::Result &r) {
     for (int i = 0; i < r.matches.size(); ++i) {
         const auto &m = r.matches[i];
         const QString verdict = m.verdict == xrd::Match::Present ? QStringLiteral("Present")
-                              : !m.twinOf.isEmpty() ? QStringLiteral("Not needed")
-                              : m.verdict == xrd::Match::Possible ? QStringLiteral("Possible") : QStringLiteral("Absent");
+                              : !m.twinOf.isEmpty() ? QStringLiteral("Not decidable")
+                              : m.verdict == xrd::Match::Possible ? QStringLiteral("Possible") : QStringLiteral("Not found");
         // Evidence: one answer to "is it there?", from everything the verdict uses; never at odds with it. The chance of
         // the line positions is corrected for the number of references tried (one of many fits well by luck more often)
         const double pc = std::min(1.0, m.chance * std::max<qsizetype>(1, r.matches.size()));
-        const QString evidence = !m.twinOf.isEmpty() ? QStringLiteral("Shared")
+        const QString evidence = !m.twinOf.isEmpty() ? QStringLiteral("Lines shared")
                                : m.verdict == xrd::Match::Present ? (pc < 1e-3 ? QStringLiteral("Strong") : QStringLiteral("Some"))
                                : m.verdict == xrd::Match::Possible ? QStringLiteral("Weak") : QStringLiteral("None");
         const QString odds = pc >= 0.5 ? QStringLiteral("easily by chance")
@@ -768,7 +811,7 @@ void MainWindow::fillPeaks(const xrd::Result &r) {
         const auto z = xrd::scherrer(p, r.pt.l1, o.instFwhm);
         const int cls = i < r.peakClass.size() ? r.peakClass[i] : xrd::Result::Unexplained;
         const QString what = cls == xrd::Result::TubeLine ? QStringLiteral("tube line")
-                           : who[i].isEmpty() ? cls == xrd::Result::TooStrong ? QStringLiteral("stronger than predicted") : (r.named ? QStringLiteral("not explained") : QStringLiteral("–"))
+                           : who[i].isEmpty() ? cls == xrd::Result::TooStrong ? QStringLiteral("stronger than predicted") : (r.named ? QStringLiteral("not explained") : QStringLiteral("no references compared"))
                            : who[i].join(QStringLiteral("; ")) + (cls == xrd::Result::TooStrong ? QStringLiteral(" — stronger than predicted") : QString());
         setRow(peaks_, i, {what, f(p.tth, 3), f(p.d, 4), f(p.fwhm, 3), f(p.eta, 2),
                            f(p.height, 0), f(p.area, 0), std::isfinite(z.nm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.nm, 0) : QStringLiteral("–")});
@@ -801,12 +844,14 @@ void MainWindow::fillCells(const xrd::Result &r) {
             }
             if (sys == QLatin1String("triclinic")) p << QStringLiteral("β ") + f(c.beta, 2);
             if (sys == QLatin1String("triclinic")) p << QStringLiteral("γ ") + f(c.gamma, 2);
-            cell = p.join(QStringLiteral(", "));
+            for (int k = 0; p.size() > 3 && k + 3 < p.size(); ) p[k] += QStringLiteral(", ") + p.takeAt(3), ++k;   // three lines at most
+            cell = p.join(QLatin1Char('\n'));
         }
         setRow(cells_, n, {m.cell.name, cell, c.ok ? withErr(c.volume, c.svolume, 2) : QStringLiteral("–"),
                            QString::number(c.used), f(c.rms, 4),
                            std::isfinite(z.scherrerNm) ? (z.lowerLimit ? QStringLiteral("≥ ") : QString()) + f(z.scherrerNm, 0) : QStringLiteral("–"),
                            z.whR2 > 0.8 ? f(z.whNm, 0) : QStringLiteral("–"), z.whR2 > 0.8 ? f(100 * z.whStrain, 3) : QStringLiteral("–")});
+        cells_->setRowHeight(n, cells_->verticalHeader()->defaultSectionSize() * (cell.contains(QLatin1Char('\n')) ? 2 : 1));   // a, b and c under each other
         if (!c.ok) cells_->item(n, 1)->setToolTip(c.why);
         cells_->item(n, 1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         cells_->horizontalHeaderItem(1)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -815,9 +860,11 @@ void MainWindow::fillCells(const xrd::Result &r) {
 }
 
 void MainWindow::fillLayers(const xrd::Result &r) {
+    layers_->clearSpans();
     if (r.basal.isEmpty()) {   // say so rather than show an empty table
         layers_->setRowCount(1);
-        setRow(layers_, 0, {QStringLiteral("No basal (00l) series beyond the phases found"), QString(), QString(), QString(), QString()});
+        setRow(layers_, 0, {QStringLiteral("No layer series (00l) beyond the lines of the phases found"), QString(), QString(), QString(), QString()});
+        layers_->setSpan(0, 0, 1, layers_->columnCount());
         layers_->item(0, 0)->setForeground(palette().color(QPalette::PlaceholderText));
         return;
     }
@@ -826,7 +873,7 @@ void MainWindow::fillLayers(const xrd::Result &r) {
         const auto &b = r.basal[i];
         QStringList o;
         for (int l : b.orders) o << QString::number(l);
-        setRow(layers_, i, {b.rational ? QStringLiteral("Rational") : QStringLiteral("Not rational (mixed layers, or a line that does not belong)"),
+        setRow(layers_, i, {b.rational ? QStringLiteral("One repeat distance (rational)") : QStringLiteral("No single repeat distance (not rational): mixed layers, or a line that does not belong"),
                             withErr(b.d001, b.sigma, 3), o.join(QStringLiteral(", ")), f(b.cv, 2), f(b.chi2, 1)});
     }
 }
@@ -841,13 +888,16 @@ void MainWindow::fillCompare() {
         for (int k = 0; k < R.pt.peaks.size() && k < R.peakClass.size(); ++k)
             if (R.peakClass[k] == xrd::Result::Unexplained) at << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
             else if (R.peakClass[k] == xrd::Result::TooStrong) strong << f(R.pt.peaks[k].tth, 2) + QStringLiteral("°");
-        QString left = !R.named ? QStringLiteral("not compared") : at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "));
+        QString left = !R.named ? QStringLiteral("no references compared") : at.isEmpty() ? QStringLiteral("none") : at.join(QStringLiteral(", "));
         if (!strong.isEmpty()) left += QStringLiteral("; stronger than predicted: ") + strong.join(QStringLiteral(", "));
-        setRow(compare_, i, {results_[i].pt.scan.name, results_[i].verdict(), present.join(QStringLiteral(", ")),
+        const QString v = R.verdict();
+        const bool counted = R.named && std::isfinite(R.assigned) && v != QLatin1String("Not reportable") && v != QLatin1String("Phases not identified");
+        const QString share = !counted ? R.answer() : f(100 * R.assigned, 0) + (v == QLatin1String("Usable, with care") ? QStringLiteral(" %; read the warnings") : QStringLiteral(" %"));
+        setRow(compare_, i, {results_[i].pt.scan.name, share, present.join(QStringLiteral(", ")),
                              left});
     }
     compare_->resizeColumnToContents(3);
-    compare_->setColumnWidth(3, std::min(compare_->columnWidth(3), 260));   // long lists: the rest on hover
+    compare_->setColumnWidth(3, std::min(compare_->columnWidth(3), 230));   // long lists: the rest on hover
     if (scan_->currentIndex() >= 0 && scan_->currentIndex() < compare_->rowCount()) {   // the picked scan's row stays marked
         const QSignalBlocker b(compare_);
         compare_->selectRow(scan_->currentIndex());
@@ -858,45 +908,81 @@ void MainWindow::saveReport() {
     const QString fn = QFileDialog::getSaveFileName(this, QStringLiteral("Save report"), QSettings().value("dir").toString() + QStringLiteral("/xrd-report.txt"),
                                                     QStringLiteral("Text (*.txt)"));
     if (fn.isEmpty()) return;
-    xrd::Options o;
+    QString why;
+    status_->setText(saveReportTo(fn, &why) ? QStringLiteral("Report saved: ") + fn : QStringLiteral("Not saved: ") + why);
+}
+
+QString MainWindow::report() const {
+    xrd::Options o;   // the width the results were computed with, not one typed since
     o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
-    QSaveFile out(fn);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        status_->setText(QStringLiteral("Not saved: ") + out.errorString());
-        return;
+    return xrd::reportHead(o) + xrd::reportText(results_, o);
+}
+
+bool MainWindow::saveReportTo(const QString &file, QString *why) {
+    QSaveFile out(file);
+    if (out.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        const QByteArray t = report().toUtf8();
+        if (out.write(t) == t.size() && out.commit()) return true;
     }
-    QTextStream ts(&out);
-    ts << QStringLiteral("LibreXRD %1 · instrument width %2\n").arg(QStringLiteral(LIBREXRD_VERSION), instUsed_ > 0 ? f(instUsed_, 3) + QStringLiteral("°") : QStringLiteral("unknown"))
-       << xrd::reportText(results_, o);
-    ts.flush();
-    if (ts.status() != QTextStream::Ok || !out.commit()) status_->setText(QStringLiteral("Not saved: ") + out.errorString());
-    else status_->setText(QStringLiteral("Report saved: ") + fn);
+    *why = out.errorString();
+    return false;
+}
+
+void MainWindow::useReferences(const QList<int> &rows, bool on) {
+    {
+        const QSignalBlocker b(refList_);
+        for (int k : rows) {
+            auto *it = refList_->item(k);
+            it->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+            const QString key = it->data(Qt::UserRole).toString();
+            if (on) off_.remove(key); else off_.insert(key);
+        }
+    }
+    QSettings().setValue("refsOff", QStringList(off_.cbegin(), off_.cend()));
+    analyse();
+}
+
+CodDialog *MainWindow::openSearch() {
+    auto *d = new CodDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    connect(d, &QDialog::accepted, this, [this, d] { addReferences(d->files()); });
+    d->open();
+    return d;
 }
 
 void MainWindow::help(bool methods) {
-    QDialog d(this);
+    auto *dialog = new QDialog(this);   // open(), not exec(): the window goes on answering commands
+    QDialog &d = *dialog;
+    d.setAttribute(Qt::WA_DeleteOnClose);
     d.setWindowTitle(methods ? QStringLiteral("Methods and references") : QStringLiteral("Instructions"));
     d.resize(760, 620);
     auto *l = new QVBoxLayout(&d);
     auto *t = new QTextBrowser(&d);
     t->setOpenExternalLinks(true);
+    t->setProperty("commands", "help");
+    helpText_ = t;
     QFile h(methods ? QStringLiteral(":/help/methods.html") : QStringLiteral(":/help/instructions.html"));
     t->setHtml(h.open(QIODevice::ReadOnly) ? QString::fromUtf8(h.readAll()) : QString());
     l->addWidget(t);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Close, &d);
     connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    bb->button(QDialogButtonBox::Close)->setProperty("commands", "close");
     l->addWidget(bb);
-    d.exec();
+    d.open();
 }
 
 void MainWindow::about() {
-    QMessageBox::about(this, QStringLiteral("About LibreXRD"),
+    auto *box = new QMessageBox(QMessageBox::NoIcon, QStringLiteral("About LibreXRD"),
                        QStringLiteral("<h3>LibreXRD %1</h3><p>Powder X-ray diffraction: analysis only, no instrument control.</p>"
                                       "<p>Reads diffraction scans (.brml, .raw, .xrdml, .xy) and finds the phases, cells, crystallite sizes and "
                                       "layer spacings, with a plain verdict and what to do.</p>"
                                       "<p>Built-in structures from the Crystallography Open Database (CC0).</p>"
                                       "<p>C. André Ohlin, Umeå University</p><p>MIT licence · github.com/ohlincha/librexrd</p>")
-                           .arg(QStringLiteral(LIBREXRD_VERSION)));
+                           .arg(QStringLiteral(LIBREXRD_VERSION)), QMessageBox::Ok, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setIconPixmap(windowIcon().pixmap(64, 64));
+    box->button(QMessageBox::Ok)->setProperty("commands", "close");
+    box->open();
 }
 
 void MainWindow::changeEvent(QEvent *e) {
@@ -906,7 +992,7 @@ void MainWindow::changeEvent(QEvent *e) {
         refreshPending_ = true;
         QTimer::singleShot(0, this, [this] {
             refreshPending_ = false;
-            showScan(scan_->currentIndex());
+            if (!busy_) showScan(scan_->currentIndex());   // else the analysis shows it when done
         });
     }
 }

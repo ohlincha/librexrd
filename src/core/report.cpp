@@ -16,6 +16,25 @@ bool sameStructure(const Phase &p, const Phase &q) {   // same symmetry and near
 }
 }  // namespace
 
+QString Finding::place() const {
+    static const QMap<QString, QString> words{{QStringLiteral("assigned"), QStringLiteral("Peak intensity explained")}, {QStringLiteral("positions"), QStringLiteral("Line positions")},
+        {QStringLiteral("sizes"), QStringLiteral("Crystallite sizes")}, {QStringLiteral("intensities"), QStringLiteral("Line intensities")},
+        {QStringLiteral("phases"), QStringLiteral("Phases")}, {QStringLiteral("file"), QStringLiteral("Scan file")}};
+    return words.value(where, where);
+}
+
+QString Result::answer() const {
+    const QString v = verdict();
+    if (v == QLatin1String("Not reportable")) return QStringLiteral("No result from this scan");
+    if (!named) return QStringLiteral("Peaks found: %1; no references compared").arg(pt.peaks.size());
+    if (v == QLatin1String("Phases not identified")) return QStringLiteral("None of the references was found");
+    if (!std::isfinite(assigned)) return v;
+    const QString share = assigned >= 0.995 && assigned < 1 ? QStringLiteral("over 99") : f(100 * assigned, 0);
+    if (assigned < 0.5) return QStringLiteral("Phases found explain only %1 % of the peak intensity").arg(share);
+    return QStringLiteral("Phases found explain %1 % of the peak intensity").arg(share)
+         + (v == QLatin1String("Usable") ? QString() : QStringLiteral("; read the warnings"));
+}
+
 QString Result::verdict() const {
     bool warn = false;
     for (const Finding &x : findings) {
@@ -458,12 +477,20 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     return r;
 }
 
+QString reportHead(const Options &o) {
+    const bool known = o.instFwhm > 0;
+    return QStringLiteral("LibreXRD %1 · instrument peak width (FWHM) %2\n"
+                          "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer constant K = 0.9. "
+                          "Peak intensity: areas of the Kα1 peaks, background left out. It is not an amount: no weight % is determined.\n")
+        .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"));
+}
+
 QString reportText(const QVector<Result> &results, const Options &o) {
     QString t;
     for (const Result &r : results) {
         const Scan &s = r.pt.scan;
-        t += QStringLiteral("\n%1\n%2\n").arg(s.name.isEmpty() ? s.path : s.name, r.verdict());
-        t += QStringLiteral("  %1, %2-%3° step %4°, λ %5 Å\n").arg(s.format, f(std::min(s.tth.first(), s.tth.last()), 2), f(std::max(s.tth.first(), s.tth.last()), 2), f(std::abs(s.step()), 4), f(r.pt.l1, 5));
+        t += QStringLiteral("\n%1\n%2\n").arg(s.name.isEmpty() ? s.path : s.name, r.answer());
+        t += QStringLiteral("  %1, 2θ %2-%3°, step %4°, wavelength Kα1 %5 Å\n").arg(s.format, f(std::min(s.tth.first(), s.tth.last()), 2), f(std::max(s.tth.first(), s.tth.last()), 2), f(std::abs(s.step()), 4), f(r.pt.l1, 5));
         for (int i = 0; i < r.matches.size(); ++i) {
             const Match &m = r.matches[i];
             if (m.verdict == Match::Absent || !m.twinOf.isEmpty()) continue;
@@ -475,21 +502,21 @@ QString reportText(const QVector<Result> &results, const Options &o) {
                     if (!(s > 0) || !std::isfinite(s) || s > 1e6) return f(v, 4);
                     return QStringLiteral("%1(%2)").arg(f(v, 4)).arg(std::max(1LL, std::llround(s * 1e4)));
                 };
-                t += QStringLiteral("; a %1 b %2 c %3 Å").arg(e4(c.a, c.sa), e4(c.b, c.sb), e4(c.c, c.sc));
+                t += QStringLiteral("; cell refined from %4 lines: a %1 b %2 c %3 Å").arg(e4(c.a, c.sa), e4(c.b, c.sb), e4(c.c, c.sc)).arg(c.used);
                 const QString &sys = m.cell.system;   // angles the crystal system leaves free
                 if (sys == QLatin1String("rhombohedral") || sys == QLatin1String("monoclinic") || sys == QLatin1String("triclinic"))
                     for (const auto &[name, v] : {std::pair{"α", c.alpha}, std::pair{"β", c.beta}, std::pair{"γ", c.gamma}})
                         if (std::abs(v - 90) > 1e-3) t += QStringLiteral(" %1 %2°").arg(QString::fromUtf8(name), f(v, 2));
-                t += QStringLiteral(", V %1 Å³").arg(f(c.volume, 2));
+                t += QStringLiteral(", cell volume %1 Å³").arg(f(c.volume, 2));
             }
-            if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; size %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0));
-            if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; W–H %1 nm, strain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2));
+            if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; crystallite size (Scherrer, mean of %3 unshared lines, instrument width %4) %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0)).arg(z.lines).arg(z.lowerLimit ? QStringLiteral("not taken off") : QStringLiteral("taken off"));
+            if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; Williamson–Hall: crystallite size %1 nm, microstrain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2));
             t += QLatin1Char('\n');
         }
         for (const Basal &b : r.basal)
-            t += QStringLiteral("  Layer series: d001 %1 ± %2 Å from %3 orders, %4\n").arg(f(b.d001, 3), f(b.sigma, 3)).arg(b.orders.size()).arg(b.rational ? QStringLiteral("rational") : QStringLiteral("not rational"));
+            t += QStringLiteral("  Layer spacing: d001 %1 ± %2 Å (standard error) from %3 orders 00l, %4\n").arg(f(b.d001, 3), f(b.sigma, 3)).arg(b.orders.size()).arg(b.rational ? QStringLiteral("one repeat distance (rational)") : QStringLiteral("no single repeat distance (not rational)"));
         for (const Finding &x : r.findings)
-            t += QStringLiteral("  %1 %2: %3 What to do: %4\n").arg(x.level == Finding::Stop ? "Stop" : x.level == Finding::Warning ? "Warning" : "Note", x.where, x.what, x.todo);
+            t += QStringLiteral("  %1 %2: %3 What to do: %4\n").arg(x.level == Finding::Stop ? "Stop" : x.level == Finding::Warning ? "Warning" : "Note", x.place(), x.what, x.todo);
     }
     (void)o;
     return t;

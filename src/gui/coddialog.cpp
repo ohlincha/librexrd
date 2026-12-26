@@ -57,9 +57,10 @@ bool isEntry(const QByteArray &cif, const QString &id, QString *error) {
 
 QString cell(const xrd::CodEntry &e) {
     auto n = [](double v) { return QString::number(v, 'f', 3); };
-    QStringList l{n(e.a)};
-    if (std::abs(e.b - e.a) > 1e-4) l << n(e.b);
-    if (std::abs(e.c - e.a) > 1e-4) l << n(e.c);
+    const bool ab = std::abs(e.b - e.a) <= 1e-4, ac = std::abs(e.c - e.a) <= 1e-4;   // equal axes once, by name
+    QStringList l{(ab && ac ? QStringLiteral("a = b = c ") : ab ? QStringLiteral("a = b ") : ac ? QStringLiteral("a = c ") : QStringLiteral("a ")) + n(e.a)};
+    if (!ab) l << QStringLiteral("b ") + n(e.b);
+    if (!ac) l << QStringLiteral("c ") + n(e.c);
     QString s = l.join(QStringLiteral(", "));
     QStringList ang;
     for (const auto &x : {qMakePair(QStringLiteral("α"), e.alpha), qMakePair(QStringLiteral("β"), e.beta), qMakePair(QStringLiteral("γ"), e.gamma)})
@@ -69,7 +70,7 @@ QString cell(const xrd::CodEntry &e) {
 }  // namespace
 
 CodDialog::CodDialog(QWidget *parent) : QDialog(parent), net_(new QNetworkAccessManager(this)) {
-    setWindowTitle(QStringLiteral("Find structures"));
+    setWindowTitle(QStringLiteral("Search the Crystallography Open Database (COD)"));
     auto *v = new QVBoxLayout(this);
     auto *row = new QHBoxLayout;
     text_ = new QLineEdit(this);
@@ -80,7 +81,7 @@ CodDialog::CodDialog(QWidget *parent) : QDialog(parent), net_(new QNetworkAccess
     row->addWidget(find_);
     v->addLayout(row);
     list_ = new QTableWidget(0, 5, this);
-    list_->setHorizontalHeaderLabels({QStringLiteral("Formula"), QStringLiteral("Name"), QStringLiteral("Space group"), QStringLiteral("Cell (Å, °)"), QStringLiteral("Published in")});
+    list_->setHorizontalHeaderLabels({QStringLiteral("Formula"), QStringLiteral("Name"), QStringLiteral("Space group"), QStringLiteral("Cell (Å; angles °)"), QStringLiteral("Published in")});
     list_->setSelectionBehavior(QAbstractItemView::SelectRows);
     list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -91,7 +92,7 @@ CodDialog::CodDialog(QWidget *parent) : QDialog(parent), net_(new QNetworkAccess
     list_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     list_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     v->addWidget(list_, 1);
-    status_ = new QLabel(QStringLiteral("Crystallography Open Database, crystallography.net. Needs an internet connection."), this);
+    status_ = new QLabel(QStringLiteral("Search asks crystallography.net over the internet; nothing is sent before you press it."), this);
     status_->setWordWrap(true);
     v->addWidget(status_);
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -99,6 +100,8 @@ CodDialog::CodDialog(QWidget *parent) : QDialog(parent), net_(new QNetworkAccess
     add_->setAutoDefault(false);
     add_->setEnabled(false);
     v->addWidget(bb);
+    for (QObject *o : {static_cast<QObject *>(text_), static_cast<QObject *>(find_), static_cast<QObject *>(list_), static_cast<QObject *>(add_)}) o->setProperty("commands", "search");
+    bb->button(QDialogButtonBox::Close)->setProperty("commands", "close");
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(find_, &QPushButton::clicked, this, &CodDialog::search);
     connect(list_, &QTableWidget::itemSelectionChanged, this, [this] { add_->setEnabled(!reply_ && !list_->selectionModel()->selectedRows().isEmpty()); });
@@ -132,6 +135,7 @@ void CodDialog::done(int r) {
         reply_ = nullptr;
     }
     if (r == QDialog::Rejected && !files_.isEmpty()) r = QDialog::Accepted;   // what was fetched is used
+    emit idle();
     QDialog::done(r);
 }
 
@@ -140,6 +144,7 @@ void CodDialog::busy(bool on, const QString &text) {
     text_->setEnabled(!on);
     add_->setEnabled(!on && !list_->selectionModel()->selectedRows().isEmpty());
     status_->setText(text);
+    if (!on) emit idle();
 }
 
 void CodDialog::search() {
@@ -164,24 +169,28 @@ void CodDialog::ask(int server) {
             if (server + 1 < xrd::codServers().size()) return ask(server + 1);
             return busy(false, QStringLiteral("The database could not be reached: %1").arg(err));
         }
-        const int n = std::min(int(found.size()), kMaxRows);
-        list_->setRowCount(n);
-        for (int i = 0; i < n; ++i) {
-            const xrd::CodEntry &e = found[i];
-            const QStringList c{e.formula, e.name, e.spaceGroup, cell(e), e.reference + (e.temperature > 0 && std::abs(e.temperature - 295) > 15 ? QStringLiteral(", at %1 K").arg(e.temperature, 0, 'f', 0) : QString())
-                                                                                    + (e.flagged ? QStringLiteral(" · marked as faulty") : QString())};
-            for (int j = 0; j < c.size(); ++j) {
-                auto *it = new QTableWidgetItem(c[j]);
-                it->setToolTip(c[j] + QStringLiteral("\nCOD ") + e.id);
-                if (e.flagged) it->setForeground(palette().placeholderText());
-                list_->setItem(i, j, it);
-            }
-            list_->item(i, 0)->setData(Qt::UserRole, e.id);
-        }
-        busy(false, found.isEmpty() ? QStringLiteral("Nothing found.")
-                    : found.size() > n ? QStringLiteral("%1 found, the first %2 shown: add an element to narrow the search.").arg(found.size()).arg(n)
-                                       : QStringLiteral("%1 found. Pick one or more (Ctrl-click).").arg(n));
+        showFound(found);
     });
+}
+
+void CodDialog::showFound(const QVector<xrd::CodEntry> &found) {
+    const int n = std::min(int(found.size()), kMaxRows);
+    list_->setRowCount(n);
+    for (int i = 0; i < n; ++i) {
+        const xrd::CodEntry &e = found[i];
+        const QStringList c{e.formula, e.name, e.spaceGroup, cell(e), e.reference + (e.temperature > 0 && std::abs(e.temperature - 295) > 15 ? QStringLiteral(", measured at %1 K").arg(e.temperature, 0, 'f', 0) : QString())
+                                                                                + (e.flagged ? QStringLiteral(" · marked as faulty by the COD") : QString())};
+        for (int j = 0; j < c.size(); ++j) {
+            auto *it = new QTableWidgetItem(c[j]);
+            it->setToolTip(c[j] + QStringLiteral("\nCOD ") + e.id);
+            if (e.flagged) it->setForeground(palette().placeholderText());
+            list_->setItem(i, j, it);
+        }
+        list_->item(i, 0)->setData(Qt::UserRole, e.id);
+    }
+    busy(false, found.isEmpty() ? QStringLiteral("Nothing found.")
+                : found.size() > n ? QStringLiteral("%1 found, the first %2 shown: add an element to narrow the search.").arg(found.size()).arg(n)
+                                   : QStringLiteral("%1 found. Pick one or more (Ctrl-click).").arg(n));
 }
 
 void CodDialog::fetch(const QStringList &ids) {

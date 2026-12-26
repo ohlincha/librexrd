@@ -741,6 +741,12 @@ void Plot::wheelEvent(QWheelEvent *e) {
     update();
 }
 
+void Plot::showX(double x0, double x1) {
+    m_view.reset(), anchorView();
+    if (m_view) m_view->primary.setLeft(tx(x0)), m_view->primary.setRight(tx(x1)), fitHeight(*m_view);
+    update();
+}
+
 void Plot::zoomTo(double x0, double x1, double y0, double y1) {
     anchorView();
     const QRectF next(QPointF(tx(std::min(x0, x1)), ty(std::min(y0, y1))), QPointF(tx(std::max(x0, x1)), ty(std::max(y0, y1))));

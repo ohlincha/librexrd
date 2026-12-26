@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(LibreXRD VERSION 0.1.4 LANGUAGES CXX)
+project(LibreXRD VERSION 0.1.5 LANGUAGES CXX)
 # LibreXRD: powder XRD analysis (analysis only).  src/core: files + analysis (Qt Core)
 #   src/cli: librexrd-cli    src/gui + src/app: the window (Qt Widgets)
 set(CMAKE_CXX_STANDARD 17)
@@ -19,7 +19,7 @@ add_library(xrd_core STATIC ${CORE_SOURCES} resources/phases.qrc)
 target_include_directories(xrd_core PUBLIC src)
 target_link_libraries(xrd_core PUBLIC Qt6::Core)
 add_executable(librexrd-cli src/cli/main.cpp)
-target_link_libraries(librexrd-cli PRIVATE xrd_core)
+target_link_libraries(librexrd-cli PRIVATE xrd_core Qt6::Network)
 
 file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h src/app/*.cpp src/app/*.h)
 qt_add_executable(librexrd WIN32 MACOSX_BUNDLE ${GUI_SOURCES})
@@ -34,6 +34,16 @@ add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
 target_compile_definitions(test_core PRIVATE PHASES_DIR="${CMAKE_SOURCE_DIR}/resources/phases")
 add_test(NAME core COMMAND test_core)
+
+# the window driven from outside, and pictures of every page (no network)
+list(FILTER GUI_SOURCES EXCLUDE REGEX "src/gui/main.cpp")
+add_executable(librexrd-windowtest tests/window_test.cpp ${GUI_SOURCES})
+target_link_libraries(librexrd-windowtest PRIVATE xrd_core Qt6::Widgets Qt6::Network)
+qt_add_resources(librexrd-windowtest testres PREFIX "/" BASE resources FILES resources/theme.qss resources/icon.png resources/help/instructions.html resources/help/methods.html
+                 resources/fonts/Inter-Regular.ttf resources/fonts/Inter-Medium.ttf resources/fonts/Inter-SemiBold.ttf
+                 resources/fonts/Inter-Bold.ttf resources/fonts/JetBrainsMono-Regular.ttf resources/fonts/JetBrainsMono-SemiBold.ttf)
+add_test(NAME window-remote COMMAND librexrd-windowtest $<TARGET_FILE:librexrd-cli> ${CMAKE_BINARY_DIR}/pictures)
+set_tests_properties(window-remote PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # by hand, needs the internet: coddialog_live QUERY PICTURE.png
 add_executable(coddialog_live EXCLUDE_FROM_ALL tests/coddialog_live.cpp src/gui/coddialog.cpp src/gui/coddialog.h)

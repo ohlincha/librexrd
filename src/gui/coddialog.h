@@ -1,5 +1,7 @@
 #pragma once
 // Find structures in the Crystallography Open Database and fetch the chosen ones as CIFs. Shared with LibreMaterials.
+#include "core/cod.h"
+
 #include <QDialog>
 #include <QStringList>
 
@@ -18,7 +20,13 @@ public:
     QStringList files() const { return files_; }   // the CIFs fetched (accepted dialog)
     void searchFor(const QString &text);
 
+    void showFound(const QVector<xrd::CodEntry> &found);   // the list, as after a search
+
+signals:
+    void idle();   // the database answered, or gave none
+
 private:
+    friend class Remote;
     void search();
     void ask(int server);
     void fetch(const QStringList &ids);

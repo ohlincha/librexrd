@@ -9,6 +9,7 @@ struct Finding {
     enum Level { Stop, Warning, Note } level = Note;
     QString where, what, todo;
     bool answer = false;   // a note about what the phase is: shown at once
+    QString place() const;    // `where` in full words, for people
     bool detail = false;   // changes no answer: listed in the report, and in the window on request
 };
 
@@ -41,10 +42,12 @@ struct Result {
     bool named = false;        // references were compared
     double detect = NAN;       // the weakest peak that would be found, as a share of the strongest peak's height
     QStringList hidden;        // phases whose lines all sit under those of a phase found ("LiF under Al")
+    QString answer() const;    // the same in words that need no key: what the phases found account for (window, report)
     QString verdict() const;   // Not reportable / Phases not identified / Phases identified in part / Usable, with care / Usable
 };
 
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o = Options());
+QString reportHead(const Options &o);   // what holds for the whole report
 QString reportText(const QVector<Result> &results, const Options &o);
 
 }  // namespace xrd

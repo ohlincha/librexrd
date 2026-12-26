@@ -172,6 +172,8 @@ void Theme::addAppearanceMenu(QMenuBar *bar, QWidget *window) {
     for (const auto &[id, text] : items) {
         QAction *a = look->addAction(QString::fromLatin1(text));
         a->setCheckable(true);
+        a->setProperty("commands", "theme");
+        a->setProperty("theme", QString::fromLatin1(id));
         a->setChecked(cur == QLatin1String(id));
         group->addAction(a);
         const QString name = QString::fromLatin1(id);
@@ -185,6 +187,7 @@ void Theme::addAppearanceMenu(QMenuBar *bar, QWidget *window) {
     // every plot: a marker at each measured point (on top of the line)
     QAction *pts = settings->addAction(QStringLiteral("Show measured &points"));
     pts->setCheckable(true);
+    pts->setProperty("commands", "points");
     pts->setChecked(Plot::showPoints());
     QObject::connect(pts, &QAction::toggled, window, [](bool on) { Plot::setShowPoints(on); });
 }

@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.1.4](https://github.com/ohlincha/librexrd/releases/latest)** (2026-12-23): 52 built-in phases (new: LiPF₆, lithiated graphite, Li₄Ti₅O₁₂, NMC622, NMC811), LiₓFePO₄ recognised between LiFePO₄ and FePO₄, peaks that no phase explains marked in the plot, a shorter Summary, and files that cannot be opened named with the reason.
+**Latest release: [0.1.5](https://github.com/ohlincha/librexrd/releases/latest)** (26 December 2026): the whole window can be driven from the command line, and every number says what it is. [Earlier versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
@@ -58,6 +58,7 @@ On the command line:
 
     librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...
     librexrd-cli --peaks SCAN...
+    librexrd-cli --remote COMMAND     # drives the open window
     librexrd-cli --report --example
 
 ## Build
@@ -71,3 +72,8 @@ Status: tested on synthetic patterns and group scans. The ICDD card reader has n
 exports.
 
 C. André Ohlin, Umeå University.
+
+## Driven from outside
+
+Everything the window can do has a command, for scripts and AI agents: `librexrd-cli --remote help` lists them, answers are JSON.
+See [AGENTS.md](AGENTS.md).

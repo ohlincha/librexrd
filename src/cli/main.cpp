@@ -7,11 +7,44 @@
 #include "core/demo.h"
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalSocket>
 #include <QSet>
 #include <cstdio>
 
+// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window
+static int remote(const QStringList &args) {
+    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", "user"));
+    QLocalSocket s;
+    s.connectToServer(qEnvironmentVariable("LIBREXRD_REMOTE", QStringLiteral("librexrd-") + user));
+    if (!s.waitForConnected(3000)) { std::fprintf(stderr, "No LibreXRD window is open.\n"); return 2; }
+    const QJsonObject q{{"cmd", args.value(0, QStringLiteral("help"))}, {"args", QJsonArray::fromStringList(args.mid(1))}, {"cwd", QDir::currentPath()}};
+    s.write(QJsonDocument(q).toJson(QJsonDocument::Compact) + '\n');
+    QElapsedTimer t;
+    t.start();
+    const bool wait = args.value(0) == QLatin1String("wait");
+    const qint64 most = wait ? qint64(1000 * (args.size() > 1 ? args[1].toDouble() : 600)) + 30000 : 300000;
+    while (!s.canReadLine() && t.elapsed() < most && s.state() == QLocalSocket::ConnectedState) s.waitForReadyRead(1000);
+    const QJsonObject a = QJsonDocument::fromJson(s.readLine()).object();
+    if (a.isEmpty()) { std::fprintf(stderr, "The window gave no answer.\n"); return 2; }
+    std::fputs(QJsonDocument(a).toJson().constData(), stdout);
+    return a["ok"].toBool() ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
+    if (app.arguments().size() < 2) {
+        std::printf("librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...   phases, cells, sizes, what to do (FWHM: instrument peak width, degrees 2theta)\n"
+                    "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
+                    "librexrd-cli --report --library --example                                 the calculated example\n"
+                    "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
+        return 1;
+    }
     int bad = 0;
     bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false;
     xrd::Options opt;
@@ -29,6 +62,7 @@ int main(int argc, char **argv) {
             if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e)), ++bad;
         } else scans << a[i];
     }
+    if (report) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
     for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
@@ -61,14 +95,14 @@ int main(int argc, char **argv) {
             for (const auto &k : pt.broad) std::printf("  broad %8.2f fwhm %.1f snr %.0f\n", k.tth, k.fwhm, k.snr);
             for (const auto &k : pt.peaks) {
                 const auto sz = xrd::scherrer(k, pt.l1, opt.instFwhm);
-                std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  size %.1f nm%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
-                            k.fitted ? "fit" : "---", sz.nm, sz.lowerLimit ? " (≥)" : "");
+                std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  Scherrer size %.1f nm%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
+                            k.fitted ? "fit" : "---", sz.nm, sz.lowerLimit ? " (lower limit: instrument peak width not given)" : "");
             }
         }
         const auto ms = xrd::matchPhases(pt, phases);
         for (const auto &m : ms) {
             const xrd::Phase &ph = phases[m.phase];
-            std::printf("  %-8s %-24s %-12s score %.2f  p %.1e  %s  shift %+.2f°", m.verdict == xrd::Match::Present ? "PRESENT" : m.verdict == xrd::Match::Possible ? "possible" : "absent",
+            std::printf("  %-8s %-24s %-12s score %.2f  chance %.1e  %s  shift %+.2f°", m.verdict == xrd::Match::Present ? "PRESENT" : m.verdict == xrd::Match::Possible ? "possible" : "absent",
                         qPrintable(ph.name), qPrintable(ph.system), m.score, m.chance, qPrintable(m.why), m.shift);
             if (m.verdict != xrd::Match::Absent) {
                 QSet<int> others;   // peaks another phase's lines fall on: not used for this cell (as in the report)
@@ -76,7 +110,7 @@ int main(int argc, char **argv) {
                     if (&o2 != &m && o2.verdict != xrd::Match::Absent && o2.twinOf.isEmpty())
                         for (int i = 0; i < o2.refl.size(); ++i) if (o2.peakOf.value(i, -1) >= 0 && o2.refl[i].intensity >= 2) others << o2.peakOf[i];
                 const auto f = xrd::refineCell(pt, m.cell, m, others);
-                if (f.ok) std::printf("  a %.5f(%.0f) b %.5f c %.5f  V %.2f  zero %+.3f  n %d rms %.4f°", f.a, 1e5 * f.sa, f.b, f.c, f.volume, f.zero, f.used, f.rms);
+                if (f.ok) std::printf("  a %.5f(%.0f) b %.5f c %.5f  V %.2f  zero shift %+.3f°  lines used %d  misfit rms %.4f° 2θ", f.a, 1e5 * f.sa, f.b, f.c, f.volume, f.zero, f.used, f.rms);
                 else std::printf("  cell: %s", qPrintable(f.why));
             }
             std::printf("\n");
@@ -89,10 +123,10 @@ int main(int argc, char **argv) {
         if (!phases.isEmpty()) {
             QStringList u;
             for (int k : xrd::unexplainedPeaks(pt, ms)) u << QString::number(pt.peaks[k].tth, 'f', 2);
-            if (!u.isEmpty()) std::printf("  unexplained peaks: %s\n", qPrintable(u.join(QStringLiteral(", "))));
+            if (!u.isEmpty()) std::printf("  peaks no phase explains (° 2θ): %s\n", qPrintable(u.join(QStringLiteral(", "))));
             QStringList x;
             for (int k : xrd::strongerThanPredicted(pt, ms)) x << QString::number(pt.peaks[k].tth, 'f', 2);
-            if (!x.isEmpty()) std::printf("  stronger than predicted: %s\n", qPrintable(x.join(QStringLiteral(", "))));
+            if (!x.isEmpty()) std::printf("  peaks stronger than their phase predicts (° 2θ): %s\n", qPrintable(x.join(QStringLiteral(", "))));
         }
     }
     return bad ? 1 : 0;

@@ -1,0 +1,132 @@
+// The window driven from outside: every control has a command, the commands do what the window does, and a picture of every page.
+// librexrd-windowtest LIBREXRD-CLI PICTURE-FOLDER      (offscreen; no network: the search is filled from here)
+#include "app/theme.h"
+#include "core/cod.h"
+#include "gui/coddialog.h"
+#include "gui/mainwindow.h"
+#include "gui/remote.h"
+
+#include <QtWidgets>
+#include <QJsonArray>
+#include <QLocalSocket>
+#include <cstdio>
+
+static int failed = 0;
+static void check(bool good, const QString &what) { std::printf("%s %s\n", good ? "ok  " : "FAIL", qPrintable(what)); failed += !good; }
+
+int main(int argc, char **argv) {
+    QTemporaryDir tmp;
+    qputenv("LIBREXRD_REMOTE", QByteArray("librexrd-test-") + QByteArray::number(QCoreApplication::applicationPid()));
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
+    QApplication app(argc, argv);
+    QApplication::setOrganizationName("LibreXRD"), QApplication::setApplicationName("LibreXRD-test");
+    Theme::apply(&app, "dark");
+    const QString cli = QFileInfo(app.arguments().value(1)).absoluteFilePath(), pictures = QFileInfo(app.arguments().value(2)).absoluteFilePath();
+    QDir().mkpath(pictures);
+    MainWindow w;
+    w.resize(1366, 768);
+    w.show();
+    Remote r(&w);
+    QString why;
+    check(r.listen(&why), "the window listens " + why);
+    const auto run = [&](const QString &cmd, const QStringList &a = {}) { return r.handle({{"cmd", cmd}, {"args", QJsonArray::fromStringList(a)}, {"cwd", tmp.path()}}); };
+    int code = 0;
+    const auto shell = [&](const QStringList &a) {   // the real command-line program
+        QProcess p;
+        p.setWorkingDirectory(tmp.path());
+        p.start(cli, QStringList{"--remote"} + a);
+        QElapsedTimer t;
+        t.start();
+        while (p.state() != QProcess::NotRunning && t.elapsed() < 60000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        code = p.exitCode();
+        if (const QByteArray e = p.readAllStandardError(); !e.isEmpty()) std::printf("  %s", e.constData());
+        return QJsonDocument::fromJson(p.readAllStandardOutput()).object();
+    };
+    const auto covered = [&](const QString &where) { const QStringList u = r.uncovered(); check(u.isEmpty(), where + ": every control has a command " + u.join("; ")); };
+    covered("window");
+    for (const auto &c : r.commands()) check(!c.help.isEmpty() && c.example.startsWith(c.name), "help and example: " + c.name);
+
+    check(!run("table")["ok"].toBool() && !run("report")["ok"].toBool(), "nothing open: refused");
+    check(run("example")["scans"].toArray().size() == 1, "example");
+    QFile xy(tmp.filePath("one.xy"));   // three synthetic peaks
+    if (xy.open(QIODevice::WriteOnly)) for (int i = 0; i < 3000; ++i) {
+        const double x = 20 + 0.02 * i;
+        double y = 100 + (i * 7919 % 13);
+        for (const double p : {38.5, 44.7, 65.1}) y += 4000 * std::exp(-std::pow((x - p) / 0.08, 2));
+        xy.write(QStringLiteral("%1 %2\n").arg(x, 0, 'f', 2).arg(y, 0, 'f', 0).toLatin1());
+    }
+    xy.close();
+    const QJsonObject o = shell({"add", "one.xy"});
+    check(code == 0 && o["busy"].toBool(), "add answers busy");
+    check(shell({"wait", "60"})["scans"].toArray().size() == 2 && code == 0, "wait answers when it is done");
+    shell({"page", "nowhere"});
+    check(code == 1, "refused: exit code 1");
+    check(run("scan", {"number", "1"})["scan_shown"].toInt() == 1, "scan");
+    for (const QString &theme : {QString("dark"), QString("light")}) {
+        run("theme", {theme}), QApplication::processEvents();
+        for (const char *page : {"Phases", "Peaks", "Cell and size", "Layer spacing", "Compare scans"}) {
+            check(run("page", {page})["ok"].toBool(), QString("page ") + page);
+            QApplication::processEvents();
+            const QJsonObject t = run("table");
+            check(!t["columns"].toArray().isEmpty() && !t["rows"].toArray().isEmpty(), "table");
+            for (const auto &m : t["meaning"].toObject()) if (m.toString().isEmpty()) check(false, QString("a column without a meaning: ") + page);
+            auto *table = w.findChild<QStackedWidget *>()->findChild<QTableWidget *>();
+            for (auto *x : w.findChildren<QTableWidget *>()) if (x->isVisible()) table = x;
+            check(run("picture", {QDir(pictures).filePath(theme + '-' + QString(page).section(' ', 0, 0) + ".png"), "--replace"})["ok"].toBool(), "picture");
+            check(table->horizontalScrollBar()->maximum() <= 2, QString("%1: the table fits its width (%2 px over)").arg(page).arg(table->horizontalScrollBar()->maximum()));
+        }
+    }
+    check(w.width() == 1366 && w.height() == 768, "the window keeps its size");
+    check(run("peak", {"38.5"})["ok"].toBool() || run("scan", {"number", "2"})["ok"].toBool(), "peak");
+    check(run("width", {"0.05"})["instrument_peak_width_deg_2theta"].toDouble() == 0.05 && !run("width", {"7"})["ok"].toBool(), "width");
+    check(run("references", {"off", "all"})["references_compared"].toInt() == 0, "references off");
+    check(run("answers")["result"].toString().contains("no references compared"), "said without references");
+    const int all = run("references", {"on", "all"})["references_compared"].toInt();
+    check(all > 40 && run("references", {"off", "1"})["references_compared"].toInt() == all - 1, "one reference off");
+    check(!run("references", {"remove", "1"})["ok"].toBool(), "a built-in reference is not removed");
+    QFile card(tmp.filePath("card.csv"));
+    if (card.open(QIODevice::WriteOnly)) card.write("d,I\n2.338,100\n2.024,47\n1.431,22\n");
+    card.close();
+    check(run("references", {"add", "card.csv"})["references_listed"].toInt() == all + 1, "references add");
+    check(run("references", {"remove", "1"})["references_listed"].toInt() == all, "references remove");
+    check(run("save", {"r.txt"})["ok"].toBool() && !run("save", {"r.txt"})["ok"].toBool() && run("save", {"r.txt", "--replace"})["ok"].toBool(), "save; replace is asked");
+    check(run("export", {"t.txt"})["ok"].toBool() && run("copy", {"report"})["ok"].toBool(), "export, copy");
+    check(run("zoom", {"30", "40"})["ok"].toBool() && run("zoom", {"30", "40", "0", "500"})["ok"].toBool() && run("zoom", {"reset"})["ok"].toBool() && !run("zoom", {"30"})["ok"].toBool(), "zoom");
+    check(run("points", {"on"})["ok"].toBool() && run("points", {"off"})["ok"].toBool() && run("details", {"on"})["ok"].toBool(), "points, details");
+    for (const char *t : {"instructions", "methods", "about"}) {
+        check(!run("help", {t})["text"].toString().isEmpty(), QString("help ") + t);
+        covered(QString("dialog ") + t);
+        check(!run("page", {"Peaks"})["ok"].toBool(), "a dialog is open: refused");
+        run("picture", {QDir(pictures).filePath(QString("dialog-") + t + ".png"), "--replace"});
+        check(run("close")["ok"].toBool(), "close");
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+    const QJsonObject q = run("search", {"hematite"});
+    check(!q["ok"].toBool() && q["choices"].toArray().size() == 1, "the search asks before it goes online");
+    check(!w.findChild<CodDialog *>(), "and has opened nothing");
+    CodDialog d(&w);
+    d.open();
+    covered("search dialog");
+    xrd::CodEntry e;
+    e.id = "1000000", e.formula = "Si", e.name = "Silicon", e.spaceGroup = "F d -3 m", e.a = e.b = e.c = 5.431, e.alpha = e.beta = e.gamma = 90;
+    d.showFound({e});
+    check(run("search", {"list"})["search"].toObject()["found"].toArray().size() == 1 && !run("search", {"add", "9"})["ok"].toBool(), "search list");
+    run("picture", {QDir(pictures).filePath("dialog-search.png"), "--replace"});
+    run("close");
+    QLocalSocket s;   // too long: answered once, then dropped
+    s.connectToServer(Remote::socketName());
+    QApplication::processEvents();
+    s.write(QByteArray(3 << 20, 'x')), s.write("\n");
+    QByteArray got;
+    for (QElapsedTimer t = [] { QElapsedTimer x; x.start(); return x; }(); t.elapsed() < 1500;) QApplication::processEvents(QEventLoop::AllEvents, 20), got += s.readAll();
+    check(got.count('\n') == 1 && got.contains("too long"), "a too long command is answered once");
+    s.abort();
+    check(run("clear")["scans"].toArray().isEmpty(), "clear");
+    qputenv("LIBREXRD_REMOTE", "librexrd-test-nobody");
+    shell({"state"});
+    check(code == 2, "no window: exit code 2");
+    std::printf("%d commands, %d failed\n", int(r.commands().size()), failed);
+    return failed ? 1 : 0;
+}

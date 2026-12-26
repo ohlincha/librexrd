@@ -38,6 +38,7 @@ signals:
 public:
     void resetView();
     bool zoomed() const { return m_view.has_value(); }
+    void showX(double x0, double x1);   // these x values, the height follows the data in view (spectra)
     void zoomTo(double x0, double x1, double y0, double y1);   // axis units as drawn (remote control)
     void setLabels(const QString &x, const QString &y);
     void setLog(bool x, bool y);

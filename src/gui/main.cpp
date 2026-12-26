@@ -1,6 +1,7 @@
 // LibreXRD: the window.  LibreXRD [FILE|FOLDER...];  LIBREXRD_SHOT=out.png[,SECONDS[,TAB]] saves a screenshot and quits
 #include "app/theme.h"
 #include "gui/mainwindow.h"
+#include "gui/remote.h"
 
 #include <QApplication>
 #include "app/plot.h"
@@ -24,6 +25,8 @@ int main(int argc, char **argv) {
     MainWindow w;
     w.resize(1536, 864);
     w.show();
+    Remote remote(&w);   // librexrd-cli --remote COMMAND
+    if (QString why; !remote.listen(&why)) qInfo("%s", qPrintable(why));
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXRD_EXAMPLE")) w.openExample();
     if (qEnvironmentVariableIsSet("LIBREXRD_MODE"))

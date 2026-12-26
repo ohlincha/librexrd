@@ -12,6 +12,7 @@ class QPushButton;
 class QStackedWidget;
 class QTableWidget;
 class QTextBrowser;
+class CodDialog;
 class QTabBar;
 class QAction;
 
@@ -22,12 +23,16 @@ public:
     void openFiles(const QStringList &paths, bool add = false);   // replaces what is open unless add (Add scans to compare)
     void openExample();
 
+signals:
+    void analysed();   // an analysis is done
+
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
     void dropEvent(QDropEvent *e) override;
     void changeEvent(QEvent *e) override;   // a new theme: rebuild the plot and tables in its colours
 
 private:
+    friend class Remote;   // drives the window from outside (src/gui/remote.h)
     QTabBar *scanTabs_ = nullptr;
     QString plotted_;   // the scan on the plot (its zoom is kept while it stays)
     int selectAfter_ = -1;   // the scan to show after opening (the first new one)
@@ -46,8 +51,15 @@ private:
     void refreshRefList();
     QVector<xrd::Phase> referencesInUse() const;
     void saveReport();
+    bool saveReportTo(const QString &file, QString *why);
+    QString report() const;    // of all open scans, with what holds for all of them
+    void useReferences(const QList<int> &rows, bool on);   // ticks in the list, then one analysis
+    CodDialog *openSearch();   // the search window; what it fetched becomes a reference when it closes
     void about();
     void help(bool methods);
+    QTextBrowser *helpText_ = nullptr;
+    bool busy_ = false;        // an analysis runs
+    int busyAt_ = 0;           // the scan it is at (from 1)
 
     QListWidget *modes_ = nullptr, *refList_ = nullptr;
     QStackedWidget *stack_ = nullptr;
