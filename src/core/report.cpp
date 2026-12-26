@@ -546,7 +546,7 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             for (const Amounts::Reason &x : q.reasons) t += QStringLiteral("    %1 %2\n").arg(x.what, x.todo);
             if (q.shown()) {
                 t += QStringLiteral("    %1\n").arg(q.statement());
-                for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%, %4 mol%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt), pm(a.mol, a.sMol));
+                for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%%5, %4 mol%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt), pm(a.mol, a.sMol), a.mark());
                 QStringList e, l;
                 for (const ElementAmount &a : q.elements) e << QStringLiteral("%1 %2").arg(a.element, pm(a.at, a.sAt));
                 if (!e.isEmpty()) t += QStringLiteral("    Elements in these phases, at.%: %1\n").arg(e.join(QStringLiteral(", ")));

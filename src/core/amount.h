@@ -15,7 +15,9 @@ struct PhaseAmount {
     double scatter = NAN;        // relative scatter of observed / calculated intensity between them
     double absorption = NAN;     // linear absorption coefficient, 1/cm
     QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
-    bool orDiffers = false;      // and with one of them the amount or the elements would be others
+    bool orDiffers = false;      // and with one of them the amounts or the elements would be others
+    bool poor() const { return lines < 2 || scatter > 0.6; }   // the lines judge it badly: ± at least 40 % of the amount
+    QString mark() const;        // " (1 line)" and the like after the amount of such a phase, else empty
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
 struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range

@@ -146,7 +146,7 @@ QString amountsHtml(const xrd::Amounts &q) {   // how much of each phase and ele
         return QStringLiteral("<tr><td>%1</td><td align='right' style='padding-left:8px; white-space:nowrap'><b>%2</b></td><td align='right' style='padding-left:8px; white-space:nowrap'>%3</td></tr>").arg(name.toHtmlEscaped(), wt, mol);
     };
     h += QStringLiteral("<table width='100%' cellspacing='0' cellpadding='1'><tr><td><b>Phases present</b></td><td align='right'>wt%</td><td align='right'>mol%</td></tr>");
-    for (const auto &a : q.phases) h += cell(a.orElse.isEmpty() ? a.name : a.name + QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), xrd::Amounts::number(a.wt, a.sWt), xrd::Amounts::number(a.mol, a.sMol));
+    for (const auto &a : q.phases) h += cell(a.orElse.isEmpty() ? a.name : a.name + QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), xrd::Amounts::number(a.wt, a.sWt) + a.mark(), xrd::Amounts::number(a.mol, a.sMol));
     h += QStringLiteral("</table>");
     QStringList e;
     for (const auto &a : q.elements) e << QStringLiteral("<span style='white-space:nowrap'>%1&nbsp;<b>%2</b></span>").arg(a.element, xrd::Amounts::number(a.at, a.sAt).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")));
