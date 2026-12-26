@@ -9,6 +9,8 @@ struct PhaseAmount {
     int match = -1;              // index into the matches
     QString name, formula, cod;  // cod: the COD number, empty for another source
     double wt = NAN, sWt = NAN;  // % by weight of the crystalline phases found; 1 σ (NaN for the only phase found)
+    double mol = NAN, sMol = NAN;   // % of the formula units, as the structure file writes the formula (NaN when one phase has none)
+    double unitMass = NAN;       // g/mol of that formula unit
     int lines = 0;               // peaks that are mostly this phase's and strong enough to judge it by
     double scatter = NAN;        // relative scatter of observed / calculated intensity between them
     double absorption = NAN;     // linear absorption coefficient, 1/cm
@@ -33,6 +35,7 @@ struct Amounts {
     QString verdictText() const;
     QString statement() const;        // one sentence with the numbers: of what they are, what they leave out, when ± holds
     static QString number(double v, double s);           // "38.2 ± 2.9"
+    QString molCell(int match, QString *why) const;      // the same in mol%; empty for the phases not found
     QString cell(int match, QString *why) const;         // the table cell of one reference; why: what it means
     static QString basis();           // of what the percentages are
     static QString notSeen();         // what they leave out

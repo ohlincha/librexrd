@@ -825,6 +825,15 @@ void testAmounts() {
     check(!u.amounts.shown() && u.amounts.elements.isEmpty() && !std::isfinite(u.amounts.phases.value(0).wt), "no amounts when most of the intensity is unexplained", u.amounts.unexplained);
     const auto lines = builtInPhases();
     const Result ex = analyseScan(demoScan(), lines);   // the example, calculated from 80, 14 and 6 wt%
+    {   // mol% of the formula units Al2O3, SiO2, Si: 80/101.96 : 14/60.08 : 6/28.09
+        double sum = 0;
+        for (const auto &x : ex.amounts.phases) {
+            const double truth = x.unitMass > 90 ? 63.7 : x.unitMass > 50 ? 18.9 : 17.3;
+            sum += x.mol;
+            check(std::abs(x.mol - truth) < 2 * x.sMol && x.sMol > 0 && x.sMol < 6, "mol% of the example", x.mol, truth);
+        }
+        check(ex.amounts.phases.size() == 3 && std::abs(sum - 100) < 1e-6, "mol% add up to 100", sum, 100);
+    }
     check(ex.amounts.shown() && ex.amounts.phases.size() == 3, "example: three phases with amounts", ex.amounts.phases.size(), 3);
     for (const PhaseAmount &a : ex.amounts.phases) {
         const double w = a.name.startsWith(QString::fromUtf8("α-Al₂O₃")) ? 80 : a.name.startsWith(QString::fromUtf8("SiO₂")) ? 14 : 6;

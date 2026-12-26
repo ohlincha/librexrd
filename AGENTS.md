@@ -21,7 +21,7 @@ question, `choices`. Exit code: 0 done, 1 refused, 2 no window. The window opene
     librexrd-cli --remote picture window.png
 
 - "Peak intensity explained" is a share of peak areas, not an amount.
-- Amounts (wt% per phase, at.% per element, 1 σ) are in `state` under `amounts`, in `table` on the page Phases, and in
+- Amounts (wt% and mol% of formula units per phase, at.% per element, 1 σ) are in `state` under `amounts`, in `table` on the page Phases, and in
   `librexrd-cli --json SCAN`. They are of the crystalline phases found; amorphous material is not included. Read `verdict` and `reasons` first.
 - A size with ≥ is a lower limit. "Not found" does not exclude an amount below the detection limit.
 - The commands are listed once, in `src/gui/remote.cpp`. A new control needs its `commands` property; the test `window-remote` fails without it.

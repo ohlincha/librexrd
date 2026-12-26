@@ -142,6 +142,15 @@ QString Amounts::cell(int match, QString *why) const {
         }
     return {};
 }
+QString Amounts::molCell(int match, QString *why) const {
+    for (const PhaseAmount &a : phases) {
+        if (a.match != match || !shown()) continue;
+        if (!std::isfinite(a.mol)) { *why = QStringLiteral("Needs the formula of every phase found"); return QStringLiteral("–"); }
+        *why = QStringLiteral("% of the formula units; one unit is %1, %2 g/mol. ").arg(a.formula).arg(a.unitMass, 0, 'f', 2) + statement();
+        return number(a.mol, a.sMol);
+    }
+    return {};
+}
 QString Amounts::basis() { return QStringLiteral("% of the crystalline phases found, by weight; semi-quantitative, from peak areas and calculated intensities"); }
 QString Amounts::notSeen() { return QStringLiteral("Amorphous material and phases not identified are not included."); }
 
@@ -371,7 +380,17 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         for (double &v : e) v *= 100 / z;
         return e;
     };
+    Vec unit(n, 0);   // g/mol of a formula unit
+    bool everyFormula = true;
+    for (int i = 0; i < n; ++i) {
+        const auto f = formulaAtoms(ms[found[i]].cell.formula);
+        for (auto k = f.cbegin(); k != f.cend(); ++k) unit[i] += k.value() * dispersion(k.key(), 1.540598).mass;
+        everyFormula &= unit[i] > 0;
+    }
+    const auto moles = [&](const Vec &t) { double z = 0; Vec v = t; for (int i = 0; i < n; ++i) z += v[i] /= unit[i]; for (double &q : v) q *= 100 / z; return v; };
     const auto w0 = weights(s);
+    const auto m0 = everyFormula ? moles(s) : Vec(n, NAN);
+    QVector<Vec> dm;
     const auto e0 = everyElement ? atoms(s) : QMap<QString, double>();
     QVector<Vec> dw;
     QVector<QMap<QString, double>> de;
@@ -382,6 +401,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         Vec d(n);
         for (int i = 0; i < n; ++i) d[i] = (a[i] - b[i]) / (2 * std::log(1.01));
         dw << d;
+        if (everyFormula) {
+            const Vec p = moles(up), q = moles(down);
+            Vec g(n);
+            for (int i = 0; i < n; ++i) g[i] = (p[i] - q[i]) / (2 * std::log(1.01));
+            dm << g;
+        }
         if (!everyElement) continue;
         auto x = atoms(up);
         const auto y = atoms(down);
@@ -412,7 +437,9 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
 
     if (out.shown()) {
         for (int i = 0; i < n; ++i) {
-            out.phases[i].wt = w0[i];
+            out.phases[i].wt = w0[i], out.phases[i].mol = m0[i];
+            if (everyFormula) out.phases[i].unitMass = unit[i];
+            if (n > 1 && everyFormula) out.phases[i].sMol = error([&](int j) { return dm[j][i]; });
             if (n > 1) out.phases[i].sWt = error([&](int j) { return dw[j][i]; });
         }
         for (auto k = e0.cbegin(); k != e0.cend(); ++k) out.elements.push_back({k.key(), k.value(), n > 1 ? error([&](int j) { return de[j].value(k.key()); }) : NAN});

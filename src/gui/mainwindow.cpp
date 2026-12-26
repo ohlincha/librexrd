@@ -142,11 +142,11 @@ QString amountsHtml(const xrd::Amounts &q) {   // how much of each phase and ele
         h += QStringLiteral(" <b>·</b> %1<br><span style='color:#4493f8'>What to do:</span> %2").arg(q.reasons.first().what.toHtmlEscaped(), q.reasons.first().todo.toHtmlEscaped());
     h += QStringLiteral("</p>");
     if (!q.shown()) return h;
-    const auto cell = [](const QString &name, const QString &value) {
-        return QStringLiteral("<tr><td>%1</td><td align='right' style='padding-left:10px; white-space:nowrap'><b>%2</b></td></tr>").arg(name.toHtmlEscaped(), value);
+    const auto cell = [](const QString &name, const QString &wt, const QString &mol) {
+        return QStringLiteral("<tr><td>%1</td><td align='right' style='padding-left:8px; white-space:nowrap'><b>%2</b></td><td align='right' style='padding-left:8px; white-space:nowrap'>%3</td></tr>").arg(name.toHtmlEscaped(), wt, mol);
     };
-    h += QStringLiteral("<table width='100%' cellspacing='0' cellpadding='1'><tr><td><b>Phases present</b></td><td align='right'>wt%</td></tr>");
-    for (const auto &a : q.phases) h += cell(a.orElse.isEmpty() ? a.name : a.name + QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), xrd::Amounts::number(a.wt, a.sWt));
+    h += QStringLiteral("<table width='100%' cellspacing='0' cellpadding='1'><tr><td><b>Phases present</b></td><td align='right'>wt%</td><td align='right'>mol%</td></tr>");
+    for (const auto &a : q.phases) h += cell(a.orElse.isEmpty() ? a.name : a.name + QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), xrd::Amounts::number(a.wt, a.sWt), xrd::Amounts::number(a.mol, a.sMol));
     h += QStringLiteral("</table>");
     QStringList e;
     for (const auto &a : q.elements) e << QStringLiteral("<span style='white-space:nowrap'>%1&nbsp;<b>%2</b></span>").arg(a.element, xrd::Amounts::number(a.at, a.sAt).replace(QLatin1Char(' '), QStringLiteral("&nbsp;")));
@@ -231,16 +231,17 @@ MainWindow::MainWindow() {
     plot_->setLabels(QStringLiteral("2θ (°)"), QStringLiteral("Intensity (counts, as in the file)"));
     plot_->setPlaceholder(QStringLiteral("Open diffraction scans (.brml, .raw, .xrdml, .xy) or Help ▸ Open example scan."));
     stack_ = new QStackedWidget(centre);
-    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Amount (wt%)"), QStringLiteral("Lines found on peaks"), QStringLiteral("Evidence"), QStringLiteral("Line shift (° 2θ)"), QStringLiteral("Source")}, stack_);
+    phases_ = table({QStringLiteral("Phase"), QStringLiteral("Verdict"), QStringLiteral("Amount (wt%)"), QStringLiteral("Amount (mol%)"), QStringLiteral("Lines found on peaks"), QStringLiteral("Evidence"), QStringLiteral("Line shift (° 2θ)"), QStringLiteral("Source")}, stack_);
     const auto tips = [](QTableWidget *t, const QStringList &l) { for (int j = 0; j < l.size(); ++j) t->horizontalHeaderItem(j)->setToolTip(l[j]); };
     tips(phases_, {QStringLiteral("The reference compared with the scan"),
                    QStringLiteral("Present: found. Possible: not confirmed. Not decidable: a phase found has the same lines. Not found: no better than chance; an amount below the detection limit is still possible."),
                    QStringLiteral("% by weight of the crystalline phases found, ± 1 σ. With <: not found, and more than this would have been seen. Not decidable: no upper limit"),
+                   QStringLiteral("% of the formula units of the crystalline phases found, ± 1 σ. The formula unit is that of the structure file, e.g. Al2O3"),
                    QStringLiteral("Lines of the reference that fall on a measured peak, of its lines in the range of the scan"), QString(),
                    QStringLiteral("Measured minus reference 2θ, one value for all lines of the phase (sample height, zero error or a different cell)"),
                    QStringLiteral("Where the reference comes from")});
-    phases_->setProperty("narrowHides", 6);   // Source: also in the tooltip of the phase
-    phases_->horizontalHeaderItem(4)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
+    phases_->setProperty("narrowHides", 7);   // Source: also in the tooltip of the phase
+    phases_->horizontalHeaderItem(5)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
                                                                 "None: no support. Lines shared: its lines are those of a phase already found. Hover a cell for the numbers."));
     peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)")}, stack_);
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Refined cell (Å, °)"), QStringLiteral("Cell volume (Å³)"),
@@ -269,8 +270,8 @@ MainWindow::MainWindow() {
     compare_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     compare_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
     compare_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    phases_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Interactive);   // names whole; a long source is read on hover
-    phases_->setColumnWidth(5, 130);
+    phases_->horizontalHeader()->setSectionResizeMode(7, QHeaderView::Interactive);   // names whole; a long source is read on hover
+    phases_->setColumnWidth(7, 128);
     for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
@@ -789,7 +790,7 @@ void MainWindow::showMode() {
 
 void MainWindow::fillPhases(const xrd::Result &r) {
     phases_->setRowCount(r.matches.size());
-    phases_->horizontalHeaderItem(2)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    for (int c : {2, 3}) phases_->horizontalHeaderItem(c)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     const QColor muted = Theme::current().muted;
     for (int i = 0; i < r.matches.size(); ++i) {
         const auto &m = r.matches[i];
@@ -808,14 +809,16 @@ void MainWindow::fillPhases(const xrd::Result &r) {
         QString tip = QStringLiteral("Lines on peaks: %1 of %2 (%3, allowing for the %4 references tried). Intensities: %5 of %6 lines agree.")
                           .arg(m.found).arg(m.lines).arg(odds).arg(r.matches.size()).arg(m.consistent).arg(m.peaksHit);
         if (!m.twinOf.isEmpty()) tip += QStringLiteral(" Its lines are those of %1, which explains them: it can be neither shown nor ruled out.").arg(m.twinOf);
-        QString why;
-        const QString amount = r.amounts.cell(i, &why);
-        setRow(phases_, i, {m.cell.name, verdict, amount, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
+        QString why, whyMol;
+        const QString amount = r.amounts.cell(i, &why), mol = r.amounts.molCell(i, &whyMol);
+        setRow(phases_, i, {m.cell.name, verdict, amount, mol, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
                             evidence, QString::asprintf("%+.2f", m.shift), m.cell.source},
                m.verdict == xrd::Match::Present ? QColor() : muted);
         phases_->item(i, 0)->setToolTip(m.why + QStringLiteral("\nSource: ") + m.cell.source);
         phases_->item(i, 1)->setToolTip(m.why);
-        phases_->item(i, 4)->setToolTip(tip);
+        phases_->item(i, 5)->setToolTip(tip);
+        phases_->item(i, 3)->setToolTip(whyMol);
+        phases_->item(i, 3)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         phases_->item(i, 2)->setToolTip(why);
         phases_->item(i, 2)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     }

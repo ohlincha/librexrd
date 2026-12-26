@@ -2,7 +2,7 @@
 
 ## 0.2.0 (26 December 2026)
 
-- **Amounts:** weight % of each phase found and atomic % of each element, with ±, a verdict and what to do. On the Phases page, in the
+- **Amounts:** weight % and mol% (formula units) of each phase found and atomic % of each element, with ±, a verdict and what to do. On the Phases page, in the
   Summary, the report, `--json` and `--remote`. Of the crystalline phases found: amorphous material is not included.
 - Phases not found: an upper limit in wt%, where the scan allows one.
 - The example scan is calculated from corundum 80, quartz 14 and silicon 6 wt%.

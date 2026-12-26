@@ -483,7 +483,7 @@ QJsonObject amountsObject(const Result &r) {
     const auto num = [](double v) { return std::isfinite(v) ? QJsonValue(std::round(v * 100) / 100) : QJsonValue(QJsonValue::Null); };
     QJsonArray ph, el, lim, why;
     for (const PhaseAmount &a : q.phases)
-        ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"lines_used", a.lines},
+        ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"mol_percent", num(a.mol)}, {"mol_percent_sigma", num(a.sMol)}, {"formula_unit_g_per_mol", num(a.unitMass)}, {"lines_used", a.lines},
                           {"line_scatter_percent", num(100 * a.scatter)}, {"absorption_per_cm", num(a.absorption)}, {"or_phase", QJsonArray::fromStringList(a.orElse)}};
     for (const ElementAmount &a : q.elements) el << QJsonObject{{"element", a.element}, {"at_percent", num(a.at)}, {"at_percent_sigma", num(a.sAt)}};
     for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"possible", a.possible}};
@@ -546,7 +546,7 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             for (const Amounts::Reason &x : q.reasons) t += QStringLiteral("    %1 %2\n").arg(x.what, x.todo);
             if (q.shown()) {
                 t += QStringLiteral("    %1\n").arg(q.statement());
-                for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt));
+                for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%, %4 mol%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt), pm(a.mol, a.sMol));
                 QStringList e, l;
                 for (const ElementAmount &a : q.elements) e << QStringLiteral("%1 %2").arg(a.element, pm(a.at, a.sAt));
                 if (!e.isEmpty()) t += QStringLiteral("    Elements in these phases, at.%: %1\n").arg(e.join(QStringLiteral(", ")));
