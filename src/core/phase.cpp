@@ -1222,7 +1222,8 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
         {   // the lines are not those of any of them: another phase of this kind, judged as before
             const int o = group[best == group[0] ? 1 : 0];
             const Fits f = howWell(pt, first, phases[out[best].phase], phases[out[o].phase], clear, clearRef, foreign, mixed);
-            if (f.ok && f.own > 4 * f.used + 20) continue;
+            if (f.ok && f.used < 3 && peaks.size() > 2 * f.used) continue;   // most lines lie under other phases': two do not show whether one phase or two gave them
+            if (f.ok && (f.own > 4 * f.used + 20 || f.own - f.cell * f.cell > 2 * f.used + 10)) continue;   // scattered about any cell: more than one phase
         }
         QVector<int> open;
         for (int j : group) if (j != best && better(best, j) <= kSure) open << j;

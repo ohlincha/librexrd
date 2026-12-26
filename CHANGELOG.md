@@ -6,7 +6,11 @@
   NiO and LaB₆. The cell, the zero error, the displacement and the intensities now decide together. In 480 calculated scans of the three (lines moved by up to 0.23°)
   21 had a wrong name before, none now; with up to 0.35° and uneven intensities 68 before, none now.
 - Where the scan cannot tell, both names are given ("Au or Ag", "Check first").
-- **Refined cells** allow for the displacement: the typical error in these scans fell from 0.03 % to 0.01 %, and the ± now includes it (it was much too small).
+- The same beside one or two other phases: lines that another phase moves or widens are left out of this comparison. Where most lines are hidden, or the lines are too
+  scattered for one phase, both phases are kept as before.
+- **Refined cells** allow for the displacement: the typical error in these scans fell from 0.03 % to 0.01 %.
+- **The ± of a cell** now counts a displacement that cannot be seen or fitted, a zero error up to 0.15° and a small number of lines. In 800 calculated scans (cubic,
+  tetragonal and hexagonal, to 62°, 90° or 130°) 97 % of the cells were within 2 σ. It is often larger than before, and right: the earlier one was much too small.
 - **Look again at earlier results** where one of these was named and the lines had an offset above about 0.1°, and at cells refined from such scans.
 
 ## 0.2.1 (26 December 2026)
