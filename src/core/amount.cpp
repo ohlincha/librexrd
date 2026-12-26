@@ -344,7 +344,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
 
     // per phase: the lines that judge it, and their scatter
     double extra = 0;
-    Vec judged(n, 0);
+    Vec judged(n, 0), alone(n, 0);   // alone: the scale its own line gives
     for (int g = 0; g < seen; ++g) {
         double m = 0;
         for (int i = 0; i < n; ++i) m += rows[g].c[i] * s[i];
@@ -355,7 +355,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
             const double ratio = std::clamp((rows[g].obs - (m - mine)) / mine, 0.1, 10.0);
             PhaseAmount &a = out.phases[i];
             a.scatter = (std::isfinite(a.scatter) ? a.scatter : 0) + mine * std::pow(std::log(ratio), 2), ++a.lines;   // the strong lines, which set the amount, count most
-            judged[i] += mine;
+            judged[i] += mine, alone[i] = s[i] * (rows[g].obs - (m - mine)) / mine;
         }
     }
     out.unexplained = extra / total;
@@ -364,6 +364,15 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         a.scatter = a.lines > 1 ? std::sqrt(a.scatter / judged[i] * a.lines / (a.lines - 1)) : NAN;
     }
 
+    const auto beside = [&](int i, double scale) {   // the fit of the others when phase i has this scale
+        QVector<Row> rest = rows;
+        for (Row &r : rest) { if (!r.limit) r.obs = std::max(0.0, r.obs - scale * r.c[i]); r.c[i] = 0; }
+        Vec q = fit(rest, s, -1, nullptr, nullptr);
+        q[i] = scale;
+        return q;
+    };
+    for (int i = 0; i < n; ++i)   // one line: its amount is what that line says, not what the lines under others' leave
+        if (n > 1 && out.phases[i].lines == 1 && alone[i] > 0) s = beside(i, alone[i]);
     Vec w(n);
     double sum = 0;
     for (double v : s) sum += v;
@@ -397,10 +406,8 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
             std::sort(v.begin(), v.end());
             if (!v.isEmpty()) {
                 const double room = v[v.size() / 2];   // the median: a weak peak beside its place would make it too small
-                QVector<Row> rest = rows;   // and the others get what is left
-                for (Row &r : rest) { if (!r.limit) r.obs = std::max(0.0, r.obs - room * r.c[i]); r.c[i] = 0; }
-                const Vec q = fit(rest, s, -1, nullptr, nullptr);
-                double others = 0;
+                double others = 0;   // and the others get what is left
+                const Vec q = beside(i, room);
                 for (int j = 0; j < n; ++j) others += j == i ? 0 : q[j];
                 e = std::max(e, (room / (others + room) - w[i]) / 2);
             }
