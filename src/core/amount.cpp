@@ -12,6 +12,8 @@ namespace xrd {
 namespace {
 constexpr double kStructure = 0.12;   // relative error of one line: structure model, texture, particle statistics
 constexpr double kPhase = 0.08;       // relative error of a phase's scale that no scan can show (calculated I/Ic of standards against published ones)
+constexpr double kUnexplained = 0.10; // above this the numbers of the phases found are not covered by the study: below it the stated uncertainty holds (500 synthetic mixtures)
+constexpr double kGrain = 2e-4;       // cm: the uncertainty covers microabsorption for grains up to 2 µm
 
 double density(const Phase &p) { return cellContent(p).mass / p.volume() * 1.66053907; }   // g/cm³
 
@@ -192,6 +194,20 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         }
         for (int j = 0; j < ms.size(); ++j) {   // another reference whose lines lie on these, and these on its
             if (j == i || (ms[j].verdict == Match::Present && ms[j].twinOf.isEmpty())) continue;
+            // a scan has one offset: a clear other phase shows it, and a phase that needs another one by 0.1° or more is out
+            const auto clear = std::find_if(ms.cbegin(), ms.cend(), [&](const Match &o) { return &o != &ms[i] && &o != &ms[j] && o.verdict == Match::Present && o.twinOf.isEmpty() && o.found >= 6 && o.chance < 1e-5; });
+            if (clear != ms.cend() && std::abs(ms[j].shift - clear->shift) > std::abs(ms[i].shift - clear->shift) + 0.1) continue;
+            const auto misfit = [&](const Match &m) {   // how far the peak areas are from the calculated intensities (ln, weighted)
+                QMap<int, double> calc;
+                for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity;
+                double w = 0, wx = 0, wxx = 0;
+                for (auto k = calc.cbegin(); k != calc.cend(); ++k) {
+                    const double x = std::log(std::max(1e-9, pt.peaks[k.key()].area / std::max(1e-9, k.value())));
+                    w += k.value(), wx += k.value() * x, wxx += k.value() * x * x;
+                }
+                return calc.size() < 3 ? NAN : std::sqrt(std::max(0.0, wxx / w - wx * wx / w / w));
+            };
+            if (const double mine = misfit(ms[i]), other = misfit(ms[j]); mine < 0.2 && other > 0.25 && other > 2 * mine) continue;   // the intensities decide
             const auto share = [&](const Match &x, const Match &y) {
                 double all = 0, in = 0;
                 for (const Reflection &r : x.refl) {
@@ -201,7 +217,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 }
                 return all > 0 ? in / all : 0;
             };
-            if ((ms[j].verdict != Match::Absent || !ms[j].twinOf.isEmpty()) && share(ms[i], ms[j]) > 0.9 && share(ms[j], ms[i]) > 0.9) a.orElse << ms[j].cell.name;
+            if ((ms[j].verdict != Match::Absent || !ms[j].twinOf.isEmpty()) && share(ms[i], ms[j]) > 0.9 && share(ms[j], ms[i]) > 0.9) {
+                a.orElse << ms[j].cell.name;
+                const CellContent o = cellContent(ms[j].cell);   // the same elements and the same strength: the same answer either way
+                const double q = std::abs(std::log(strongest(linesOf(ms[j])) / strongest(linesOf(ms[i]))));
+                if (!o.known || !cc.known || o.atoms.keys() != cc.atoms.keys() || !(q < 2 * kPhase)) a.orDiffers = true;
+            }
         }
         out.phases << a;
     }
@@ -288,7 +309,19 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         }
     for (int i = 0; i < n; ++i) tc += cov[i][i], tj += jack[i][i];
     if (tj > tc) cov = jack;
-    for (int i = 0; i < n; ++i) cov[i][i] += kPhase * kPhase + std::pow(std::min(0.2, 0.01 / std::max(1e-6, w[i] * (1 - w[i]))), 2);   // about 1 wt% at least; 20 % of a small amount
+    for (int i = 0; i < n; ++i) cov[i][i] += kPhase * kPhase + std::pow(std::min(0.2, 0.01 / std::max(1e-6, w[i] * (1 - w[i]))), 2)   // about 1 wt% at least; 20 % of a small amount
+                   + std::pow(0.7 * std::max(0.0, std::isfinite(out.phases[i].scatter) ? out.phases[i].scatter - 0.15 : 0.0), 2)   // texture moves all lines in range together
+                   + out.unexplained * out.unexplained;   // a line of another phase under this one's
+
+    double mean = 0, rho = 0, worst = 0;   // absorption of the solid mixture
+    for (int i = 0; i < n; ++i) mean += w[i] * out.phases[i].absorption / density(ms[found[i]].cell), rho += w[i] / density(ms[found[i]].cell);
+    mean /= rho;
+    if (n > 1 && std::isfinite(mean)) {
+        Vec off(n);
+        for (int i = 0; i < n; ++i) off[i] = (out.phases[i].absorption - mean) * kGrain, worst = std::max(worst, std::abs(off[i]) / kGrain);
+        for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) cov[i][j] += off[i] * off[j];   // all in one direction: strong absorbers low
+        if (worst * kGrain > 0.05) out.grain = 2;
+    }
 
     // wt% and at.% as functions of ln S; errors by the derivatives, so the sums of 100 % are kept
     QVector<CellContent> cc;
@@ -327,26 +360,17 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
 
     // what speaks against a number
     if (out.unexplained > 0.2) stop(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Identify the other phases first."));
-    else if (out.unexplained > 0.05) check(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Look for another phase."));
+    else if (out.unexplained > kUnexplained) check(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Look for another phase."));
     for (const PhaseAmount &a : out.phases) {
         if (n < 2) break;
         if (a.lines < 2) stop(QStringLiteral("%1: only %2 usable line.").arg(a.name, a.lines ? QStringLiteral("one") : QStringLiteral("no")).replace(QLatin1String("only no"), QLatin1String("no")), QStringLiteral("Measure a wider range, or count longer."));
         else if (a.scatter > 0.6) stop(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
-        else if (a.scatter > 0.3) check(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
-        else if (a.lines == 2) check(QStringLiteral("%1: only two usable lines.").arg(a.name), QStringLiteral("Measure a wider range."));
-        if (!a.orElse.isEmpty()) check(QStringLiteral("%1 or %2: nearly the same lines.").arg(a.name, a.orElse.join(QStringLiteral(" or "))), QStringLiteral("Tell them apart by another method; the amount is calculated for %1.").arg(a.name));
+        else if (a.scatter > 0.4 && w[int(&a - out.phases.constData())] > 0.1) check(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
+        else if (a.lines == 2 && a.scatter > 0.2) check(QStringLiteral("%1: only two usable lines.").arg(a.name), QStringLiteral("Measure a wider range."));
+        if (a.orDiffers) check(QStringLiteral("%1 or %2: nearly the same lines.").arg(a.name, a.orElse.join(QStringLiteral(" or "))), QStringLiteral("Tell them apart by another method; the amount is calculated for %1.").arg(a.name));
     }
-    if (n == 1) check(QStringLiteral("Only one phase found: 100 % by definition."), QStringLiteral("See the limits for other phases."));
-    double mean = 0, worst = 0;
-    for (int i = 0; i < n; ++i) mean += w[i] * out.phases[i].absorption / density(ms[found[i]].cell);
-    double rho = 0;
-    for (int i = 0; i < n; ++i) rho += w[i] / density(ms[found[i]].cell);
-    mean /= rho;   // the linear coefficient of the solid mixture
-    for (const PhaseAmount &a : out.phases) worst = std::max(worst, std::abs(a.absorption - mean));
-    if (n > 1 && worst * 5e-4 > 0.2) {   // grains of 5 µm: well into Brindley's "coarse" powders
-        out.grain = 0.1 / worst * 1e4;
-        check(QStringLiteral("The phases absorb X-rays very differently: the strong absorber is underestimated in coarse powder."), QStringLiteral("Grind below %1 µm.").arg(num1(out.grain)));
-    }
+    if (n > 1 && worst * kGrain > 0.3)   // even fine powder is off by more than 30 % of the amount
+        check(QStringLiteral("The phases absorb X-rays very differently: grains above 2 µm make the strong absorber come out too low."), QStringLiteral("Grind below 2 µm, or add a known amount and compare."));
     std::stable_sort(out.reasons.begin(), out.reasons.end(), [](const Amounts::Reason &a, const Amounts::Reason &b) { return a.stops > b.stops; });
     out.verdict = out.reasons.isEmpty() ? Amounts::Report : out.reasons.first().stops ? Amounts::None : Amounts::Check;
 
@@ -381,7 +405,33 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 }
                 for (auto g = onPeak.cbegin(); g != onPeak.cend(); ++g) most << (spare[g.key()] + limitAt(groups[g.key()].from)) / g.value();
                 std::sort(most.begin(), most.end());
-                const double least = most.isEmpty() || hidden > 0.6 * whole ? INFINITY : 1.5 * most[std::min(2, int(most.size()) - 1)], x = 100 * least / (sum + least);
+                double least = most.isEmpty() || hidden > 0.6 * whole ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
+                double others = sum;
+                if (std::isfinite(least)) {   // what a fit gives the phase when it may take its share from the others, plus 2 σ
+                    QVector<Row> with = rows;
+                    for (int k = 0; k < with.size(); ++k) with[k].c << (k < seen ? onPeak.value(k) : 0);
+                    for (const Reflection &r : v)
+                        if (r.intensity > 0.05 * top && r.tth >= lo + width && r.tth <= hi - width && groupAt(r.tth) < 0) {
+                            Row q{Vec(n + 1, 0), limitAt(r.tth), 0, true};
+                            q.count = 0.5 * q.obs, q.c[n] = r.intensity;
+                            with << q;
+                        }
+                    Vec t = s, x, e(n + 1, 0);
+                    t << least, e[n] = 1;
+                    Mat N(n + 1, Vec(n + 1, 0));
+                    double chi = 1;
+                    t = fit(with, t, -1, &N, &chi);
+                    for (int i = 0; i <= n; ++i) N[i][i] = N[i][i] * (1 + 1e-6) + 1e-9;
+                    if (t[n] > 0.05 * least) {
+                        const double sd = solve(N, e, &x) ? std::sqrt(std::max(0.0, x[n]) * std::max(1.0, chi) + kPhase * kPhase) : INFINITY;
+                        if (!(sd < 0.7)) least = INFINITY;
+                        else if (1.4 * t[n] * (1 + 2 * sd) > least) {
+                            least = 1.4 * t[n] * (1 + 2 * sd), others = 0;
+                            for (int i = 0; i < n; ++i) others += t[i];
+                        }
+                    }
+                }
+                const double x = std::isfinite(least) ? 100 * least / (others + least) : INFINITY;
                 out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), std::isfinite(least) && x < 50 ? x : NAN, m.verdict == Match::Possible});
                 if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
                     check(QStringLiteral("%1 is possible: %2.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown")), QStringLiteral("Count longer to decide."));

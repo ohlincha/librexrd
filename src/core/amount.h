@@ -13,6 +13,7 @@ struct PhaseAmount {
     double scatter = NAN;        // relative scatter of observed / calculated intensity between them
     double absorption = NAN;     // linear absorption coefficient, 1/cm
     QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
+    bool orDiffers = false;      // and with one of them the amount or the elements would be others
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
 struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
@@ -28,7 +29,7 @@ struct Amounts {
     double unexplained = NAN;         // share of the peak intensity the phases found do not account for
     QStringList weak;                 // light elements XRD sees badly in these phases (H, Li ... beside heavier ones)
     QStringList notes;                // what the numbers rest on
-    double grain = NAN;               // µm: grains must be smaller than this for a small microabsorption error; NaN: no concern
+    double grain = NAN;               // µm: the uncertainty holds for grains up to this size; NaN: it does not matter here
     QString verdictText() const;
     static QString basis();           // of what the percentages are
     static QString notSeen();         // what they leave out
