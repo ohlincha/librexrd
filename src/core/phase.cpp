@@ -2030,7 +2030,7 @@ static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, co
             double da = 0;
             for (int b = 0; b < np; ++b) da += M[a * 2 * np + np + b] * g[b], cov[a * np + b] = M[a * 2 * np + np + b];
             par[a] += da;
-            step = std::max(step, std::abs(da) / std::max(std::abs(par[a]), 1e-6));
+            step = std::max(step, std::abs(da) / std::max(std::abs(par[a]), a < basis.size() ? 1e-6 : 1.0));   // the zero error and the displacement: in degrees, 0 is a good answer
         }
         if (step < 1e-10 && (!displaced || it >= 12)) { converged = true; break; }
     }

@@ -722,7 +722,7 @@ void testCellFromFewLines() {   // one line more than cell terms, another cell t
             xrd::Match m;
             m.cell = p;
             for (const auto &r : lines) {
-                if (r.intensity < 5 || m.refl.size() > terms) continue;
+                if (r.intensity < 5 || m.refl.size() > terms || (!m.refl.isEmpty() && r.tth < m.refl.last().tth + 0.3)) continue;
                 for (const auto &q : moved)
                     if (q.h == r.h && q.k == r.k && q.l == r.l) {
                         xrd::Peak k;
