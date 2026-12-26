@@ -1,5 +1,14 @@
 # Changes
 
+## 0.2.2
+
+- **Displaced samples:** a pure Si, CaF₂ or CeO₂ sample that sat too high or too low could be named as another of the three, or as two of them; so could Al and LiF, or
+  NiO and LaB₆. The cell, the zero error, the displacement and the intensities now decide together. In 480 calculated scans of the three (lines moved by up to 0.23°)
+  21 had a wrong name before, none now; with up to 0.35° and uneven intensities 68 before, none now.
+- Where the scan cannot tell, both names are given ("Au or Ag", "Check first").
+- **Refined cells** allow for the displacement: the typical error in these scans fell from 0.03 % to 0.01 %, and the ± now includes it (it was much too small).
+- **Look again at earlier results** where one of these was named and the lines had an offset above about 0.1°, and at cells refined from such scans.
+
 ## 0.2.1 (26 December 2026)
 
 - **Minor phases beside a phase of many lines:** the wrong one was often named (quartz instead of graphite), in 0.2.0 and in earlier versions. They are now judged on

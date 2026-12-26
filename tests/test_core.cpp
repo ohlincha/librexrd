@@ -682,6 +682,40 @@ void testSiliconOrFluorite() {   // nearly the same cell: the offset of the othe
             }
 }
 
+void testDisplacedLookAlikes() {   // a sample above or below the axis moves its lines by s·cos θ, which looks like another cell
+    QVector<xrd::Phase> lib = xrd::builtInPhases();
+    const auto at = [&](const QString &n) { for (int i = 0; i < lib.size(); ++i) if (lib[i].name.startsWith(n)) return i; return -1; };
+    for (const auto &[n, a] : {std::pair<const char *, double>{"Au", 4.0786}, {"Ag", 4.0862}}) {   // the cells differ by 0.19 %
+        xrd::Phase q = lib[at("Al")];
+        q.name = q.formula = n, q.a = q.b = q.c = a;
+        for (auto &x : q.atoms) x.element = n;
+        lib << q;
+    }
+    const auto scan = [&](const QVector<int> &which, double s, double hi, unsigned seed) {
+        QVector<Refl> refl;
+        for (int i : which)
+            for (const auto &r : xrd::powderPattern(lib[i], 1.540598, 150, 15)) {
+                const double t = xrd::twoTheta(r.d, 1.540598);
+                if (std::isfinite(t)) refl << Refl{xrd::dSpacing(t + s * std::cos(t * M_PI / 360), 1.540598), r.intensity * 80};
+            }
+        return synthetic(refl, 60, 0.5, seed, 200, 0.02, 0.02, hi);
+    };
+    const auto present = [&](const xrd::Result &r) { QStringList l; for (const auto &m : r.matches) if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty()) l << lib[m.phase].name; l.sort(); return l; };
+    for (const char *n : {"Si", "CaF₂", "CeO₂", "Al", "LiF", "NiO", "LaB₆"})
+        for (double s : {-0.3, -0.2, 0.2, 0.3})
+            for (double hi : {80., 120.}) {
+                const int p = n == QByteArray("Al") ? at("Al") : at(QString::fromUtf8(n));
+                const xrd::Result r = xrd::analyseScan(scan({p}, s, hi, 11), lib);
+                check(present(r) == QStringList{lib[p].name} && r.matches.first().orElse.isEmpty(), qPrintable(QStringLiteral("displaced by %1° to %2°: %3 is named, alone").arg(s).arg(hi).arg(lib[p].name)));
+                if (p == at("Si")) check(r.cells.first().ok && std::abs(r.cells.first().a / lib[p].a - 1) < 0.0006, "the cell of a displaced sample", 1e4 * (r.cells.first().a / lib[p].a - 1), 0);
+            }
+    const xrd::Result gold = xrd::analyseScan(scan({at("Au")}, 0.2, 80, 3), lib);
+    check(present(gold).size() == 1 && gold.matches.first().orElse.size() == 1 && gold.amounts.verdict == xrd::Amounts::Check, "gold or silver: both names, check first");
+    check(std::any_of(gold.findings.cbegin(), gold.findings.cend(), [](const xrd::Finding &f) { return f.what.contains(QStringLiteral(" or A")) && f.what.contains(QStringLiteral("check first")); }), "and the finding says so");
+    const QStringList both = present(xrd::analyseScan(scan({at("Si"), at("CeO₂")}, 0.1, 120, 5), lib));
+    check(both.contains("Si") && both.contains(QStringLiteral("CeO₂")), "two look-alikes that are both there stay both");
+}
+
 void testMinorBesideClear() {   // a minor phase is judged on the peaks a clear phase leaves over, at the offset of the scan
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
     auto named = [&](const QString &n) -> const xrd::Phase & { for (const auto &p : lib) if (p.name.contains(n)) return p; return lib[0]; };
@@ -993,7 +1027,7 @@ int main(int argc, char **argv) {
     testSilicon();
     testAmounts();
     testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testMinorBesideClear(); testMinorRepairs();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testMinorBesideClear(); testMinorRepairs();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
