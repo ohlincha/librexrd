@@ -823,6 +823,23 @@ void testAmounts() {
     check(!r.amounts.limits.isEmpty() && r.amounts.limits[0].wt < 2, "limit of a phase that is not there (wt%)", r.amounts.limits.value(0).wt, 2);
     const Result u = analyseScan(mix({{al, 40}, {ru, 20}, {ce, 40}}), {al, ru});
     check(!u.amounts.shown() && u.amounts.elements.isEmpty() && !std::isfinite(u.amounts.phases.value(0).wt), "no amounts when most of the intensity is unexplained", u.amounts.unexplained);
+    const auto lines = builtInPhases();
+    const Result ex = analyseScan(demoScan(), lines);   // the example, calculated from 80, 14 and 6 wt%
+    check(ex.amounts.shown() && ex.amounts.phases.size() == 3, "example: three phases with amounts", ex.amounts.phases.size(), 3);
+    for (const PhaseAmount &a : ex.amounts.phases) {
+        const double w = a.name.startsWith(QString::fromUtf8("α-Al₂O₃")) ? 80 : a.name.startsWith(QString::fromUtf8("SiO₂")) ? 14 : 6;
+        check(std::abs(a.wt - w) <= a.sWt && a.sWt < 6, "example: wt% within its uncertainty", a.wt, w);
+        QString why;
+        check(ex.amounts.cell(a.match, &why) == Amounts::number(a.wt, a.sWt) && !why.isEmpty(), "example: the cell of the table");
+    }
+    for (const ElementAmount &e : ex.amounts.elements) {
+        const double w = e.element == "O" ? 58.3 : e.element == "Al" ? 32.5 : 9.2;
+        check(std::abs(e.at - w) <= e.sAt, "example: at.% within its uncertainty", e.at, w);
+    }
+    const Result one = analyseScan(mix({{al, 100}}), {al, ce});
+    check(one.amounts.phases.size() == 1 && std::abs(one.amounts.phases[0].wt - 100) < 1e-9 && one.amounts.statement().contains("only one"), "one phase: 100 % and why");
+    QString why;
+    check(u.amounts.cell(u.amounts.phases.value(0).match, &why).startsWith("no amount: ") && why.contains("not explained"), "no amount: the reason");
     const QJsonObject j = amountsObject(r);
     check(j["phases"].toArray().size() == 3 && j["not_seen"].toObject().contains("amorphous_wt_percent") && j["verdict"].isString(), "amounts for another program");
 }

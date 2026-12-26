@@ -16,12 +16,12 @@ struct PhaseAmount {
     bool orDiffers = false;      // and with one of them the amount or the elements would be others
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
-struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
+struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
 
 struct Amounts {
     enum Verdict { Report, Check, None } verdict = None;
     bool shown() const { return verdict != None; }
-    struct Reason { bool stops = false; QString what, todo; };
+    struct Reason { bool stops = false; QString what, todo, brief, phase; };   // brief: for a table cell; phase: the one it is about, empty for the scan
     QVector<Reason> reasons;          // why not "Can be reported", the most important first
     QVector<PhaseAmount> phases;      // the phases found (wt NaN when no amounts are given)
     QVector<ElementAmount> elements;  // empty when no amounts are given
@@ -31,6 +31,9 @@ struct Amounts {
     QStringList notes;                // what the numbers rest on
     double grain = NAN;               // µm: the uncertainty holds for grains up to this size; NaN: it does not matter here
     QString verdictText() const;
+    QString statement() const;        // one sentence with the numbers: of what they are, what they leave out, when ± holds
+    static QString number(double v, double s);           // "38.2 ± 2.9"
+    QString cell(int match, QString *why) const;         // the table cell of one reference; why: what it means
     static QString basis();           // of what the percentages are
     static QString notSeen();         // what they leave out
 };

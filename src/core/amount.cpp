@@ -105,15 +105,50 @@ QString num1(double v) { return v < 9.95 ? QString::number(v, 'f', 1) : QString:
 double corundumRatio(const Phase &p, double lambda) { return strongest(absolutePattern(p, lambda, 120)) / density(p) / corundumPerGram(lambda); }
 
 QString Amounts::verdictText() const {
-    return verdict == Report ? QStringLiteral("Can be reported, as semi-quantitative") : verdict == Check ? QStringLiteral("Check first") : QStringLiteral("Do not report");
+    if (verdict == None) return QStringLiteral("No amounts");
+    if (phases.size() == 1 && verdict == Report) return QStringLiteral("100 %, because only one phase was found");
+    return verdict == Report ? QStringLiteral("Can be reported, as semi-quantitative") : QStringLiteral("Check first");
+}
+QString Amounts::statement() const {
+    if (!shown()) return {};
+    if (phases.size() == 1) return QStringLiteral("100 % of the crystalline phases, because only one was found; amorphous material is not included.");
+    return QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
+}
+QString Amounts::number(double v, double s) {
+    if (!std::isfinite(v)) return QStringLiteral("–");
+    return QString::number(v, 'f', 1) + (std::isfinite(s) ? QStringLiteral(" ± ") + QString::number(std::max(0.1, s), 'f', 1) : QString());
+}
+QString Amounts::cell(int match, QString *why) const {
+    for (const PhaseAmount &a : phases) {
+        if (a.match != match) continue;
+        if (shown() && std::isfinite(a.wt)) {
+            *why = QStringLiteral("% by weight. ") + statement();
+            if (!a.orElse.isEmpty()) *why += QStringLiteral(" The amount is that of %1 or %2.").arg(a.name, a.orElse.join(QStringLiteral(" or ")));
+            return number(a.wt, a.sWt);
+        }
+        for (const Reason &x : reasons)
+            if (x.stops && (x.phase.isEmpty() || x.phase == a.name)) {
+                *why = x.what + QLatin1Char(' ') + x.todo;
+                return QStringLiteral("no amount: ") + x.brief;
+            }
+        *why = reasons.isEmpty() ? QString() : reasons.first().what + QLatin1Char(' ') + reasons.first().todo;
+        return QStringLiteral("no amount");
+    }
+    if (shown())
+        for (const PhaseLimit &a : limits) {
+            if (a.match != match) continue;
+            *why = std::isfinite(a.wt) ? QStringLiteral("Upper limit: more than this would have been seen, in % by weight") : QStringLiteral("Its lines lie under those of a phase found, or out of range: no upper limit");
+            return std::isfinite(a.wt) ? QStringLiteral("< ") + QString::number(a.wt, 'f', 1) : QStringLiteral("not decidable");
+        }
+    return {};
 }
 QString Amounts::basis() { return QStringLiteral("% of the crystalline phases found, by weight; semi-quantitative, from peak areas and calculated intensities"); }
 QString Amounts::notSeen() { return QStringLiteral("Amorphous material and phases not identified are not included."); }
 
 Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
     Amounts out;
-    const auto stop = [&](const QString &w, const QString &t) { out.reasons.push_back({true, w, t}); };
-    const auto check = [&](const QString &w, const QString &t) { out.reasons.push_back({false, w, t}); };
+    const auto stop = [&](const QString &w, const QString &t, const QString &brief, const QString &phase = QString()) { out.reasons.push_back({true, w, t, brief, phase}); };
+    const auto check = [&](const QString &w, const QString &t) { out.reasons.push_back({false, w, t, {}, {}}); };
     if (pt.scan.tth.size() < 20 || pt.bg.size() != pt.scan.tth.size()) return out;
     const double lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
 
@@ -173,7 +208,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
     for (int i = 0; i < ms.size(); ++i) if (ms[i].verdict == Match::Present && ms[i].twinOf.isEmpty()) found << i;
     const int n = int(found.size());
     if (!n) {
-        stop(QStringLiteral("No phase identified."), QStringLiteral("Add references for the phases you expect."));
+        stop(QStringLiteral("No phase identified."), QStringLiteral("Add references for the phases you expect."), QStringLiteral("no phase"));
         return out;
     }
     QVector<QVector<Reflection>> lines;
@@ -228,8 +263,8 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
     }
     if (!noScale.isEmpty()) {
         const bool tube = std::isfinite(dispersion(QStringLiteral("O"), pt.l1).f1);
-        if (tube) stop(QStringLiteral("No calculated intensities for %1.").arg(noScale.join(QStringLiteral(", "))), QStringLiteral("Use a CIF, or a card with I/Ic (Cu Kα)."));
-        else stop(QStringLiteral("Wavelength %1 Å: no absorption data.").arg(pt.l1, 0, 'f', 4), QStringLiteral("Use a scan with a Cr, Fe, Co, Cu, Mo or Ag tube."));
+        if (tube) stop(QStringLiteral("No calculated intensities for %1.").arg(noScale.join(QStringLiteral(", "))), QStringLiteral("Use a CIF, or a card with I/Ic (Cu Kα)."), QStringLiteral("no calculated intensities"));
+        else stop(QStringLiteral("Wavelength %1 Å: no absorption data.").arg(pt.l1, 0, 'f', 4), QStringLiteral("Use a scan with a Cr, Fe, Co, Cu, Mo or Ag tube."), QStringLiteral("wavelength"));
         return out;
     }
 
@@ -359,12 +394,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
     };
 
     // what speaks against a number
-    if (out.unexplained > 0.2) stop(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Identify the other phases first."));
+    if (out.unexplained > 0.2) stop(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Identify the other phases first."), QStringLiteral("%1 % unexplained").arg(100 * out.unexplained, 0, 'f', 0));
     else if (out.unexplained > kUnexplained) check(QStringLiteral("%1 % of the peak intensity is not explained.").arg(100 * out.unexplained, 0, 'f', 0), QStringLiteral("Look for another phase."));
     for (const PhaseAmount &a : out.phases) {
         if (n < 2) break;
-        if (a.lines < 2) stop(QStringLiteral("%1: only %2 usable line.").arg(a.name, a.lines ? QStringLiteral("one") : QStringLiteral("no")).replace(QLatin1String("only no"), QLatin1String("no")), QStringLiteral("Measure a wider range, or count longer."));
-        else if (a.scatter > 0.6) stop(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
+        if (a.lines < 2) stop(QStringLiteral("%1: only %2 usable line.").arg(a.name, a.lines ? QStringLiteral("one") : QStringLiteral("no")).replace(QLatin1String("only no"), QLatin1String("no")), QStringLiteral("Measure a wider range, or count longer."), a.lines ? QStringLiteral("1 line only") : QStringLiteral("no usable line"), a.name);
+        else if (a.scatter > 0.6) stop(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("line intensities"), a.name);
         else if (a.scatter > 0.4 && w[int(&a - out.phases.constData())] > 0.1) check(QStringLiteral("%1: line intensities differ from a powder's by %2 %.").arg(a.name).arg(100 * a.scatter, 0, 'f', 0), QStringLiteral("Grind finer, load without pressing, measure again."));
         else if (a.lines == 2 && a.scatter > 0.2) check(QStringLiteral("%1: only two usable lines.").arg(a.name), QStringLiteral("Measure a wider range."));
         if (a.orDiffers) check(QStringLiteral("%1 or %2: nearly the same lines.").arg(a.name, a.orElse.join(QStringLiteral(" or "))), QStringLiteral("Tell them apart by another method; the amount is calculated for %1.").arg(a.name));
@@ -432,7 +467,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                     }
                 }
                 const double x = std::isfinite(least) ? 100 * least / (others + least) : INFINITY;
-                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), std::isfinite(least) && x < 50 ? x : NAN, m.verdict == Match::Possible});
+                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), std::isfinite(least) && x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData())});
                 if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
                     check(QStringLiteral("%1 is possible: %2.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown")), QStringLiteral("Count longer to decide."));
                     out.verdict = Amounts::Check;
