@@ -275,7 +275,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 for (const Reflection &r : x.refl) {
                     if (r.intensity < 5) continue;
                     all += r.intensity;
-                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < 0.08; })) in += r.intensity;
+                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < 0.12; })) in += r.intensity;
                 }
                 return all > 0 ? in / all : 0;
             };
@@ -390,10 +390,20 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
         if (!out.phases[i].poor()) return 0.0;
         double e = kPoor * w[i];
         if (!out.phases[i].lines) {   // all its lines lie under others': the fit may give their intensity to either phase, so up to what its lines leave room for
-            double top = 0, room = INFINITY;
+            double top = 0;
+            Vec v;
             for (int g = 0; g < seen; ++g) top = std::max(top, rows[g].c[i]);
-            for (int g = 0; g < seen; ++g) if (rows[g].c[i] > 0.2 * top) room = std::min(room, rows[g].obs / rows[g].c[i]);
-            if (std::isfinite(room)) e = std::max(e, (room / (sum - s[i] + room) - w[i]) / 2);
+            for (int g = 0; g < seen; ++g) if (rows[g].c[i] > 0.2 * top) v << rows[g].obs / rows[g].c[i];
+            std::sort(v.begin(), v.end());
+            if (!v.isEmpty()) {
+                const double room = v[v.size() / 2];   // the median: a weak peak beside its place would make it too small
+                QVector<Row> rest = rows;   // and the others get what is left
+                for (Row &r : rest) { if (!r.limit) r.obs = std::max(0.0, r.obs - room * r.c[i]); r.c[i] = 0; }
+                const Vec q = fit(rest, s, -1, nullptr, nullptr);
+                double others = 0;
+                for (int j = 0; j < n; ++j) others += j == i ? 0 : q[j];
+                e = std::max(e, (room / (others + room) - w[i]) / 2);
+            }
         }
         return e / std::max(1e-6, w[i] * std::max(0.2, 1 - w[i]));
     };
@@ -548,7 +558,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                     for (int i = 0; i <= n; ++i) N[i][i] = N[i][i] * (1 + 1e-6) + 1e-9;
                     if (t[n] > 0.05 * least) {
                         const double sd = solve(N, e, &x) ? std::sqrt(std::max(0.0, x[n]) * std::max(1.0, chi) + kPhase * kPhase) : INFINITY;
-                        if (!(sd < 0.7)) least = INFINITY;
+                        if (!(sd < 0.7)) { if (clear.size() < 3) least = INFINITY; }   // the fit cannot tell; three places without a line can
                         else if (1.4 * t[n] * (1 + 2 * sd) > least) {
                             least = 1.4 * t[n] * (1 + 2 * sd), others = 0;
                             for (int i = 0; i < n; ++i) others += t[i];

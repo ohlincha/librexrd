@@ -814,7 +814,8 @@ void testAirSensitiveAndSameStructure() {
 void testAmounts() {
     using namespace xrd;
     QHash<QString, Phase> lib;
-    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "4104917", "9007432", "9009008", "2300449", "9003308"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "4104917", "9007432", "9009008", "2300449", "9003308", "1011172", "9009086", "9008460"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    for (const Phase &p : builtInPhases()) if (p.name.contains("magnetite")) lib["magnetite"] = p;
     const Phase &al = lib["9008081"], &si = lib["4104917"], &ru = lib["9007432"], &ce = lib["9009008"], &na = lib["9003308"];
     check(std::abs(corundumRatio(si, 1.540598) / 4.7 - 1) < 0.05, "I/Ic silicon (published 4.7)", corundumRatio(si, 1.540598), 4.7);
     check(std::abs(corundumRatio(ru, 1.540598) / 3.4 - 1) < 0.12, "I/Ic rutile (published 3.4)", corundumRatio(ru, 1.540598), 3.4);
@@ -877,6 +878,46 @@ void testAmounts() {
     check(one.amounts.phases.size() == 1 && std::abs(one.amounts.phases[0].wt - 100) < 1e-9 && one.amounts.statement().contains("only one"), "one phase: 100 % and why");
     QString why;
     check(u.amounts.cell(u.amounts.phases.value(0).match, &why).startsWith("no amount: ") && why.contains("not explained"), "no amount: the reason");
+    // a small phase with one usable line: its own ± is large and marked, the others keep their amounts
+    const auto of = [](const Result &x, const Phase &p) { for (const PhaseAmount &a : x.amounts.phases) if (a.name == p.name) return a; return PhaseAmount(); };
+    const Phase &qz = lib["1011172"], &an = lib["9009086"];
+    const Result few = analyseScan(mix({{qz, 98}, {ru, 2}}), {qz, ru});
+    const PhaseAmount f1 = of(few, ru);
+    check(few.amounts.verdict == Amounts::Report && f1.lines == 1, "one usable line: the amounts are still given", f1.lines, 1);
+    check(std::abs(f1.wt - 2) < 2 * f1.sWt && f1.sWt >= 0.39 * f1.wt, "one usable line: ± at least 40 % of the amount", f1.sWt, 0.4 * f1.wt);
+    check(few.amounts.cell(f1.match, &why).endsWith("(1 line)") && few.amounts.statement().contains("at least 40 %"), "one usable line: marked and explained");
+    const Result more = analyseScan(mix({{ce, 93}, {an, 7}}), {ce, an});
+    check(of(more, an).lines == 1 && more.amounts.verdict == Amounts::Check && more.amounts.reasons.value(0).what.contains("could be up to"), "one usable line, perhaps above 10 wt%: check first", of(more, an).wt, 7);
+    // look-alikes: also for a single phase, and with the same elements in other proportions
+    Phase ag = lib["9008460"], au = ag, mt = lib["magnetite"], mh = mt;
+    ag.name = ag.formula = "Ag", ag.a = ag.b = ag.c = 4.086, ag.source = "test", au.name = au.formula = "Au", au.a = au.b = au.c = 4.080, au.source = "test";
+    for (auto &x : ag.atoms) x.element = "Ag";
+    for (auto &x : au.atoms) x.element = "Au";
+    const Result twin = analyseScan(mix({{ag, 100}}), {ag, au});
+    check(twin.amounts.phases.size() == 1 && twin.amounts.verdict == Amounts::Check && twin.amounts.statement().contains(" or "), "one phase with a look-alike: A or B");
+    mh.name = "maghemite", mh.formula = "Fe2 O3", mh.source = "test";
+    for (auto &x : mh.atoms) if (x.element.startsWith("Fe")) x.occ *= 8.0 / 9;
+    const Result ox = analyseScan(mix({{mt, 100}}), {mt, mh});
+    check(ox.amounts.phases.size() == 1 && ox.amounts.phases[0].orDiffers && ox.amounts.verdict == Amounts::Check, "the same elements in other proportions: A or B");
+    // a card without atoms: the absorption is not known
+    Phase card = ru;
+    card.atoms.clear(), card.iic = 3.4, card.source = "card";
+    for (const Reflection &x : powderPattern(ru, 1.540598, 90)) card.sticks << x;
+    const Result cd = analyseScan(mix({{al, 60}, {ru, 40}}), {al, card});
+    bool said = false;
+    for (const auto &x : cd.amounts.reasons) said |= x.what.contains("absorption unknown");
+    check(cd.amounts.phases.size() == 2 && cd.amounts.shown() && said, "a card: absorption unknown is said", of(cd, card).wt, 40);
+    // a peak of no phase does not widen the ± by itself
+    const Scan clean = mix({{al, 70}, {ru, 30}});
+    Scan with = clean;
+    for (int i = 0; i < with.tth.size(); ++i) with.counts[i] += std::round(1500 * pseudoVoigt(with.tth[i], 32.0, 0.1, 0.5) / pseudoVoigt(32.0, 32.0, 0.1, 0.5));
+    const double s0 = of(analyseScan(clean, {al, ru}), ru).sWt, s1 = of(analyseScan(with, {al, ru}), ru).sWt;
+    check(s1 >= s0 - 0.3 && s1 < 1.5 * s0, "an unexplained peak leaves the ± about as it is", s1, s0);
+    // upper limit: two lines closer than a peak width are one peak
+    Phase split = an;
+    split.system = "orthorhombic", split.b = split.a * 1.0015, split.source = "test";
+    const auto below = [&](const Phase &p) { return analyseScan(clean, {al, ru, p}).amounts.limits.value(0).wt; };
+    check(std::abs(below(split) / below(an) - 1) < 0.25, "upper limit of a phase with split lines", below(split), below(an));
     const QJsonObject j = amountsObject(r);
     check(j["phases"].toArray().size() == 3 && j["not_seen"].toObject().contains("amorphous_wt_percent") && j["verdict"].isString(), "amounts for another program");
 }
