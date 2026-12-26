@@ -197,7 +197,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
                 for (const Reflection &r : x.refl) {
                     if (r.intensity < 5) continue;
                     all += r.intensity;
-                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < reach; })) in += r.intensity;
+                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < 0.08; })) in += r.intensity;
                 }
                 return all > 0 ? in / all : 0;
             };
@@ -245,6 +245,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
 
     // per phase: the lines that judge it, and their scatter
     double extra = 0;
+    Vec judged(n, 0);
     for (int g = 0; g < seen; ++g) {
         double m = 0;
         for (int i = 0; i < n; ++i) m += rows[g].c[i] * s[i];
@@ -254,11 +255,15 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
             if (mine < 0.7 * m || mine < limitAt((groups[g].from + groups[g].to) / 2)) continue;
             const double ratio = std::clamp((rows[g].obs - (m - mine)) / mine, 0.1, 10.0);
             PhaseAmount &a = out.phases[i];
-            a.scatter = (std::isfinite(a.scatter) ? a.scatter : 0) + std::pow(std::log(ratio), 2), ++a.lines;
+            a.scatter = (std::isfinite(a.scatter) ? a.scatter : 0) + mine * std::pow(std::log(ratio), 2), ++a.lines;   // the strong lines, which set the amount, count most
+            judged[i] += mine;
         }
     }
     out.unexplained = extra / total;
-    for (PhaseAmount &a : out.phases) a.scatter = a.lines > 1 ? std::sqrt(a.scatter / (a.lines - 1)) : NAN;
+    for (int i = 0; i < n; ++i) {
+        PhaseAmount &a = out.phases[i];
+        a.scatter = a.lines > 1 ? std::sqrt(a.scatter / judged[i] * a.lines / (a.lines - 1)) : NAN;
+    }
 
     Vec w(n);
     double sum = 0;
@@ -338,7 +343,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
     for (int i = 0; i < n; ++i) rho += w[i] / density(ms[found[i]].cell);
     mean /= rho;   // the linear coefficient of the solid mixture
     for (const PhaseAmount &a : out.phases) worst = std::max(worst, std::abs(a.absorption - mean));
-    if (n > 1 && worst * 5e-4 > 0.1) {   // grains of 5 µm: beyond Brindley's "medium" powders
+    if (n > 1 && worst * 5e-4 > 0.2) {   // grains of 5 µm: well into Brindley's "coarse" powders
         out.grain = 0.1 / worst * 1e4;
         check(QStringLiteral("The phases absorb X-rays very differently: the strong absorber is underestimated in coarse powder."), QStringLiteral("Grind below %1 µm.").arg(num1(out.grain)));
     }
@@ -351,16 +356,37 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
             if (n > 1) out.phases[i].sWt = error([&](int j) { return dw[j][i]; });
         }
         for (auto k = e0.cbegin(); k != e0.cend(); ++k) out.elements.push_back({k.key(), k.value(), n > 1 ? error([&](int j) { return de[j].value(k.key()); }) : NAN});
-        // the least of each reference not found that would have shown: at its strongest line clear of the peaks
+        // the most of each reference not found: what its lines leave room for beside the phases found. The third smallest
+        // over its lines, because a phase is recognised by several
+        Vec spare(seen, 0);
+        QVector<bool> under(seen, false);
+        for (int g = 0; g < seen; ++g) {
+            double m = 0;
+            for (int i = 0; i < n; ++i) m += rows[g].c[i] * s[i];
+            spare[g] = std::max(0.0, rows[g].obs - m) + 2 * kStructure * m, under[g] = m > 0.5 * rows[g].obs;
+        }
         for (int pass = 0; pass < 2; ++pass)
             for (const Match &m : ms) {
                 if ((m.verdict == Match::Present && m.twinOf.isEmpty()) || (m.verdict == Match::Possible) != (pass == 0)) continue;
-                double least = INFINITY;
                 const auto v = linesOf(m);
-                for (const Reflection &r : v)
-                    if (r.intensity > 0 && r.tth > lo + width && r.tth < hi - width && groupAt(r.tth) < 0) least = std::min(least, limitAt(r.tth) / r.intensity);
-                const double x = 100 * least / (sum + least);
+                const double top = strongest(v);
+                QMap<int, double> onPeak;
+                Vec most;
+                double hidden = 0, whole = 0;
+                for (const Reflection &r : v) {
+                    if (r.intensity < 0.05 * top || r.tth < lo + width || r.tth > hi - width) continue;
+                    whole += r.intensity;
+                    if (const int g = groupAt(r.tth); g >= 0) onPeak[g] += r.intensity, hidden += under[g] ? r.intensity : 0;
+                    else most << limitAt(r.tth) / r.intensity;
+                }
+                for (auto g = onPeak.cbegin(); g != onPeak.cend(); ++g) most << (spare[g.key()] + limitAt(groups[g.key()].from)) / g.value();
+                std::sort(most.begin(), most.end());
+                const double least = most.isEmpty() || hidden > 0.6 * whole ? INFINITY : 1.5 * most[std::min(2, int(most.size()) - 1)], x = 100 * least / (sum + least);
                 out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), std::isfinite(least) && x < 50 ? x : NAN, m.verdict == Match::Possible});
+                if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
+                    check(QStringLiteral("%1 is possible: %2.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown")), QStringLiteral("Count longer to decide."));
+                    out.verdict = Amounts::Check;
+                }
             }
     }
     // light atoms scatter as the square of their electrons: badly placed and badly counted beside heavy ones

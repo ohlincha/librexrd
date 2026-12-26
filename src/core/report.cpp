@@ -1,5 +1,8 @@
 #include "core/report.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+
 #include <QMap>
 #include <QSet>
 #include <algorithm>
@@ -475,11 +478,34 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     return r;
 }
 
+QJsonObject amountsObject(const Result &r) {
+    const Amounts &q = r.amounts;
+    const auto num = [](double v) { return std::isfinite(v) ? QJsonValue(std::round(v * 100) / 100) : QJsonValue(QJsonValue::Null); };
+    QJsonArray ph, el, lim, why;
+    for (const PhaseAmount &a : q.phases)
+        ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"lines_used", a.lines},
+                          {"line_scatter_percent", num(100 * a.scatter)}, {"absorption_per_cm", num(a.absorption)}, {"or_phase", QJsonArray::fromStringList(a.orElse)}};
+    for (const ElementAmount &a : q.elements) el << QJsonObject{{"element", a.element}, {"at_percent", num(a.at)}, {"at_percent_sigma", num(a.sAt)}};
+    for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"possible", a.possible}};
+    for (const Amounts::Reason &x : q.reasons) why << QJsonObject{{"text", x.what}, {"what_to_do", x.todo}, {"no_numbers", x.stops}};
+    return {{"scan", r.pt.scan.name}, {"basis", Amounts::basis()}, {"verdict", q.verdictText()}, {"reasons", why}, {"phases", ph}, {"elements", el},
+            {"not_seen", QJsonObject{{"amorphous_wt_percent", QJsonValue::Null}, {"amorphous_note", QStringLiteral("unknown: not measured; not included in the percentages")},
+                                     {"unexplained_peak_intensity_percent", num(100 * q.unexplained)}, {"phases_below_limit", lim},
+                                     {"weak_scatterers", QJsonArray::fromStringList(q.weak)}}},
+            {"assumptions", QJsonArray::fromStringList(q.notes)}};
+}
+
+QByteArray amountsJson(const QVector<Result> &results) {
+    QJsonArray a;
+    for (const Result &r : results) a << amountsObject(r);
+    return QJsonDocument(QJsonObject{{"program", "LibreXRD " LIBREXRD_VERSION}, {"content", "crystalline phase amounts"}, {"format", 1}, {"sigma", "1 standard deviation; null: not determined"}, {"scans", a}}).toJson();
+}
+
 QString reportHead(const Options &o) {
     const bool known = o.instFwhm > 0;
     return QStringLiteral("LibreXRD %1 · instrument peak width (FWHM) %2\n"
                           "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer constant K = 0.9. "
-                          "Peak intensity: areas of the Kα1 peaks, background left out. It is not an amount: no weight % is determined.\n")
+                          "Peak intensity: areas of the Kα1 peaks, background left out. It is not an amount; amounts are given apart, in wt%.\n")
         .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"));
 }
 
@@ -513,6 +539,21 @@ QString reportText(const QVector<Result> &results, const Options &o) {
         }
         for (const Basal &b : r.basal)
             t += QStringLiteral("  Layer spacing: d001 %1 ± %2 Å (standard error) from %3 orders 00l, %4\n").arg(f(b.d001, 3), f(b.sigma, 3)).arg(b.orders.size()).arg(b.rational ? QStringLiteral("one repeat distance (rational)") : QStringLiteral("no single repeat distance (not rational)"));
+        if (r.named) {
+            const Amounts &q = r.amounts;
+            const auto pm = [](double v, double s) { return f(v, 1) + (std::isfinite(s) ? QStringLiteral(" ± ") + f(s, 1) : QString()); };
+            t += QStringLiteral("  Amounts: %1\n").arg(q.verdictText());
+            for (const Amounts::Reason &x : q.reasons) t += QStringLiteral("    %1 %2\n").arg(x.what, x.todo);
+            if (q.shown()) {
+                t += QStringLiteral("    %1. ± is 1 σ. %2\n").arg(Amounts::basis(), Amounts::notSeen());
+                for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt));
+                QStringList e, l;
+                for (const ElementAmount &a : q.elements) e << QStringLiteral("%1 %2").arg(a.element, pm(a.at, a.sAt));
+                if (!e.isEmpty()) t += QStringLiteral("    Elements in these phases, at.%: %1\n").arg(e.join(QStringLiteral(", ")));
+                for (const PhaseLimit &a : q.limits) if (a.possible) l << (std::isfinite(a.wt) ? QStringLiteral("%1 below %2 wt%").arg(a.name, f(a.wt, 1)) : QStringLiteral("%1, amount unknown").arg(a.name));
+                if (!l.isEmpty()) t += QStringLiteral("    Not decided: %1\n").arg(l.join(QStringLiteral(", ")));
+            }
+        }
         for (const Finding &x : r.findings)
             t += QStringLiteral("  %1 %2: %3 What to do: %4\n").arg(x.level == Finding::Stop ? "Stop" : x.level == Finding::Warning ? "Warning" : "Note", x.place(), x.what, x.todo);
     }

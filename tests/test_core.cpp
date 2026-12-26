@@ -1,4 +1,5 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include <QJsonArray>
 #include "core/demo.h"
 #include "core/hall.h"
 #include "core/noise.h"
@@ -781,10 +782,56 @@ void testAirSensitiveAndSameStructure() {
     }
 }
 
+// amounts: calculated I/Ic against published values, and mixtures of known content
+void testAmounts() {
+    using namespace xrd;
+    QHash<QString, Phase> lib;
+    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "4104917", "9007432", "9009008", "2300449", "9003308"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    const Phase &al = lib["9008081"], &si = lib["4104917"], &ru = lib["9007432"], &ce = lib["9009008"], &na = lib["9003308"];
+    check(std::abs(corundumRatio(si, 1.540598) / 4.7 - 1) < 0.05, "I/Ic silicon (published 4.7)", corundumRatio(si, 1.540598), 4.7);
+    check(std::abs(corundumRatio(ru, 1.540598) / 3.4 - 1) < 0.12, "I/Ic rutile (published 3.4)", corundumRatio(ru, 1.540598), 3.4);
+    check(std::abs(corundumRatio(ce, 1.540598) / 14.1 - 1) < 0.12, "I/Ic ceria (published 14.1)", corundumRatio(ce, 1.540598), 14.1);
+    check(formulaAtoms("Ni(OH)2").value("H") == 2 && formulaAtoms(QString::fromUtf8("Al₂O₃")).value("O") == 3 && formulaAtoms("Al2 O3").value("Al") == 2 && formulaAtoms("sand").isEmpty(), "atoms in a formula");
+    const CellContent c = cellContent(al);
+    check(std::abs(c.atoms.value("Al") - 12) < 1e-9 && std::abs(c.atoms.value("O") - 18) < 1e-9, "atoms in the corundum cell", c.atoms.value("Al"), 12);
+    const auto mix = [](const QVector<QPair<Phase, double>> &parts) {   // by weight
+        std::mt19937 rng(7);
+        QVector<QPair<double, double>> v;
+        double top = 0;
+        for (const auto &[p, w] : parts)
+            for (const Reflection &r : absolutePattern(p, 1.540598, 86, 10)) v << qMakePair(r.tth, w * r.intensity * p.volume() / cellContent(p).mass), top = std::max(top, v.last().second);
+        Scan s;
+        s.name = "mixture", s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5;
+        for (double t = 20; t <= 80; t += 0.02) {
+            double y = 100;
+            for (const auto &[x, a] : v)
+                if (std::abs(x - t) < 3) y += 10000 * a / top * (pseudoVoigt(t, x, 0.1, 0.5) + 0.5 * pseudoVoigt(t, kAlpha2Position(x, 1.540598, 1.544426), 0.1, 0.5));
+            s.tth << t, s.counts << countsOf(y, rng);
+        }
+        return s;
+    };
+    const Result r = analyseScan(mix({{al, 60}, {ru, 30}, {na, 10}}), {al, ru, na, ce});
+    double sum = 0, at = 0;
+    check(r.amounts.shown() && r.amounts.phases.size() == 3, "three phases with amounts", r.amounts.phases.size(), 3);
+    for (const PhaseAmount &a : r.amounts.phases) {
+        const double w = a.name == al.name ? 60 : a.name == ru.name ? 30 : 10;
+        sum += a.wt;
+        check(std::abs(a.wt - w) < 2.5 && a.sWt > 0.5 && a.sWt < 5, "wt% of a known mixture", a.wt, w);
+    }
+    for (const ElementAmount &e : r.amounts.elements) at += e.at;
+    check(std::abs(sum - 100) < 1e-6 && std::abs(at - 100) < 1e-6, "wt% and at.% sum to 100", sum, at);
+    check(!r.amounts.limits.isEmpty() && r.amounts.limits[0].wt < 2, "limit of a phase that is not there (wt%)", r.amounts.limits.value(0).wt, 2);
+    const Result u = analyseScan(mix({{al, 40}, {ru, 20}, {ce, 40}}), {al, ru});
+    check(!u.amounts.shown() && u.amounts.elements.isEmpty() && !std::isfinite(u.amounts.phases.value(0).wt), "no amounts when most of the intensity is unexplained", u.amounts.unexplained);
+    const QJsonObject j = amountsObject(r);
+    check(j["phases"].toArray().size() == 3 && j["not_seen"].toObject().contains("amorphous_wt_percent") && j["verdict"].isString(), "amounts for another program");
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     testSilicon();
+    testAmounts();
     testAirSensitiveAndSameStructure();
     testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite();
     testNotIdentified();

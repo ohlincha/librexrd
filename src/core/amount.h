@@ -15,7 +15,7 @@ struct PhaseAmount {
     QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
-struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; };   // not found: less than wt %; NaN: hidden under other lines
+struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
 
 struct Amounts {
     enum Verdict { Report, Check, None } verdict = None;

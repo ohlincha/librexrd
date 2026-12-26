@@ -40,13 +40,15 @@ int main(int argc, char **argv) {
     if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
     if (app.arguments().size() < 2) {
         std::printf("librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...   phases, cells, sizes, what to do (FWHM: instrument peak width, degrees 2theta)\n"
+                    "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
         return 1;
     }
     int bad = 0;
-    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false;
+    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false;
+    QVector<xrd::Result> forJson;
     xrd::Options opt;
     QVector<xrd::Phase> phases;
     QStringList scans;
@@ -54,6 +56,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < a.size(); ++i) {
         if (a[i] == QLatin1String("--peaks")) peaks = true;
         else if (a[i] == QLatin1String("--report")) report = true;
+        else if (a[i] == QLatin1String("--json")) json = true;
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
         else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases();
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
@@ -62,7 +65,7 @@ int main(int argc, char **argv) {
             if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e)), ++bad;
         } else scans << a[i];
     }
-    if (report) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
+    if (report && !json) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
     for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
@@ -70,8 +73,12 @@ int main(int argc, char **argv) {
             s = xrd::demoScan();
             if (phases.isEmpty()) phases = xrd::builtInPhases();
         } else if (!xrd::readScan(p, &s, &e)) {
-            std::printf("%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
+            std::fprintf(json ? stderr : stdout, "%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
             ++bad;
+            continue;
+        }
+        if (json) {
+            forJson << xrd::analyseScan(s, phases, opt);
             continue;
         }
         if (report) {
@@ -129,5 +136,6 @@ int main(int argc, char **argv) {
             if (!x.isEmpty()) std::printf("  peaks stronger than their phase predicts (° 2θ): %s\n", qPrintable(x.join(QStringLiteral(", "))));
         }
     }
+    if (json) std::fputs(xrd::amountsJson(forJson).constData(), stdout);
     return bad ? 1 : 0;
 }

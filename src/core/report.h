@@ -3,6 +3,8 @@
 // what to do), shared by the window and librexrd-cli.
 #include "core/amount.h"
 
+#include <QJsonObject>
+
 namespace xrd {
 
 struct Finding {
@@ -48,7 +50,8 @@ struct Result {
 };
 
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o = Options());
-QByteArray amountsJson(const QVector<Result> &results);   // the amounts for another program (docs/amounts-json.md)
+QJsonObject amountsObject(const Result &r);                 // the amounts of one scan for another program
+QByteArray amountsJson(const QVector<Result> &results);
 QString reportHead(const Options &o);   // what holds for the whole report
 QString reportText(const QVector<Result> &results, const Options &o);
 

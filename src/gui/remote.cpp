@@ -281,7 +281,10 @@ QJsonObject Remote::state() const {
     QJsonArray s;
     for (int i = 0; i < w_->results_.size(); ++i) s << QJsonObject{{"number", i + 1}, {"name", w_->scans_[i].name}, {"file", w_->paths_.value(i)}, {"result", w_->results_[i].answer()}};
     o["scans"] = s;
-    if (const int k = w_->scan_->currentIndex(); k >= 0) o["scan_shown"] = k + 1;
+    if (const int k = w_->scan_->currentIndex(); k >= 0) {
+        o["scan_shown"] = k + 1;
+        if (k < w_->results_.size() && w_->results_[k].named) o["amounts"] = xrd::amountsObject(w_->results_[k]);
+    }
     o["instrument_peak_width_deg_2theta"] = w_->instUsed_ > 0 ? QJsonValue(w_->instUsed_) : QJsonValue(u("not entered"));
     int used = 0;
     for (int i = 0; i < w_->refList_->count(); ++i) used += w_->refList_->item(i)->checkState() == Qt::Checked;
