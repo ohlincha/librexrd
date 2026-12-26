@@ -3,14 +3,16 @@
 ## 0.2.1 (26 December 2026)
 
 - **Minor phases beside a phase of many lines:** the wrong one was often named (quartz instead of graphite), in 0.2.0 and in earlier versions. They are now judged on
-  the peaks that the clear phase leaves over, at its line offset. In calculated mixtures a wrong phase is Present in 0.6 % of the scans (9 % before).
+  the peaks that the clear phase leaves over, at its line offset. In 800 calculated mixtures a wrong phase was Present in 1.0 % of the scans (0.2.0: about 9 %, in other mixtures).
 - **Look again at earlier results** where a phase of many lines dominates and quartz, graphite, LiF, CaF₂ or CeO₂ was named beside it on a few lines, or where graphite
   was missing; and at the weight % of these scans from 0.2.0. Open the scan again: nothing has to be measured again.
 - Weak lines of a minor phase are measured where they must be, also when the peak search does not find them.
+- One peak is never counted twice for the same phase.
+- A minor phase is also found when a strong line of it lies on the flank of the clear phase's, or when texture takes its second line and five others are clear.
 - One peak of its own: Possible, with the names of all references that fit it, best first.
-- Silicon and fluorite are told apart by their cells when no other phase shows the line offset.
+- Silicon and fluorite are told apart by their cells when no other phase shows the line offset, also when the wrong one finds a larger share of its lines.
 - **Amounts:** a small phase with one usable line, or with uneven ones, no longer costs the amounts of the whole scan. Its own amount is marked, with a ± of at
-  least 40 %; no amounts only when it could be more than 20 wt%. In 500 calculated mixtures 12 % of the scans had no amounts, and 98 % of the amounts were within 2 σ.
+  least 40 %; no amounts only when it could be more than 20 wt%. In 800 calculated mixtures 11 % of the scans had no amounts, and 98 % of the amounts were within 2 σ.
 - "A or B" also when only one phase is found, and when two references have the same elements in other proportions.
 - A reference card without atoms: the window says that its absorption is unknown.
 - Upper limits: lines closer than a peak width count together, and fewer phases are "not decidable".

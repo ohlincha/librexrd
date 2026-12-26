@@ -35,13 +35,13 @@ constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 struct Refl { double d, height; };
 
 // a cubic cell's reflections (allowed hkl given), Kα1 + Kα2, pseudo-Voigt with the width a crystallite size gives
-xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0, double step = 0.02, double hi = 90) {
+xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsigned seed, double bg = 200, double zero = 0, double step = 0.02, double hi = 90, double lo = 10) {
     const double l1 = 1.540598, l2 = 1.544426;
     xrd::Scan s;
     s.lambda1 = l1, s.lambda2 = l2, s.ratio = 0.5;
     std::mt19937 rng(seed);
-    for (int i = 0; 10 + i * step <= hi + 0.0001; ++i) {
-        const double t = 10 + i * step;
+    for (int i = 0; lo + i * step <= hi + 0.0001; ++i) {
+        const double t = lo + i * step;
         double y = bg + 300 * std::exp(-(t - 10) / 30);
         for (const Refl &r : refl) {
             const double t1 = xrd::twoTheta(r.d, l1) + zero;
@@ -726,11 +726,11 @@ void testMinorRepairs() {   // calculated cards beside hematite: position (°), 
         }
         return p;
     };
-    auto judged = [&](const QVector<Line> &lines, const QVector<Refl> &also, unsigned seed) {
+    auto judged = [&](const QVector<Line> &lines, const QVector<Refl> &also, unsigned seed, double size = 80, double lo = 10) {
         QVector<Refl> refl = also;
         for (const auto &r : xrd::powderPattern(he, 1.540598, 90, 12)) refl << Refl{r.d, 200 * r.intensity};
         for (const Line &l : lines) if (l.height > 0) refl << Refl{dOf(l.tth), l.height};
-        for (const auto &m : xrd::matchPhases(xrd::analyse(synthetic(refl, 80, 0.5, seed)), {he, card(lines)})) if (m.phase == 1) return m.verdict;
+        for (const auto &m : xrd::matchPhases(xrd::analyse(synthetic(refl, size, 0.5, seed, 200, 0, 0.02, 90, lo)), {he, card(lines)})) if (m.phase == 1) return m.verdict;
         return xrd::Match::Absent;
     };
     for (unsigned seed = 1; seed <= 4; ++seed) {
@@ -745,11 +745,14 @@ void testMinorRepairs() {   // calculated cards beside hematite: position (°), 
         textured << Line{20.5, 35, 1050} << Line{29.0, 30, 900} << Line{52.0, 30, 900} << Line{60.0, 25, 750} << Line{67.0, 20, 600};
         check(judged(textured, {}, seed) == xrd::Match::Present, "second line missing, eight found: named");
     }
-    // uneven intensities: one scale loses the second line, another keeps it
-    int found = 0;
-    for (unsigned seed = 1; seed <= 6; ++seed)
-        found += judged({{41.69, 12, 64}, {46.9, 16, 93}, {50.11, 100, 612}, {60.77, 69, 463}, {62.04, 37, 216}, {63.16, 33, 312}, {68.54, 19, 84}, {79.11, 19, 60}}, {}, seed) == xrd::Match::Present;
-    check(found == 6, "a scale that loses the second line does not replace one that keeps it", found, 6);
+    // uneven intensities: one scale loses the second line, another keeps it (rare: scans in which that happened)
+    const QVector<QPair<unsigned, QVector<Line>>> uneven{
+        {371, {{41.69, 12, 64}, {46.9, 16, 93}, {50.11, 100, 612}, {60.77, 69, 463}, {62.04, 37, 216}, {63.16, 33, 312}, {68.54, 19, 84}, {79.11, 19, 60}}},
+        {889, {{26.38, 53, 365}, {33.13, 16, 95}, {38.01, 12, 84}, {43.47, 20, 69}, {61.26, 79, 228}, {63.6, 100, 348}, {69.04, 12, 55}, {73.06, 10, 49}}},
+        {1487, {{21.47, 23, 122}, {29.95, 34, 225}, {35.66, 53, 390}, {41.99, 35, 168}, {44.52, 57, 206}, {53.29, 15, 68}, {75.99, 100, 286}}},
+        {1550, {{18.39, 9, 39}, {22.02, 8, 33}, {41.85, 100, 415}, {45.02, 16, 173}, {62.99, 80, 282}, {78.02, 14, 38}}}};
+    for (const auto &[seed, lines] : uneven)
+        check(judged(lines, {}, seed, 50.243, 15) == xrd::Match::Present, "a scale that loses the second line does not replace one that keeps it", seed);
     // two cells 0.6 % apart; the right one has lines too weak to be seen, so that the other matches a larger share
     const xrd::Phase fluorite = named("CaF₂"), silicon = named("Si");
     auto cubic = [&](const char *name, double a, bool weak) {
