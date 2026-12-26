@@ -44,7 +44,7 @@ QString codQuery(const QString &typed, QString *why) {
         for (int i = 0; i < el.size(); ++i) q += QStringLiteral("el%1=%2&").arg(i + 1).arg(el[i]);
         return q + QStringLiteral("strictmin=%1&strictmax=%1&format=json").arg(el.size());
     }
-    // a formula, also written with spaces: "LiFePO4", "Li Fe P O4", "Ni(OH)2"
+    // a formula, also written with spaces: "KAlSi3O8", "K Al Si3 O8", "Ni(OH)2"
     static const QRegularExpression token(QStringLiteral("\\G(?:([A-Z][a-z]?)((?:\\d+(?:\\.\\d+)?)?)|(\\()|\\)((?:\\d+(?:\\.\\d+)?)?))"));
     // "LiOH.H2O", "LiOH·H2O", "CaSO4*2H2O": the parts of a hydrate, each with its own number in front
     static const QRegularExpression dot(QStringLiteral("[·*]|(?<!\\d)\\.(?=\\d*\\(?[A-Z])|\\.(?=\\d*H2O)")), front(QStringLiteral("^(\\d+(?:\\.\\d+)?)(.+)$"));

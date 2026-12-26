@@ -74,7 +74,7 @@ CodDialog::CodDialog(QWidget *parent) : QDialog(parent), net_(new QNetworkAccess
     auto *v = new QVBoxLayout(this);
     auto *row = new QHBoxLayout;
     text_ = new QLineEdit(this);
-    text_->setPlaceholderText(QStringLiteral("LiFePO4, or elements: Li Ni Mn Co O, or a name: hematite"));
+    text_->setPlaceholderText(QStringLiteral("CaCO3, or elements: Ca Mg Si O, or a name: hematite"));
     find_ = new QPushButton(QStringLiteral("Search"), this);
     find_->setDefault(true);
     row->addWidget(text_, 1);

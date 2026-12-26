@@ -5,10 +5,6 @@ Graphite_2H_9011577.cif,Graphite (2H)
 Silicon_4104917.cif,Si
 LaB6_1000057.cif,LaB₆
 Corundum_9008081.cif,α-Al₂O₃ (corundum)
-LiFePO4_2100916.cif,LiFePO₄ (olivine)
-FePO4_heterosite_1525576.cif,FePO₄ (heterosite)
-LiCoO2_4505482.cif,LiCoO₂ (layered)
-LiMn2O4_1513984.cif,LiMn₂O₄ (spinel)
 Li2CO3_9009641.cif,Li₂CO₃ (zabuyelite)
 LiF_1010990.cif,LiF
 NaCl_9003308.cif,NaCl (halite)
@@ -19,15 +15,10 @@ CeO2_9009008.cif,CeO₂
 ZnO_9008877.cif,ZnO (zincite)
 Anatase_9009086.cif,TiO₂ (anatase)
 Rutile_9007432.cif,TiO₂ (rutile)
-LiNiO2_1533770.cif,LiNiO₂ (layered R-3m)
 CuO_tenorite_9016105.cif,CuO (tenorite)
 Cu2O_9007497.cif,Cu₂O (cuprite)
 Iron_9008536.cif,α-Fe
-Li3PO4_lithiophosphate_9012204.cif,Li₃PO₄ (γ)
-Li3PO4_beta_9012500.cif,Li₃PO₄ (β)
-Li2O_1514092.cif,Li₂O
 LiOH_9008958.cif,LiOH
-LiOH_H2O_2101141.cif,LiOH·H₂O
 Hematite_2101167.cif,α-Fe₂O₃ (hematite)
 Magnetite_9013529.cif,Fe₃O₄ (magnetite)
 AlF3_1000467.cif,AlF₃
@@ -35,19 +26,7 @@ NaF_9007457.cif,NaF
 V2O5_2020756.cif,V₂O₅
 Co3O4_9005896.cif,Co₃O₄
 NiOH2_1548811.cif,Ni(OH)₂ (β)
-NMC111_4002443.cif,NMC (layered; cell of NMC111)
-Na3V2PO42F3_1521543.cif,Na₃V₂(PO₄)₂F₃
-Fe2P_9012615.cif,Fe₂P
 CaF2_2300449.cif,CaF₂ (fluorite)
 Na2CO3_9011304.cif,Na₂CO₃
-Na3V2PO43_2225132.cif,Na₃V₂(PO₄)₃
 AlPO4_berlinite_9006404.cif,AlPO₄ (berlinite)
 Goethite_9003076.cif,α-FeOOH (goethite)
-Li3Fe2PO43_4002254.cif,Li₃Fe₂(PO₄)₃ (rhombohedral)
-Li4Ti5O12_1001098.cif,Li₄Ti₅O₁₂ (LTO)
-NMC622_Xia2021.cif,NMC622
-NMC811_Friedrich2019.cif,NMC811
-LiPF6_Roehr1994.cif,LiPF₆,air
-LiC6_Missyul2017.cif,LiC₆,air
-LiC12_Missyul2017.cif,LiC₁₂,air
-LiC18_Missyul2017.cif,LiC₁₈,air

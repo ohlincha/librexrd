@@ -49,7 +49,7 @@ jobs:
             test -e "$f" || { echo "missing: $f"; exit 1; }
           done
           librexrd-cli --report --example | tee report.txt
-          grep -q "Present LiFePO" report.txt
+          grep -q "Present .*corundum" report.txt
           QT_QPA_PLATFORM=offscreen LIBREXRD_EXAMPLE=1 LIBREXRD_SHOT=shot.png,2 LibreXRD
           test -s shot.png
       - uses: actions/upload-artifact@v4
@@ -98,7 +98,7 @@ jobs:
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           Remove-Item env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
           & "$app\librexrd-cli.exe" --report --example | Tee-Object report.txt
-          if (-not (Select-String -Quiet "Present LiFePO" report.txt)) { throw "installed analysis failed" }
+          if (-not (Select-String -Quiet "Present .*corundum" report.txt)) { throw "installed analysis failed" }
           $env:LIBREXRD_SHOT = "shot.png,2"; $env:LIBREXRD_EXAMPLE = "1"
           $g = Start-Process "$app\LibreXRD.exe" -Wait -PassThru -NoNewWindow
           if (-not (Test-Path shot.png)) { throw "GUI did not run ($($g.ExitCode))" }
@@ -133,7 +133,7 @@ jobs:
           codesign --verify --deep --strict "$APP"
           lipo -archs "$APP/Contents/MacOS/LibreXRD"
           env -u QT_PLUGIN_PATH "$APP/Contents/MacOS/librexrd-cli" --report --example | tee report.txt
-          grep -q "Present LiFePO" report.txt
+          grep -q "Present .*corundum" report.txt
           env -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen LIBREXRD_EXAMPLE=1 LIBREXRD_SHOT=shot.png,2 "$APP/Contents/MacOS/LibreXRD"
           test -s shot.png
       - name: dmg

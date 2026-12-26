@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.1.5](https://github.com/ohlincha/librexrd/releases/latest)** (26 December 2026): the whole window can be driven from the command line, and every number says what it is. [Earlier versions](CHANGELOG.md)
+**Latest release: [0.1.6](https://github.com/ohlincha/librexrd/releases/latest)** (26 December 2026). [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
@@ -19,7 +19,9 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - CIFs: your own, or from other sources.
   - Reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any list of d (or 2θ) and
     intensity.
-  - 52 common battery and standard phases are built in, from the Crystallography Open Database (CC0) and, for LiPF₆, lithiated graphite, NMC622 and NMC811, from the published structure tables.
+  - Common standard phases are built in, from the Crystallography Open Database (CC0).
+  - Your own library: a folder `LibreXRD/phases` in your data folder (Linux `~/.local/share`, Windows `%LOCALAPPDATA%`,
+    macOS `~/Library/Application Support`) with CIFs and an `index.csv` (`file,name,note`) is part of the list at every start.
 
 ## What it reports
 
@@ -29,15 +31,13 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - how much of its intensity is found;
   - whether the observed intensities agree with the calculated ones.
 
-  LiₓFePO₄ between LiFePO₄ and FePO₄ is recognised from its cell, with an estimate of x.
-
   Phases that only coincide with lines of a phase already found are called "not needed".
 - **Peaks.** Positions, d-spacings and widths from pseudo-Voigt Kα1 + Kα2 fits, and the phase line(s) each
   peak belongs to.
 - **Cell and size.** The cell of each phase, refined on its own lines, with errors. Scherrer and
   Williamson–Hall sizes come from lines that no other phase shares. Without the instrument width, sizes are
   lower limits and there is no Williamson–Hall result.
-- **Layer spacing.** 00l series (clays, graphite, intercalates), with d001 and whether the series is rational.
+- **Layer spacing.** 00l series (clays, graphite), with d001 and whether the series is rational.
 - **Findings,** each with what to do:
   - peaks no phase explains (red in the plot);
   - Cu Kβ or W lines;
@@ -68,7 +68,7 @@ C++17 and Qt 6:
     cmake -B build -G Ninja && cmake --build build
     ctest --test-dir build      # synthetic tests
 
-Status: tested on synthetic patterns and group scans. The ICDD card reader has not yet been tried on real ICDD
+Status: tested on synthetic patterns and measured scans. The ICDD card reader has not yet been tried on real ICDD
 exports.
 
 C. André Ohlin, Umeå University.

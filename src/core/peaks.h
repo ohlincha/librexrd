@@ -41,7 +41,7 @@ double dSpacing(double tth, double lambda);                   // Å
 double twoTheta(double d, double lambda);                     // °, NaN when the reflection is out of reach
 double pseudoVoigt(double x, double x0, double fwhm, double eta);   // unit height
 
-// a series of basal reflections 00l (layered materials: clays, graphite, layered oxides, intercalates):
+// a series of basal reflections 00l (layered materials: clays, graphite):
 // d001 from l × d(00l) over the orders found. Rational when the spread of l × d is what the position errors
 // allow (χ² test); otherwise mixed layers (interstratification) or a line that does not belong.
 struct Basal {

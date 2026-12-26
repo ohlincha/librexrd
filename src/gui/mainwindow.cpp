@@ -798,7 +798,7 @@ void MainWindow::fillPeaks(const xrd::Result &r) {
     for (const auto &m : r.matches)
         if (m.verdict != xrd::Match::Absent && m.twinOf.isEmpty())
             for (int i = 0; i < m.refl.size(); ++i)
-                if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {   // "LiFePO₄ (olivine) 111, 201"
+                if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) {   // "NaCl (halite) 111, 200"
                     QStringList &w = who[m.peakOf[i]];
                     const QString hkl = QStringLiteral("%1%2%3").arg(m.refl[i].h).arg(m.refl[i].k).arg(m.refl[i].l);
                     const QString who0 = m.cell.name + (m.verdict == xrd::Match::Possible ? QStringLiteral(" (possible)") : QString());

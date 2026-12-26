@@ -1,6 +1,8 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include "core/demo.h"
 #include "core/hall.h"
 #include "core/noise.h"
+#include <QStandardPaths>
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -587,34 +589,39 @@ static void testHall() {
 
 static void testCod() {
     using xrd::codQuery;
-    check(codQuery("LiFePO4") == "formula=Fe%20Li%20O4%20P&format=json", "COD: formula in Hill order");
-    check(codQuery(QStringLiteral("LiFePO₄")) == codQuery("Li Fe P O4") && codQuery("Ni(OH)2") == "formula=H2%20Ni%20O2&format=json" && codQuery("CaCO3") == "formula=C%20Ca%20O3&format=json",
+    check(codQuery("KAlSi3O8") == "formula=Al%20K%20O8%20Si3&format=json", "COD: formula in Hill order");
+    check(codQuery(QStringLiteral("KAlSi₃O₈")) == codQuery("K Al Si3 O8") && codQuery("Ni(OH)2") == "formula=H2%20Ni%20O2&format=json" && codQuery("CaCO3") == "formula=C%20Ca%20O3&format=json",
           "COD: subscripts, spaces, brackets, carbon first");
     check(codQuery("LiOH.H2O") == "formula=H3%20Li%20O2&format=json" && codQuery("CaSO4*2H2O") == codQuery(QStringLiteral("CaSO4·2H2O")) && codQuery("CaSO4*2H2O") == "formula=Ca%20H4%20O6%20S&format=json" && codQuery("LiNi0.8O2") == "formula=Li%20Ni0.8%20O2&format=json", "COD: hydrates and fractions");
     check(!codQuery("()").startsWith("formula=&"), "COD: empty brackets");
-    check(codQuery("Li Ni Mn Co O") == "el1=Li&el2=Ni&el3=Mn&el4=Co&el5=O&strictmin=5&strictmax=5&format=json", "COD: exactly these elements");
+    check(codQuery("Ca Mg Fe Si O") == "el1=Ca&el2=Mg&el3=Fe&el4=Si&el5=O&strictmin=5&strictmax=5&format=json", "COD: exactly these elements");
     check(codQuery("hematite") == "text=hematite&format=json" && codQuery("Si") == "formula=Si&format=json" && codQuery("Pyrite") == "text=Pyrite&format=json", "COD: names");
     check(codQuery("a&el1=U x").contains("%26"), "COD: typed text cannot add parameters");
     QString why;
     check(codQuery("  ", &why).isEmpty() && !why.isEmpty() && codQuery("(((").size() < 60, "COD: nothing to search");
     QVector<xrd::CodEntry> v;
     QString e;
-    check(xrd::parseCodList(R"([{"file":"2100916","formula":"- Fe Li O4 P -","mineral":"Triphylite","sg":"P n m a","a":"10.3","b":"6.0","c":"4.69","alpha":"90","journal":"Acta B","year":"2005","duplicateof":null},
+    check(xrd::parseCodList(R"([{"file":"2100916","formula":"- Mg2 O4 Si -","mineral":"Forsterite","sg":"P n m a","a":"10.3","b":"6.0","c":"4.69","alpha":"90","journal":"Acta B","year":"2005","duplicateof":null},
                                {"file":"../../x","formula":"- X -"},{"file":"1000001","formula":"- X -","duplicateof":"2100916"}])", &v, &e)
-              && v.size() == 1 && v[0].formula == "Fe Li O4 P" && v[0].a == 10.3 && v[0].name == "Triphylite", "COD: list read, duplicates and odd ids left out");
+              && v.size() == 1 && v[0].formula == "Mg2 O4 Si" && v[0].a == 10.3 && v[0].name == "Forsterite", "COD: list read, duplicates and odd ids left out");
     check(!xrd::parseCodList("<html>busy</html>", &v, &e), "COD: a web page is not a list");
 }
 
 void testSolidSolution() {
-    const QVector<xrd::Phase> lib = xrd::builtInPhases();
-    xrd::Phase lfp, fp, mix;
-    for (const auto &p : lib) {
-        if (p.name.startsWith(QStringLiteral("LiFePO₄"))) lfp = p;
-        if (p.name.startsWith(QStringLiteral("FePO₄"))) fp = p;
-        if (!p.ends.isEmpty()) mix = p;
+    QVector<xrd::Phase> lib;
+    xrd::Phase endA, endB;
+    for (const auto &p : xrd::builtInPhases()) {
+        if (p.name.startsWith(QStringLiteral("α-FeOOH"))) endB = p;   // an orthorhombic structure; the second end is the same with a smaller cell
+        else lib << p;
     }
-    check(mix.ends.size() == 2, "library: LixFePO4 between two end members", mix.ends.size(), 2);
-    if (mix.ends.size() != 2) return;
+    check(!endB.name.isEmpty(), "library: an orthorhombic phase");
+    if (endB.name.isEmpty()) return;
+    endA = endB;
+    endA.name = "End A", endB.name = "End B";
+    endA.a *= 0.955, endA.b *= 0.965, endA.c *= 1.015;
+    const xrd::Phase mix = xrd::solidSolution(endA, endB, "H", "A-B mixture", "AxB");
+    check(mix.ends.size() == 2 && mix.endNames == QStringList({"End A", "End B"}) && mix.mixElement == "H", "solid solution between two end members");
+    lib << endA << endB << mix;
     auto lines = [](const xrd::Phase &p, double scale) {
         QVector<Refl> refl;
         for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15)) if (r.intensity >= 2) refl << Refl{r.d, r.intensity * scale};
@@ -631,17 +638,47 @@ void testSolidSolution() {
         q.c = mix.ends[0][2] + x * (mix.ends[1][2] - mix.ends[0][2]);
         const auto r = run(lines(q, 60), 0.05);
         const auto m = of(r, mix);
-        check(m.verdict == xrd::Match::Present && std::abs(m.x - x) < 0.05, "LixFePO4 found, x from the volume", m.x, x);
-        check(of(r, lfp).verdict == xrd::Match::Absent && of(r, fp).verdict == xrd::Match::Absent, "LixFePO4: the end members are not named too");
-        check(!r.verdict().startsWith(QLatin1String("Phases")), "LixFePO4: identified");
+        check(m.verdict == xrd::Match::Present && std::abs(m.x - x) < 0.05, "mixture found, x from the volume", m.x, x);
+        check(of(r, endA).verdict == xrd::Match::Absent && of(r, endB).verdict == xrd::Match::Absent, "mixture: the end members are not named too");
+        check(!r.verdict().startsWith(QLatin1String("Phases")), "mixture: identified");
     }
-    for (const auto &p : {lfp, fp}) {
+    for (const auto &p : {endA, endB}) {
         const auto r = run(lines(p, 60), 0.05);
-        check(of(r, p).verdict == xrd::Match::Present && of(r, mix).verdict == xrd::Match::Absent, "an end member alone is not called LixFePO4");
+        check(of(r, p).verdict == xrd::Match::Present && of(r, mix).verdict == xrd::Match::Absent, "an end member alone is not called mixture");
     }
-    const auto both = run(lines(lfp, 60) + lines(fp, 45), 0);
-    check(of(both, lfp).verdict == xrd::Match::Present && of(both, fp).verdict == xrd::Match::Present && of(both, mix).verdict == xrd::Match::Absent,
-          "LiFePO4 and FePO4 side by side: two phases, no solid solution");
+    const auto both = run(lines(endA, 60) + lines(endB, 45), 0);
+    check(of(both, endA).verdict == xrd::Match::Present && of(both, endB).verdict == xrd::Match::Present && of(both, mix).verdict == xrd::Match::Absent,
+          "both ends side by side: two phases, no solid solution");
+}
+
+void testOwnLibrary() {   // a folder with index.csv and CIFs, also with a solid solution
+    QTemporaryDir d;
+    for (const auto &n : {"Corundum_9008081.cif", "Hematite_2101167.cif"}) QFile::copy(QStringLiteral(":/phases/") + n, d.filePath(n));
+    QFile f(d.filePath("index.csv"));
+    check(f.open(QIODevice::WriteOnly), "own library: index");
+    f.write("file,name,note\r\nCorundum_9008081.cif,My corundum\r\nHematite_2101167.cif,My hematite,air\r\nmissing.cif,Missing\r\nmix,Between,(AlFe)2O3,Fe,Corundum_9008081.cif,Hematite_2101167.cif\r\nmix,Bad,X,Fe,missing.cif,Hematite_2101167.cif\r\n");
+    f.close();
+    const auto p = xrd::phasesIn(d.path());
+    check(p.size() == 3 && p[0].name == "My corundum" && p[1].airSensitive && !p[0].airSensitive && p[2].name == "Between" && p[2].ends.size() == 2, "own library read; missing files left out", p.size(), 3);
+    check(xrd::phasesIn(d.filePath("nothing")).isEmpty(), "no folder: nothing added");
+}
+
+void testSiliconOrFluorite() {   // nearly the same cell: the offset of the other phases decides
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    const auto first = [&](const QVector<xrd::Match> &ms) {
+        for (const auto &m : ms) if ((lib[m.phase].name == "Si" || lib[m.phase].name.startsWith(QStringLiteral("CaF₂"))) && m.verdict == xrd::Match::Present) return lib[m.phase].name.left(2);
+        return QString();
+    };
+    check(first(xrd::matchPhases(xrd::analyse(xrd::demoScan()), lib)) == "Si", "example scan: silicon, not fluorite");
+    for (const char *of : {"Si", "Ca"})
+        for (double zero : {-0.1, 0.0, 0.1})
+            for (bool mixed : {true, false}) {
+                QVector<Refl> refl;
+                for (const auto &p : lib)
+                    if ((p.name == "Si" && of[0] == 'S') || (p.name.startsWith(QStringLiteral("CaF₂")) && of[0] == 'C') || (mixed && p.name.startsWith(QStringLiteral("α-Al₂O₃"))))
+                        for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15)) if (r.intensity >= 2) refl << Refl{r.d, r.intensity * 60};
+                check(first(xrd::matchPhases(xrd::analyse(synthetic(refl, 60, 0.5, 5, 200, zero)), lib)) == of, qPrintable(QString("%1 named as itself, zero %2, %3").arg(of).arg(zero).arg(mixed ? "with corundum" : "alone")));
+            }
 }
 
 void testNotIdentified() {
@@ -667,13 +704,19 @@ void testNotIdentified() {
 }
 
 void testAirSensitiveAndSameStructure() {
-    const QVector<xrd::Phase> lib = xrd::builtInPhases();
-    xrd::Phase lic6, nmc;
+    QVector<xrd::Phase> lib = xrd::builtInPhases();
+    xrd::Phase sensitive, plainOne;
     for (const auto &p : lib) {
-        if (p.name == QStringLiteral("LiC₆")) lic6 = p;
-        if (p.name.startsWith(QLatin1String("NMC (layered"))) nmc = p;
+        if (p.name.startsWith(QStringLiteral("α-FeOOH"))) sensitive = p;
+        if (p.name.startsWith(QStringLiteral("α-Al₂O₃"))) plainOne = p;
     }
-    check(lic6.airSensitive && !nmc.airSensitive && !nmc.name.isEmpty(), "library: LiC6 does not last in air, NMC does");
+    check(!sensitive.airSensitive && !sensitive.name.isEmpty() && !plainOne.name.isEmpty(), "library: two phases for the test");
+    sensitive.name = "Sensitive", sensitive.airSensitive = true;
+    for (double k : {1.002, 1.003}) {   // the same structure with another composition
+        xrd::Phase v = plainOne;
+        v.name = QString("Variant %1").arg(k), v.a *= k, v.b *= k, v.c *= k;
+        lib << v;
+    }
     auto lines = [](const xrd::Phase &p, double from, int nth, int of) {
         QVector<Refl> refl;
         int k = 0;
@@ -681,35 +724,40 @@ void testAirSensitiveAndSameStructure() {
             if (r.intensity >= from && k++ % of < nth) refl << Refl{r.d, r.intensity * 60};
         return refl;
     };
-    {   // all of LiC6: found, with the condition said
-        const auto m = xrd::matchPhases(xrd::analyse(synthetic(lines(lic6, 1, 1, 1), 60, 0.5, 5)), {lic6});
-        check(!m.isEmpty() && m[0].verdict == xrd::Match::Present && m[0].why.contains(QLatin1String("without air contact")), "whole LiC6 pattern: Present, with the condition");
+    {   // all of the sensitive phase: found, with the condition said
+        const auto m = xrd::matchPhases(xrd::analyse(synthetic(lines(sensitive, 1, 1, 1), 60, 0.5, 5)), {sensitive});
+        check(!m.isEmpty() && m[0].verdict == xrd::Match::Present && m[0].why.contains(QLatin1String("without air contact")), "whole the sensitive phase pattern: Present, with the condition");
     }
     {   // part of its lines: weak evidence names an ordinary phase as possible, never this one
-        xrd::Phase plain = lic6;
-        plain.airSensitive = false;
         int weak = 0;
+        for (const xrd::Phase &one : lib) {
+        if (weak > 3) break;
+        xrd::Phase plain = one, sensitive = one;
+        sensitive.name = "Sensitive", sensitive.airSensitive = true;
         for (const auto &part : {qMakePair(1, 2), qMakePair(2, 5), qMakePair(1, 3)}) {
-            const auto pt = xrd::analyse(synthetic(lines(lic6, 1, part.first, part.second), 60, 0.5, 5));
-            const auto was = xrd::matchPhases(pt, {plain}), now = xrd::matchPhases(pt, {lic6});
+            const auto pt = xrd::analyse(synthetic(lines(sensitive, 1, part.first, part.second), 60, 0.5, 5));
+            const auto was = xrd::matchPhases(pt, {plain}), now = xrd::matchPhases(pt, {sensitive});
             if (was.isEmpty() || was[0].verdict != xrd::Match::Possible) continue;
             ++weak;
-            check(!now.isEmpty() && now[0].verdict == xrd::Match::Absent, "LiC6 on weak evidence: not named");
+            check(!now.isEmpty() && now[0].verdict == xrd::Match::Absent, "the sensitive phase on weak evidence: not named");
             // left out before the lines are shared: it neither takes them from another phase nor is named beside it
             plain.name = QStringLiteral("Other");
-            for (const auto &m : xrd::matchPhases(pt, {lic6, plain}))
-                if (m.phase == 1) check(m.verdict == xrd::Match::Possible && m.twinOf.isEmpty() && !m.twins.contains(lic6.name), "a phase left out takes no lines from another");
+            for (const auto &m : xrd::matchPhases(pt, {sensitive, plain}))
+                if (m.phase == 1) check(m.verdict == xrd::Match::Possible && m.twinOf.isEmpty() && !m.twins.contains(sensitive.name), "a phase left out takes no lines from another");
+        }
         }
         check(weak > 0, "a test pattern gives weak evidence", weak, 1);
     }
     {   // the condition stands beside the result, not only in the reason
-        const auto r = xrd::analyseScan(synthetic(lines(lic6, 1, 1, 1), 60, 0.5, 5), {lic6});
-        check(std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air") && !x.detail; }), "LiC6 found: the air condition is said beside it");
-        const auto n = xrd::analyseScan(synthetic(lines(nmc, 1, 1, 1), 60, 0.5, 6), {nmc});
-        check(std::none_of(n.findings.cbegin(), n.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air"); }), "NMC: no air condition");
+        const auto r = xrd::analyseScan(synthetic(lines(sensitive, 1, 1, 1), 60, 0.5, 5), {sensitive});
+        check(std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air") && !x.detail; }), "the sensitive phase found: the air condition is said beside it");
+        const auto n = xrd::analyseScan(synthetic(lines(plainOne, 1, 1, 1), 60, 0.5, 6), {plainOne});
+        check(std::none_of(n.findings.cbegin(), n.findings.cend(), [](const xrd::Finding &x) { return x.what.startsWith("Does not last in air"); }), "no air condition");
     }
     {   // patterns that belong to nothing: a phase whose strong lines are missing is not named when so many references meet as much by chance
         int before = 0, after = 0;
+        const int own = int(lib.size());
+        for (double k : {0.97, 1.02}) for (int i = 0; i < own; ++i) { xrd::Phase v = lib[i]; v.name += QString(" %1").arg(k), v.a *= k, v.b *= k, v.c *= k; lib << v; }   // a long list of references
         for (unsigned seed = 1; seed <= 40; ++seed) {
             std::mt19937 g(seed);
             std::uniform_real_distribution<double> pos(1.3, 5.0), h(300, 5000);
@@ -724,20 +772,21 @@ void testAirSensitiveAndSameStructure() {
         check(before > 0, "random lines meet some references", before, 1);
         check(after == 0, "none of them is named", after, 0);
     }
-    {   // NMC: the other compositions are alternatives, not hidden extra phases
-        const xrd::Result r = xrd::analyseScan(synthetic(lines(nmc, 1, 1, 1), 60, 0.5, 6), lib);
+    {   // the other compositions are alternatives, not hidden extra phases
+        const xrd::Result r = xrd::analyseScan(synthetic(lines(plainOne, 1, 1, 1), 60, 0.5, 6), lib);
         QString text;
         for (const auto &f : r.findings) text += f.what + QLatin1Char('\n');
-        check(text.contains(QLatin1String("Same structure, other composition")), "NMC: other compositions named as such");
-        check(!r.hidden.join(QLatin1Char(' ')).contains(QLatin1String("NMC622")), "NMC622 is not a hidden extra phase");
+        check(text.contains(QLatin1String("Same kind of structure, nearly the same cell: Variant")), "other compositions named as such");
+        check(!r.hidden.join(QLatin1Char(' ')).contains(QLatin1String("Variant")), "Variant is not a hidden extra phase");
     }
 }
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     testSilicon();
     testAirSensitiveAndSameStructure();
-    testSolidSolution();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.1.6 (26 December 2026)
+
+- **Corrected:** silicon could be named fluorite (CaF₂), whose cell is nearly the same. When two phases fit the same peaks, the one that
+  sits where the other phases of the scan sit is named, and the other is listed as "not decidable".
+- The built-in structures are common standards, and so is the example scan (corundum, quartz, silicon).
+- Your own library: a folder `LibreXRD/phases` with CIFs and an `index.csv` is read at every start, also with solid solutions between two
+  of its structures. See the README.
+
 ## 0.1.5 (26 December 2026)
 
 - The open window can be driven from the command line: `librexrd-cli --remote help`, see AGENTS.md.
@@ -10,5 +18,5 @@
 
 ## 0.1.4
 
-- 52 built-in phases (new: LiPF₆, lithiated graphite, Li₄Ti₅O₁₂, NMC622, NMC811); LiₓFePO₄ recognised between LiFePO₄ and FePO₄;
+- More built-in phases;
   peaks that no phase explains are marked in the plot.

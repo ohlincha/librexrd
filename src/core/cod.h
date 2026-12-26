@@ -19,7 +19,7 @@ struct CodEntry {
     bool flagged = false;     // COD marks it as having errors, or as retracted
 };
 
-// "LiFePO4": that formula; "Li Ni Mn Co O" (elements with spaces): exactly these elements in any amounts; other words: text (mineral, name).
+// "KAlSi3O8": that formula; "Ca Mg Fe Si O" (elements with spaces): exactly these elements in any amounts; other words: text (mineral, name).
 // Empty: nothing to search for, with the reason.
 QString codQuery(const QString &typed, QString *why = nullptr);
 bool parseCodList(const QByteArray &json, QVector<CodEntry> *out, QString *error);

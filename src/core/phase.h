@@ -21,10 +21,11 @@ struct Phase {
     QVector<Atom> atoms;             // the asymmetric unit as the CIF gives it
     QVector<Reflection> sticks;      // a reference card's lines (d, I, hkl; hkl 0 0 0 when the card gives none)
     QStringList notes;
-    bool airSensitive = false;       // built-in phases that do not last in air (lithiated graphite, LiPF6): only clear evidence counts
+    bool airSensitive = false;       // a phase that does not last in air: only clear evidence counts
     // a solid solution between two phases of one structure: the cells of its end members (first: no Li). Empty for an ordinary phase
     QVector<std::array<double, 3>> ends;
     QStringList endNames;
+    QString mixElement;             // the element whose amount changes between them
     bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
     double volume() const;
     double d(int h, int k, int l) const;
@@ -39,7 +40,12 @@ bool readCard(const QString &path, QVector<Phase> *phases, QString *error);
 bool parseCard(const QString &text, const QString &fallbackName, QVector<Phase> *phases, QString *error);
 bool readReference(const QString &path, QVector<Phase> *phases, QString *error);   // by content: CIF or card
 bool validCell(const Phase &p);   // lengths, angles and metric make a real cell
-QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases)
+// index.csv (file,name,note) and its CIFs in a folder. Note "air": does not last in air. A line
+// "mix,name,formula,element,file without it,file with it" is a solid solution between two of them.
+QVector<Phase> phasesIn(const QString &folder);
+Phase solidSolution(const Phase &without, const Phase &with, const QString &element, const QString &name, const QString &formula);
+QString ownPhaseFolder();         // LibreXRD/phases in the user's data folder
+QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases), then the user's own
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 
 struct Match {

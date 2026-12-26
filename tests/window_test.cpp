@@ -84,7 +84,7 @@ int main(int argc, char **argv) {
     check(run("references", {"off", "all"})["references_compared"].toInt() == 0, "references off");
     check(run("answers")["result"].toString().contains("no references compared"), "said without references");
     const int all = run("references", {"on", "all"})["references_compared"].toInt();
-    check(all > 40 && run("references", {"off", "1"})["references_compared"].toInt() == all - 1, "one reference off");
+    check(all > 25 && run("references", {"off", "1"})["references_compared"].toInt() == all - 1, "one reference off");
     check(!run("references", {"remove", "1"})["ok"].toBool(), "a built-in reference is not removed");
     QFile card(tmp.filePath("card.csv"));
     if (card.open(QIODevice::WriteOnly)) card.write("d,I\n2.338,100\n2.024,47\n1.431,22\n");

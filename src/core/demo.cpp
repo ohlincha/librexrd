@@ -8,16 +8,16 @@ namespace xrd {
 
 Scan demoScan() {
     Scan s;
-    s.path = s.name = QStringLiteral("Example: LFP electrode");
+    s.path = s.name = QStringLiteral("Example: corundum, quartz, silicon");
     s.format = QStringLiteral("example");
     s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5, s.anode = QStringLiteral("Cu");
     const QVector<Phase> lib = builtInPhases();
     struct Part { QString start; double scale, size, shift; };
-    const QVector<Part> parts{{QStringLiteral("LiFePO"), 9000, 60, 0}, {QStringLiteral("Graphite"), 6000, 25, 0}, {QStringLiteral("Al"), 1800, 80, -0.08}};
+    const QVector<Part> parts{{QStringLiteral("α-Al₂O₃"), 9000, 60, 0}, {QStringLiteral("SiO₂ (α"), 6000, 45, 0}, {QStringLiteral("Si"), 4000, 80, 0}};
     QVector<QPair<Reflection, Part>> lines;
     for (const Part &p : parts)
         for (const Phase &ph : lib)
-            if (p.start == QLatin1String("Al") ? ph.name == p.start : ph.name.startsWith(p.start))
+            if (p.start == QLatin1String("Si") ? ph.name == p.start : ph.name.startsWith(p.start))
                 for (const Reflection &r : powderPattern(ph, s.lambda1, 82, 8)) lines << qMakePair(r, p);
     std::mt19937 rng(20261219);
     for (double t = 10; t <= 80.0001; t += 0.02) {

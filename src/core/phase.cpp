@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QSet>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <algorithm>
 #include <complex>
 #include <tuple>
@@ -502,7 +503,7 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         if (m.peakOf[i] >= 0 && m.refl[i].intensity >= 2) oneOff = std::min(oneOff, std::abs(pt.peaks[m.peakOf[i]].tth - m.refl[i].tth));
     // intensities: a phase that is there gives observed/calculated ratios that agree within texture (here 4×) over
     // its lines; lines that only coincide with other phases' peaks scatter. Largest group of ratios within 4×:
-    // plate-like crystals (graphite, layered oxides, clays) lie flat: their 00l lines are scaled apart from the rest,
+    // plate-like crystals (graphite, clays) lie flat: their 00l lines are scaled apart from the rest,
     // so the two groups are judged each on its own
     m.textured.clear();
     {
@@ -835,43 +836,51 @@ static Phase atShare(const Phase &mix, double x) {   // the solid solution at co
     Phase q = mix;
     const auto &e = mix.ends[0], &f = mix.ends[1];
     q.a = e[0] + x * (f[0] - e[0]), q.b = e[1] + x * (f[1] - e[1]), q.c = e[2] + x * (f[2] - e[2]);
-    for (Atom &a : q.atoms) if (a.element == QLatin1String("Li")) a.occ = x;
+    for (Atom &a : q.atoms) if (a.element == mix.mixElement) a.occ = x;
     return q;
 }
 
-QVector<Phase> builtInPhases() {
-    initPhaseResources();
+Phase solidSolution(const Phase &without, const Phase &with, const QString &element, const QString &name, const QString &formula) {
+    Phase mix = with;
+    mix.ends = {{without.a, without.b, without.c}, {with.a, with.b, with.c}};
+    mix.endNames = {without.name, with.name};
+    mix.mixElement = element;
+    mix.name = name, mix.formula = formula;
+    mix.source = QStringLiteral("%1, %2").arg(with.source, without.source);
+    return atShare(mix, 0.5);
+}
+
+QVector<Phase> phasesIn(const QString &folder) {
     QVector<Phase> out;
-    QFile idx(QStringLiteral(":/phases/index.csv"));
+    QFile idx(folder + QStringLiteral("/index.csv"));
     if (!idx.open(QIODevice::ReadOnly | QIODevice::Text)) return out;
+    QHash<QString, int> at;   // file: its place in out
     const QStringList lines = QString::fromUtf8(idx.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     for (int k = 1; k < lines.size(); ++k) {
-        const QString file = lines[k].section(QLatin1Char(','), 0, 0), name = lines[k].section(QLatin1Char(','), 1, 1).trimmed();
+        const QStringList c = lines[k].split(QLatin1Char(','));
+        const auto col = [&](int i) { return c.value(i).trimmed(); };
+        if (col(0) == QLatin1String("mix")) {   // mix,name,formula,element,file without it,file with it
+            if (at.contains(col(4)) && at.contains(col(5))) out << solidSolution(out[at[col(4)]], out[at[col(5)]], col(3), col(1), col(2));
+            continue;
+        }
         QVector<Phase> one;
-        QFile f(QStringLiteral(":/phases/") + file);
+        QFile f(folder + QLatin1Char('/') + col(0));
         if (!f.open(QIODevice::ReadOnly) || !parseCif(QString::fromUtf8(f.readAll()), &one, nullptr) || one.isEmpty()) continue;
-        one[0].name = name;
-        one[0].airSensitive = lines[k].section(QLatin1Char(','), 2).trimmed() == QLatin1String("air");
+        one[0].name = col(1);
+        one[0].airSensitive = col(2) == QLatin1String("air");
         static const QRegularExpression id(QStringLiteral("_(\\d{7})\\.cif$"));
-        if (id.match(file).hasMatch()) one[0].source = QStringLiteral("COD ") + id.match(file).captured(1);
+        if (id.match(col(0)).hasMatch()) one[0].source = QStringLiteral("COD ") + id.match(col(0)).captured(1);
+        at[col(0)] = int(out.size());
         out << one[0];
     }
-    // LiₓFePO₄: olivine with a cell between FePO₄ and LiFePO₄ (the same space group and setting in both files)
-    const Phase *empty = nullptr, *full = nullptr;
-    for (const Phase &p : out) {
-        if (p.name.startsWith(QStringLiteral("FePO₄"))) empty = &p;
-        if (p.name.startsWith(QStringLiteral("LiFePO₄"))) full = &p;
-    }
-    if (empty && full) {
-        Phase mix = *full;
-        mix.ends = {{empty->a, empty->b, empty->c}, {full->a, full->b, full->c}};
-        mix.endNames = {empty->name, full->name};
-        mix.name = QStringLiteral("olivine LiₓFePO₄, cell between LiFePO₄ and FePO₄");
-        mix.formula = QStringLiteral("LixFePO4");
-        mix.source = QStringLiteral("%1, %2").arg(full->source, empty->source);
-        out << atShare(mix, 0.5);
-    }
     return out;
+}
+
+QString ownPhaseFolder() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/LibreXRD/phases"); }
+
+QVector<Phase> builtInPhases() {
+    initPhaseResources();
+    return phasesIn(QStringLiteral(":/phases")) + phasesIn(ownPhaseFolder());
 }
 
 namespace {
@@ -930,7 +939,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         Match m = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0, cov, 0);
         m.cell = phases[ip];
         judge(pt, m, {});   // again, now that the crystal system is known (cubic texture)
-        // the sample's cell differs from the reference's (temperature, composition, intercalation): a loose pass that
+        // the sample's cell differs from the reference's (temperature, composition): a loose pass that
         // allows 0.8 % in d, the cell refined on its lines (each axis within 1.5 % of the reference), then a strict pass
         const Match loose = matchOne(pt, refl, ip, -0.30, 0.30, tol, 0.008, cov, 0);
         for (const Match &start : {loose, m}) {
@@ -1045,6 +1054,25 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             for (int i = 0; i < m.peakOf.size(); ++i) if (m.peakOf[i] >= 0 && m.refl[i].intensity >= 2) s << m.peakOf[i];
         return s;
     };
+    // Two phases for the same peaks (Si and CaF₂ have nearly the same cell): a scan has one offset, that of the clearest
+    // other phase, else none. The one that needs an offset of its own comes second, unless it finds clearly more.
+    for (int j = 1; j < out.size(); ++j) {
+        const Match b = out[j];
+        if (b.verdict == Match::Absent) continue;
+        const QSet<int> sb = peaksOf(b);
+        for (int i = 0; i < j; ++i) {
+            const Match a = out[i];
+            const QSet<int> sa = peaksOf(a);
+            const int both = QSet<int>(sa).intersect(sb).size();
+            if (a.verdict != b.verdict || both < 2 || both < 0.8 * sa.size() || both < 0.8 * sb.size() || b.found < a.found - 1 || b.score < a.score - 0.1) continue;
+            double offset = 0;
+            for (const Match &o : out)
+                if (&o != &out[i] && &o != &out[j] && o.verdict == Match::Present && o.found >= 6 && o.chance < 1e-5 && !peaksOf(o).intersects(sa)) { offset = o.shift; break; }
+            if (std::abs(b.shift - offset) + 0.1 > std::abs(a.shift - offset)) continue;
+            out.move(j, i);
+            break;
+        }
+    }
     for (int j = 1; j < out.size(); ++j) {
         if (out[j].verdict == Match::Absent) continue;
         const QSet<int> sj = peaksOf(out[j]);

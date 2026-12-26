@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     CodDialog d;
     d.show();
-    d.searchFor(QString::fromUtf8(argc > 1 ? argv[1] : "LiFePO4"));
+    d.searchFor(QString::fromUtf8(argc > 1 ? argv[1] : "CaCO3"));
     auto *t = d.findChild<QTableWidget *>();
     auto *w = new QTimer(&d);
     QObject::connect(w, &QTimer::timeout, &d, [&, w] {

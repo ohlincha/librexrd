@@ -9,7 +9,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 QString f(double v, int d) { return QString::asprintf("%.*f", d, v); }
 void add(QVector<Finding> &out, Finding::Level l, const QString &where, const QString &what, const QString &todo) { out.push_back({l, where, what, todo}); }
-bool sameStructure(const Phase &p, const Phase &q) {   // same symmetry and nearly the same cell (NMC of any composition, LiNiO2)
+bool sameStructure(const Phase &p, const Phase &q) {   // same symmetry and nearly the same cell (another composition)
     auto near = [](double x, double y) { return std::abs(x - y) < 0.025 * y; };
     return p.system == q.system && !p.ops.isEmpty() && p.ops.size() == q.ops.size() && p.atoms.size() > 1 && q.atoms.size() > 1
         && near(p.a, q.a) && near(p.b, q.b) && near(p.c, q.c);
@@ -107,9 +107,9 @@ void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVecto
         || m.cell.system == QLatin1String("monoclinic");
     if (notSeen > 0 && layered && basalFound >= 2 && otherFound <= 1 && otherMissing >= 2)
         addF(QStringLiteral("Mostly its 00l lines are seen (%1 of %2 lines seen; not seen: %3). This fits crystals lying flat in the sample "
-                            "(flakes or plates), which strengthens the 00l lines and weakens the others, as is usual for graphite and "
-                            "layered materials in an electrode or a pressed sample.").arg(m.found).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", ")) + (missing.size() > 6 ? QStringLiteral(", …") : QString())),
-             QStringLiteral("Nothing to do for an electrode. For a powder, grind finer and side-load to see the other lines."));
+                            "(flakes or plates), which strengthens the 00l lines and weakens the others, as is usual for "
+                            "layered materials in a film or a pressed sample.").arg(m.found).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", ")) + (missing.size() > 6 ? QStringLiteral(", …") : QString())),
+             QStringLiteral("Nothing to do for a film or a sheet. For a powder, grind finer and side-load to see the other lines."));
     else if (notSeen > 0 && weakest <= 15)
         addF(QStringLiteral("%1 of its %2 lines not seen (%3): all weak (at most %4 % of its strongest line), probably too weak to show.")
                  .arg(notSeen).arg(m.lines).arg(missing.mid(0, 6).join(QStringLiteral(", ")) + (missing.size() > 6 ? QStringLiteral(", …") : QString())).arg(weakest, 0, 'f', 0),
@@ -321,18 +321,18 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 F.last().answer = true;
             }
             if (std::isfinite(m.x)) {
-                add(F, Finding::Note, name, QStringLiteral("Li roughly %1 per formula unit (x), from the cell volume %2 Å³.").arg(f(m.x, 1), f(r.cells.value(i).ok ? r.cells.value(i).volume : m.cell.volume(), 1)),
-                    QStringLiteral("An estimate: it assumes that the volume is linear in x between FePO₄ and LiFePO₄ and that nothing but Li differs "
-                                   "(no Mn or other metal, no defects). Confirm Li by ICP."));
+                add(F, Finding::Note, name, QStringLiteral("%1 roughly %2 per formula unit (x), from the cell volume %3 Å³.").arg(refs[m.phase].mixElement, f(m.x, 1), f(r.cells.value(i).ok ? r.cells.value(i).volume : m.cell.volume(), 1)),
+                    QStringLiteral("An estimate: it assumes that the volume is linear in x between %1 and %2 and that nothing else differs. "
+                                   "Confirm by chemical analysis.").arg(refs[m.phase].endNames.value(0), refs[m.phase].endNames.value(1)));
                 F.last().answer = true;
             }
             if (!m.missingStrong.isEmpty())
                 add(F, Finding::Note, name, QStringLiteral("Strong line(s) missing: %1.").arg(m.missingStrong.join(QStringLiteral(", "))),
                     QStringLiteral("Preferred orientation (grind finer, side-load) or another phase; do not quantify from intensities."));
             if (!m.textured.isEmpty())
-                add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled foil or sheet "
-                                                           "gives (a current collector, a disc or a spacer), or with another phase on those lines.").arg(m.textured),
-                    QStringLiteral("Expected for foil; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
+                add(F, Finding::Note, name, QStringLiteral("Textured: %1 than in a powder. Consistent with preferred orientation, as a rolled sheet "
+                                                           "gives, or with another phase on those lines.").arg(m.textured),
+                    QStringLiteral("Expected for rolled metal; if this should be a powder, grind it and side-load. Do not quantify from intensities."));
             {
                 QSet<int> others;
                 for (const Match &o2 : r.matches)
@@ -353,7 +353,6 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             add(F, Finding::Note, name, QStringLiteral("Crystallites above ~100 nm: peak widths no longer measure size."), QStringLiteral("Report the size as > 100 nm."));
     }
     QMap<QString, QStringList> sameKind;
-    QSet<QString> withLi;
     for (const Match &m : r.matches) {
         if (m.verdict != Match::Possible || m.twinOf.isEmpty() || !m.missingStrong.isEmpty()) continue;   // a strong line missing rules it out
         bool underFound = true;   // every phase it sits under is one found (Present)
@@ -362,16 +361,13 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         for (const Match &c : r.matches)   // the same structure with nearly the same cell: another composition of what was found, not one more phase
             if (underFound && c.verdict == Match::Present && c.twinOf.isEmpty() && m.twins.contains(c.cell.name) && sameStructure(m.cell, c.cell)) {
                 sameKind[c.cell.name] << m.cell.name;
-                if (std::any_of(c.cell.atoms.cbegin(), c.cell.atoms.cend(), [](const Atom &a) { return a.element == QLatin1String("Li"); })) withLi << c.cell.name;
                 underFound = false;
             }
         if (underFound) r.hidden << QStringLiteral("%1 under %2").arg(m.cell.name, m.twinOf);
     }
     for (auto it = sameKind.cbegin(); it != sameKind.cend(); ++it) {
         add(F, Finding::Note, it.key(),
-            (withLi.contains(it.key())
-                ? QStringLiteral("Same structure, other composition: %1 would give the same lines. The cell is only a guide, because it also changes with the Li content.")
-                : QStringLiteral("Same kind of structure, nearly the same cell: %1 has lines at almost the same angles. The cell and the line intensities tell them apart."))
+            QStringLiteral("Same kind of structure, nearly the same cell: %1 has lines at almost the same angles. The cell is a guide, but it also changes with the composition.")
                 .arg(it.value().join(QStringLiteral(", "))),
             QStringLiteral("Name the structure from this scan and the composition from an analysis (ICP, EDS) or from what was weighed in."));
         F.last().answer = true;
