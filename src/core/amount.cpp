@@ -126,7 +126,7 @@ QString Amounts::statement() const {
     }
     QString t = QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
     QStringList few;
-    for (const PhaseAmount &a : phases) if (a.poor()) few << a.name + a.mark();
+    for (const PhaseAmount &a : phases) if (a.poor()) few << a.name;
     if (!few.isEmpty()) t += QStringLiteral(" %1: too few or uneven lines, so ± is at least 40 % of the amount; the ± of the others allows for it.").arg(few.join(QStringLiteral(", ")));
     return t;
 }

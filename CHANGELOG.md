@@ -9,6 +9,11 @@
 - Weak lines of a minor phase are measured where they must be, also when the peak search does not find them.
 - One peak of its own: Possible, with the names of all references that fit it, best first.
 - Silicon and fluorite are told apart by their cells when no other phase shows the line offset.
+- **Amounts:** a small phase with one usable line, or with uneven ones, no longer costs the amounts of the whole scan. Its own amount is marked, with a ± of at
+  least 40 %; no amounts only when it could be more than 20 wt%. In 500 calculated mixtures 12 % of the scans had no amounts, and 98 % of the amounts were within 2 σ.
+- "A or B" also when only one phase is found, and when two references have the same elements in other proportions.
+- A reference card without atoms: the window says that its absorption is unknown.
+- Upper limits: lines closer than a peak width count together, and fewer phases are "not decidable".
 
 ## 0.2.0 (26 December 2026)
 
