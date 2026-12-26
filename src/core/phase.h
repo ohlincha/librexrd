@@ -80,6 +80,7 @@ struct Match {
     double score = 0;         // 0…1: share of the calculated intensity (in range) found among the measured peaks
     double explained = 0;     // share of the measured peaks this phase accounts for
     double shift = 0;         // common 2θ offset applied (°)
+    double cellOff = 0;       // the largest relative change of an axis from the reference to the cell used
     QVector<int> peakOf;      // per calculated reflection in range: index of the measured peak, or -1
     QVector<Reflection> refl; // the calculated reflections in the measured range
 };

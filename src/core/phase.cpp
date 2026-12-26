@@ -1026,6 +1026,7 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
             Match s = matchOne(pt, powderPattern(q, pt.l1, cov.hi + 1, std::max(0.0, cov.lo - 1)), ip, std::max(-0.30, f.zero - 0.03), std::min(0.30, f.zero + 0.03), tol, 0, cov,
                                f.parameters);
             s.cell = q;
+            s.cellOff = std::max({std::abs(f.a / r.a - 1), std::abs(f.b / r.b - 1), std::abs(f.c / r.c - 1)});
             if (f.zeroFixed) {   // the zero is the matched one, from the whole ±0.3° search: that search counts, not the rematch's
                 const double width = std::min(0.30, f.zero + 0.03) - std::max(-0.30, f.zero - 0.03);
                 s.chance = std::min(1.0, s.chance * (0.60 / tol + 1) / (width / tol + 1));
@@ -1164,6 +1165,14 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         out[j].twinOf = names.join(QStringLiteral(" and "));
         if (out[j].verdict == Match::Present) out[j].verdict = Match::Possible;
         out[j].why += QStringLiteral("; its lines are accounted for by %1: the data cannot tell it apart").arg(out[j].twinOf);
+    }
+    // One scan has one offset (sample height). When a phase found beyond doubt shows it, a merely possible one that fits
+    // only with an offset of its own is chance.
+    if (const auto clear = std::find_if(out.cbegin(), out.cend(), [](const Match &o) { return o.verdict == Match::Present && o.twinOf.isEmpty() && o.found >= 6 && o.chance < 1e-5; }); clear != out.cend()) {
+        const double offset = clear->shift;
+        for (Match &m : out)
+            if (m.verdict == Match::Possible && m.twinOf.isEmpty() && std::abs(m.shift - offset) > 0.2)
+                m.verdict = Match::Absent, m.why += QStringLiteral("; fits only with an offset of %1°, the phases found have %2°").arg(m.shift, 0, 'f', 2).arg(offset, 0, 'f', 2);
     }
     for (Match &m : out) {   // a phase that does not last in air: a few lines that happen to fit are no reason to name it
         if (!phases[m.phase].airSensitive) continue;

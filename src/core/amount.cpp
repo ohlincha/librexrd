@@ -232,6 +232,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr) {
             // a scan has one offset: a clear other phase shows it, and a phase that needs another one by 0.1° or more is out
             const auto clear = std::find_if(ms.cbegin(), ms.cend(), [&](const Match &o) { return &o != &ms[i] && &o != &ms[j] && o.verdict == Match::Present && o.twinOf.isEmpty() && o.found >= 6 && o.chance < 1e-5; });
             if (clear != ms.cend() && std::abs(ms[j].shift - clear->shift) > std::abs(ms[i].shift - clear->shift) + 0.1) continue;
+            if (ms[i].cellOff < 0.001 && ms[j].cellOff > 0.003 && ms[i].found >= 6) continue;   // this one fits with its own cell, the other only with a changed one
             const auto misfit = [&](const Match &m) {   // how far the peak areas are from the calculated intensities (ln, weighted)
                 QMap<int, double> calc;
                 for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity;
