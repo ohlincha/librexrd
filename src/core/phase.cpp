@@ -1016,7 +1016,25 @@ double cellChange(const Pattern &pt, const Phase &ref, const Match &m) {
 // Si, CaF₂ and CeO₂ (Al and LiF; NiO and LaB₆) have lines at nearly the same angles. A displaced sample moves its lines by
 // s·cos θ and so looks like another cell. Each reference is asked: how well do its own cell, a zero error, a displacement
 // and its intensities explain the measured lines?
-struct Fits { double lines = 0, sizes = 0, cell = 0; int used = 0; bool ok = false; };   // χ² of the positions, of the intensities; the change of cell in standard errors
+// χ² of the positions (own: of this reference's lines alone), of the intensities; the change of cell in standard errors
+struct Fits { double lines = 0, own = 0, sizes = 0, cell = 0; int used = 0; bool ok = false; };
+
+// the measured lines to which another phase gives a noticeable part (one that is there and not of the group asked about)
+QSet<int> linesOf(const Pattern &pt, const Match &o, const QSet<int> &asked) {
+    QVector<double> scales;   // area per calculated intensity, on the lines of its own
+    for (int min : {10, 2}) {
+        for (int i = 0; i < o.refl.size(); ++i)
+            if (o.peakOf[i] >= 0 && o.refl[i].intensity >= min && !asked.contains(o.peakOf[i])) scales << pt.peaks[o.peakOf[i]].area / o.refl[i].intensity;
+        if (!scales.isEmpty()) break;
+    }
+    std::sort(scales.begin(), scales.end());
+    const double scale = scales.isEmpty() ? INFINITY : scales[scales.size() / 2];
+    QSet<int> out;
+    for (int i = 0; i < o.refl.size(); ++i)
+        for (int k = 0; k < pt.peaks.size(); ++k)   // also a line hidden in the flank of a stronger peak: it moves and widens that peak
+            if ((k == o.peakOf[i] || std::abs(o.refl[i].tth + o.shift - pt.peaks[k].tth) < std::max(0.15, pt.peaks[k].fwhm)) && o.refl[i].intensity * scale > 0.05 * pt.peaks[k].area) out << k;
+    return out;
+}
 
 double solve(std::vector<std::vector<double>> n, std::vector<double> g, std::vector<double> *x) {   // N x = g; returns g·x
     const int k = int(g.size());
@@ -1034,8 +1052,9 @@ double solve(std::vector<std::vector<double>> n, std::vector<double> g, std::vec
     return sum;
 }
 
-// a: the match that gives the measured lines; ref: the reference asked; clear: another phase that shows the offset, or null
-Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &other, const Match *clear, const Phase *clearRef) {
+// a: the match that gives the measured lines; ref: the reference asked; clear: another phase that shows the offset, or null;
+// foreign: the lines of all other phases, clear among them; mixed: those that clear shares with one of the others
+Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &other, const Match *clear, const Phase *clearRef, const QSet<int> &foreign, const QSet<int> &mixed) {
     constexpr double kZero = 0.05, kDisplaced = 0.25, kCell = 0.0007, kClearCell = 0.0015, kPosition = 0.006, kSize = 0.35;
     Fits f;
     const double lo = std::min(pt.scan.tth.first(), pt.scan.tth.last()), hi = std::max(pt.scan.tth.first(), pt.scan.tth.last());
@@ -1048,8 +1067,6 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
     QMap<int, int> peak;
     for (int i = 0; i < a.refl.size(); ++i)
         if (a.peakOf[i] >= 0 && a.refl[i].intensity >= 2) peak[a.refl[i].h * a.refl[i].h + a.refl[i].k * a.refl[i].k + a.refl[i].l * a.refl[i].l] = a.peakOf[i];
-    QSet<int> foreign;
-    if (clear) for (int i = 0; i < clear->refl.size(); ++i) if (clear->peakOf[i] >= 0) foreign << clear->peakOf[i];
     const int k = clear ? 4 : 3;
     std::vector<std::vector<double>> n(k, std::vector<double>(k, 0));
     std::vector<double> g(k, 0), x;
@@ -1057,6 +1074,8 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
     if (clear) n[3][3] = 1 / (kClearCell * kClearCell);
     double yy = 0;
     int used = 0;
+    struct Line { double y, sig, cosine, tangent; };
+    QVector<Line> own;
     const auto line = [&](double d, int pk, int cell, double extra) {
         const double sine = pt.l1 / (2 * d);
         if (!(sine < 1) || !pt.peaks[pk].fitted) return;
@@ -1065,14 +1084,15 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
         J[0] = 1, J[1] = std::cos(th), J[cell] = -2 * std::tan(th) / kDeg;
         for (int r = 0; r < k; ++r) { g[r] += J[r] * y / (sig * sig); for (int c = 0; c < k; ++c) n[r][c] += J[r] * J[c] / (sig * sig); }
         yy += y * y / (sig * sig);
+        if (cell == 2) own << Line{y, sig, std::cos(th), std::tan(th)};
     };
     for (auto it = peak.cbegin(); it != peak.cend(); ++it)
         if (!foreign.contains(it.value())) line(ref.a / std::sqrt(double(it.key())), it.value(), 2, 0), ++used;
     if (clear) {
-        QSet<int> own(peak.cbegin(), peak.cend()), seen;
+        QSet<int> asked(peak.cbegin(), peak.cend()), seen;
         for (int i = 0; i < clear->refl.size(); ++i) {
             const int pk = clear->peakOf[i];
-            if (pk < 0 || own.contains(pk) || seen.contains(pk) || clear->refl[i].intensity < 10) continue;
+            if (pk < 0 || asked.contains(pk) || mixed.contains(pk) || seen.contains(pk) || clear->refl[i].intensity < 10) continue;
             seen << pk, line(clearRef->d(clear->refl[i].h, clear->refl[i].k, clear->refl[i].l), pk, 3, 0.015);
         }
     }
@@ -1080,6 +1100,8 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
     f.used = used;
     f.lines = yy - solve(n, g, &x);
     f.cell = std::abs(x[2]) / kCell;
+    f.own = x[0] * x[0] / (kZero * kZero) + x[1] * x[1] / (kDisplaced * kDisplaced) + f.cell * f.cell;
+    for (const Line &q : own) f.own += std::pow((q.y - x[0] - x[1] * q.cosine + 2 * x[2] * q.tangent / kDeg) / q.sig, 2);
     // intensities: every line that one of the two references has, found or not
     struct Size { double seen, calc, floor, cap; };
     QVector<Size> sizes;
@@ -1091,9 +1113,9 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
     QSet<int> all;
     for (const auto &m : {mine, theirs}) for (auto it = m.cbegin(); it != m.cend(); ++it) if (it.value() >= 2) all << it.key();
     for (int N : all) {
-        const double sine = pt.l1 * std::sqrt(double(N)) / (2 * a.cell.a);
+        const double sine = pt.l1 * std::sqrt(double(N)) / (2 * ref.a * (1 + x[2]));   // where the lines found say it is
         if (!(sine < 1)) continue;
-        const double t = 2 * std::asin(sine) / kDeg + a.shift, Im = mine.value(N), It = theirs.value(N);
+        const double th = std::asin(sine), t = 2 * th / kDeg + x[0] + x[1] * std::cos(th), Im = mine.value(N), It = theirs.value(N);
         if (t < lo + 0.5 || t > hi - 0.5) continue;
         int pk = peak.value(N, -1);
         bool hidden = false;
@@ -1121,6 +1143,10 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
         double chi = 0;
         for (const Size &q : sizes) { const double z = std::log((q.seen + q.floor + 1e-9) / (scale * q.calc + q.floor + 1e-9)) / kSize; chi += std::min(q.cap, z * z); }
         f.sizes = std::min(f.sizes, chi);
+    }
+    if (!std::isfinite(f.sizes) && !sizes.isEmpty()) {   // its lines all lie under other phases': what remains are lines it does not have
+        f.sizes = 0;
+        for (const Size &q : sizes) if (q.calc < 0.5) { const double z = std::log((q.seen + q.floor + 1e-9) / (q.floor + 1e-9)) / kSize; f.sizes += std::min(q.cap, z * z); }
     }
     f.ok = std::isfinite(f.sizes);
     return f;
@@ -1173,10 +1199,18 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
             if (shared <= std::max(1.0, 0.34 * peaks.size())) { clear = &o; break; }
         }
         const Phase *clearRef = clear ? &phases[clear->phase] : nullptr;
+        QSet<int> foreign, mixed;
+        for (int j = 0; j < out.size(); ++j) {
+            const Match &o = out[j];
+            if (o.verdict != Match::Present || o.ruledOut || !o.twinOf.isEmpty() || group.contains(j)) continue;
+            const QSet<int> its = linesOf(pt, o, peaks);
+            foreign |= its;
+            if (&o != clear) mixed |= its;
+        }
         // is reference x better than y? > 0: yes, beyond kSure: certainly
         const auto better = [&](int x, int y) {
             const Phase &px = phases[out[x].phase], &py = phases[out[y].phase];
-            const Fits fx = howWell(pt, first, px, py, clear, clearRef), fy = howWell(pt, first, py, px, clear, clearRef);
+            const Fits fx = howWell(pt, first, px, py, clear, clearRef, foreign, mixed), fy = howWell(pt, first, py, px, clear, clearRef, foreign, mixed);
             if (!fx.ok || !fy.ok) return 0.0;
             const double lines = fy.lines - fx.lines, sizes = fy.sizes - fx.sizes, sum = lines + sizes;
             const bool against = std::min(lines, sizes) < -kSure && std::max(lines, sizes) > kSure;
@@ -1187,8 +1221,8 @@ void settleLookAlikes(const Pattern &pt, const QVector<Phase> &phases, QVector<M
         for (int j : group) if (j != best && better(j, best) > 0) best = j;
         {   // the lines are not those of any of them: another phase of this kind, judged as before
             const int o = group[best == group[0] ? 1 : 0];
-            const Fits f = howWell(pt, first, phases[out[best].phase], phases[out[o].phase], clear, clearRef);
-            if (f.ok && f.lines > 4 * f.used + 20) continue;
+            const Fits f = howWell(pt, first, phases[out[best].phase], phases[out[o].phase], clear, clearRef, foreign, mixed);
+            if (f.ok && f.own > 4 * f.used + 20) continue;
         }
         QVector<int> open;
         for (int j : group) if (j != best && better(best, j) <= kSure) open << j;

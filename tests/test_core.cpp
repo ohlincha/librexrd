@@ -736,6 +736,25 @@ void testDisplacedLookAlikes() {   // a sample above or below the axis moves its
                 check(present(r) == QStringList{lib[p].name} && r.matches.first().orElse.isEmpty(), qPrintable(QStringLiteral("displaced by %1° to %2°: %3 is named, alone").arg(s).arg(hi).arg(lib[p].name)));
                 if (p == at("Si")) check(r.cells.first().ok && std::abs(r.cells.first().a / lib[p].a - 1) < 0.0006, "the cell of a displaced sample", 1e4 * (r.cells.first().a / lib[p].a - 1), 0);
             }
+    // beside one or two other phases: a line moved or widened by one of them is no line of a look-alike, and the question is settled
+    // (to 85° by the cell and the intensities themselves), not left to the older rule
+    for (const char *n : {"Si", "CaF₂", "CeO₂"})
+        for (const auto &others : {QStringList{"SiO₂ (α-quartz)", "α-Fe₂O₃"}, {"TiO₂ (rutile)", "α-Fe₂O₃"}, {"α-Al₂O₃", "SiO₂ (α-quartz)"}})
+            for (double s : {-0.2, 0.2})
+                for (double hi : {s < 0 ? 85. : 120.}) {
+                    QVector<int> which{at(QString::fromUtf8(n))};
+                    for (const auto &o : others) which << at(o);
+                    const xrd::Result r = xrd::analyseScan(scan(which, s, hi, 13), lib);
+                    const QString what = QStringLiteral("%1 with %2, displaced by %3° to %4°").arg(QString::fromUtf8(n), others.join(QStringLiteral(" and "))).arg(s).arg(hi);
+                    QStringList kind, open;
+                    for (const auto &m : r.matches)
+                        if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && lib[m.phase].system == "cubic") {
+                            kind << lib[m.phase].name;
+                            open = m.orElse;
+                        } else if (m.verdict != xrd::Match::Absent && (s < 0 ? !m.ruledOut : m.twinOf.isEmpty()) && QStringList{"Si", "CaF₂ (fluorite)", "CeO₂"}.contains(lib[m.phase].name)) open << lib[m.phase].name;
+                    check(open.isEmpty(), qPrintable(what + QStringLiteral(": the other two are ruled out, not ") + open.join(QStringLiteral(", "))));
+                    check(kind == QStringList{lib[which[0]].name}, qPrintable(what + QStringLiteral(": named, the only one of its kind")));
+                }
     const xrd::Result gold = xrd::analyseScan(scan({at("Au")}, 0.2, 80, 3), lib);
     check(present(gold).size() == 1 && gold.matches.first().orElse.size() == 1 && gold.amounts.verdict == xrd::Amounts::Check, "gold or silver: both names, check first");
     check(std::any_of(gold.findings.cbegin(), gold.findings.cend(), [](const xrd::Finding &f) { return f.what.contains(QStringLiteral(" or A")) && f.what.contains(QStringLiteral("check first")); }), "and the finding says so");
