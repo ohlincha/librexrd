@@ -8,6 +8,7 @@
 - The example scan is calculated from corundum 80, quartz 14 and silicon 6 wt%.
 - Tested on calculated mixtures, not yet on weighed ones.
 - Lists use the same font as the rest of the window.
+- A phase that fits only with a line offset of its own, which the other phases of the scan do not show, is no longer called possible.
 
 ## 0.1.6 (26 December 2026)
 
