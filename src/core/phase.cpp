@@ -1882,7 +1882,8 @@ CellFit refineSampleCell(const Pattern &pt, const Phase &p, const Match &m, cons
     if (!plain.ok) return plain;
     const CellFit s = refineLines(pt, p, m, exclude, true);
     if (!s.ok) return plain;
-    if (std::abs(s.displacement) > 2 * s.sdisplacement) return s;
+    // one line more than cell terms: the plain fit held the zero error at the mean offset of the lines, which a cell change also causes
+    if (plain.zeroFixed || std::abs(s.displacement) > 2 * s.sdisplacement) return s;
     // no displacement seen: the plain fit. A small one could still be there: at least the uncertainty of the fit that allows it
     const auto wider = [](double &e, double se, double x, double y) { e = std::hypot(std::max(e, se), x - y); };
     wider(plain.sa, s.sa, plain.a, s.a), wider(plain.sb, s.sb, plain.b, s.b), wider(plain.sc, s.sc, plain.c, s.c), wider(plain.svolume, s.svolume, plain.volume, s.volume);

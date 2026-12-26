@@ -11,6 +11,9 @@
 - **Refined cells** allow for the displacement: the typical error in these scans fell from 0.03 % to 0.01 %.
 - **The ± of a cell** now counts a displacement that cannot be seen or fitted, a zero error up to 0.15° and a small number of lines. In 800 calculated scans (cubic,
   tetragonal and hexagonal, to 62°, 90° or 130°) 97 % of the cells were within 2 σ. It is often larger than before, and right: the earlier one was much too small.
+- **A cell from very few lines** (one more than it has parameters: two for a cubic phase, three for a tetragonal or hexagonal one, four for an orthorhombic one): the
+  offset of the lines was taken for a zero error, so another cell than the reference's was hardly seen. In calculated examples (cells up to 1 % larger, displaced by
+  up to 0.3°) the mean error fell from 0.20 % to 0.05 % for cubic, tetragonal and hexagonal phases and from 0.41 % to 0.25 % for orthorhombic ones; 93 to 97 % are within 2 σ.
 - **Look again at earlier results** where one of these was named and the lines had an offset above about 0.1°, and at cells refined from such scans.
 
 ## 0.2.1 (26 December 2026)

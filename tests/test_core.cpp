@@ -709,6 +709,33 @@ void testSampleCellUncertainty() {   // the +- of a cell counts the zero error a
     check(few > 10 && fewWithin >= 0.85 * few, "also with three or four lines", fewWithin, few);
 }
 
+void testCellFromFewLines() {   // one line more than cell terms, another cell than the reference: the offset is not taken for a zero error
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    for (const auto &[name, terms] : {std::pair<const char *, int>{"Si", 1}, {"LiF", 1}, {"TiO₂ (rutile)", 2}, {"SiO₂ (α-quartz)", 2}})
+        for (double expansion : {0.001, 0.005, 0.01}) {
+            const auto p = *std::find_if(lib.cbegin(), lib.cend(), [n = name](const xrd::Phase &q) { return q.name == QString::fromUtf8(n); });
+            xrd::Phase t = p;
+            t.a *= 1 + expansion, t.b *= 1 + expansion, t.c *= 1 + expansion;
+            const auto lines = xrd::powderPattern(p, 1.540598, 100, 15), moved = xrd::powderPattern(t, 1.540598, 100, 15);
+            xrd::Pattern pt;
+            pt.l1 = 1.540598;
+            xrd::Match m;
+            m.cell = p;
+            for (const auto &r : lines) {
+                if (r.intensity < 5 || m.refl.size() > terms) continue;
+                for (const auto &q : moved)
+                    if (q.h == r.h && q.k == r.k && q.l == r.l) {
+                        xrd::Peak k;
+                        k.tth = q.tth, k.fitted = true;
+                        m.shift += (q.tth - r.tth) / (terms + 1);
+                        m.peakOf << int(pt.peaks.size()), m.refl << r, pt.peaks << k;
+                    }
+            }
+            const xrd::CellFit f = xrd::refineSampleCell(pt, p, m);
+            check(f.ok && f.used == terms + 1 && std::abs(f.a / t.a - 1) < 2e-5, qPrintable(QStringLiteral("%1, %2 lines, cell %3 % larger: found").arg(p.name).arg(terms + 1).arg(100 * expansion)), f.a, t.a);
+        }
+}
+
 void testDisplacedLookAlikes() {   // a sample above or below the axis moves its lines by s·cos θ, which looks like another cell
     QVector<xrd::Phase> lib = xrd::builtInPhases();
     const auto at = [&](const QString &n) { for (int i = 0; i < lib.size(); ++i) if (lib[i].name.startsWith(n)) return i; return -1; };
@@ -1073,7 +1100,7 @@ int main(int argc, char **argv) {
     testSilicon();
     testAmounts();
     testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testSampleCellUncertainty(); testMinorBesideClear(); testMinorRepairs();
+    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testSampleCellUncertainty(); testCellFromFewLines(); testMinorBesideClear(); testMinorRepairs();
     testNotIdentified();
     testWeakAndBroad();
     testScaledValues();
