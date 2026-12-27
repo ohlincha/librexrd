@@ -584,6 +584,46 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     return res;
 }
 
+QStringList rietveldMissing(Rietveld *r, const Pattern &pt, const QVector<Phase> &candidates, double monochromator) {
+    QStringList out;
+    if (!r->ok || r->tth.size() < 50 || r->obs.size() != r->tth.size() || r->calc.size() != r->tth.size()) return out;
+    double chi2 = 0;
+    QVector<double> w(r->tth.size()), d(r->tth.size());
+    for (int i = 0; i < r->tth.size(); ++i) w[i] = 1 / std::max(1.0, r->obs[i]), d[i] = r->obs[i] - r->calc[i], chi2 += w[i] * d[i] * d[i];
+    double meanY = 0;
+    for (double v : r->profile.Y) meanY += v / std::max<qsizetype>(1, r->profile.Y.size());
+    const double gof2 = std::isfinite(r->gof) && r->gof > 1 ? r->gof * r->gof : 1;
+    QVector<QVector<double>> pat;   // each candidate's pattern at scale 1
+    QStringList names;
+    for (const Phase &c : candidates) {
+        if (c.atoms.isEmpty() || names.contains(c.name)) continue;
+        bool refined = false;
+        for (const RietveldPhase &p : r->phases) refined |= p.name == c.name;
+        if (refined) continue;
+        RietveldProfile prof = r->profile;
+        prof.Y = {meanY}, prof.march = {1}, prof.axis = {};
+        const QVector<double> p = rietveldPattern({c}, {1}, prof, r->tth, pt.l1, pt.l2, pt.ratio, monochromator);
+        if (p.size() == d.size()) pat << p, names << c.name;
+    }
+    for (;;) {   // the best first, then the difference without it: a phase whose lines the first one explains drops out
+        int best = -1;
+        double bestGain = 0, bestS = 0;
+        for (int k = 0; k < pat.size(); ++k) {
+            if (out.contains(names[k])) continue;
+            double pp = 0, pd = 0;
+            for (int i = 0; i < d.size(); ++i) pp += w[i] * pat[k][i] * pat[k][i], pd += w[i] * pat[k][i] * d[i];
+            if (!(pp > 0)) continue;
+            const double s = pd / pp, gain = s * s * pp;
+            if (s > 5 * std::sqrt(gof2 / pp) && gain > 0.01 * chi2 && gain > bestGain) best = k, bestGain = gain, bestS = s;
+        }
+        if (best < 0) break;
+        out << names[best];
+        for (int i = 0; i < d.size(); ++i) d[i] -= bestS * pat[best][i];
+        r->warnings.push_back({names[best], QStringLiteral("Not refined, but its lines stand in the difference curve."), QStringLiteral("Tick it in Phases found and refine again.")});
+    }
+    return out;
+}
+
 QString rietveldText(const Rietveld &r) {
     if (!r.ok) return QStringLiteral("Rietveld refinement: no result. %1\n").arg(r.error);
     QString s = QStringLiteral("Rietveld refinement%1\n").arg(r.converged ? QString() : QStringLiteral(" (did not settle)"));

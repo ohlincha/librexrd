@@ -64,6 +64,10 @@ struct Rietveld {
 QVector<double> rietveldPattern(const QVector<Phase> &phases, const QVector<double> &scales, const RietveldProfile &prof,
                                 const QVector<double> &tth, double l1, double l2, double ratio, double monochromator = NAN);
 Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o = RietveldOptions());
+// Phases not refined whose lines stand in the difference curve (measured − fit): each is added to r.warnings with
+// "tick it and refine again". A linear scale of each candidate's pattern against the difference; it counts when that scale is
+// positive, at least 5 σ, and takes away at least 1 % of χ². Returns the names found.
+QStringList rietveldMissing(Rietveld *r, const Pattern &pt, const QVector<Phase> &candidates, double monochromator = NAN);
 QString rietveldText(const Rietveld &r);   // plain text: amounts, cells, fit, warnings
 QString rietveldJson(const Rietveld &r);   // the same as JSON (no curves)
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <QTabWidget>
 #include "core/report.h"
 #include "core/rietveld.h"
 
@@ -70,7 +71,8 @@ private:
     Plot *plot_ = nullptr;
     QTableWidget *phases_ = nullptr, *peaks_ = nullptr, *cells_ = nullptr, *layers_ = nullptr, *compare_ = nullptr;
     QTextBrowser *findings_ = nullptr, *summary_ = nullptr;
-    QPushButton *refine_ = nullptr, *rietAdvanced_ = nullptr;
+    QPushButton *refine_ = nullptr;
+    QTabWidget *rietTabs_ = nullptr;   // page Phases: Phases found | Refinement | Refinement details
     QTextBrowser *rietText_ = nullptr, *rietDetails_ = nullptr;
     xrd::Rietveld riet_;
     int rietScan_ = -1;      // the scan riet_ belongs to (-1: none)

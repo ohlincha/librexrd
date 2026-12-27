@@ -103,7 +103,8 @@ int main(int argc, char **argv) {
                 if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && m.phase >= 0) found << (validCell(m.cell) ? m.cell : phases[m.phase]), zero = m.shift;
             xrd::RietveldOptions o = ropt;
             o.zero = zero;
-            const xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
+            xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
+            if (!given) xrd::rietveldMissing(&r, pt, phases, o.monochromator);   // a phase the search missed, seen in the difference
             if (json) std::fputs(xrd::rietveldJson(r).toUtf8().constData(), stdout);
             else std::printf("%s\n%s", qPrintable(p), xrd::rietveldText(r).toUtf8().constData());
             if (!r.ok) ++bad;
