@@ -12,7 +12,7 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
 
 ## What it reads
 
-- Scans: .brml, .raw (RAW1.01 and RAW4), .xrdml, and two-column text (.xy, .csv, .txt).
+- Scans: .brml, .raw (RAW1.01, RAW2 and RAW4), .xrdml, Philips .rd (V3RD), Sietronics .cpi, .xda, GSAS (constant steps), LHPM .dat, and two-column text (.xy, .csv, .txt).
 - References:
   - A search of the Crystallography Open Database (COD) in the program: by formula, elements or name; the structures
     picked become references.
@@ -22,6 +22,35 @@ The screenshot shows the calculated example (Help ▸ Open example scan).
   - Common standard phases are built in, from the Crystallography Open Database (CC0).
   - Your own library: a folder `LibreXRD/phases` in your data folder (Linux `~/.local/share`, Windows `%LOCALAPPDATA%`,
     macOS `~/Library/Application Support`) with CIFs and an `index.csv` (`file,name,note`) is part of the list at every start.
+
+## Tested on weighed mixtures
+
+The mixtures of the round robin of the IUCr Commission on Powder Diffraction, weighed corundum / fluorite / zincite, in wt%; ± is 1 σ. Sample 2 is corrected for the preferred orientation of brucite (flat plates: direction 001, r = 0.65). Sample 4 also has strong and weak absorbers side by side, and gets no amounts.
+
+| Sample | Weighed | Found |
+|---|---|---|
+| 1a | 1.15 / 94.81 / 4.04 | not found (< 2.9) / 96.8 ± 1.0 / 3.2 ± 1.0 |
+| 1b | 94.31 / 4.33 / 1.36 | 96.1 ± 1.1 / 3.0 ± 0.9 / 0.9 ± 0.4 |
+| 1c | 5.04 / 1.36 / 93.59 | 4.0 ± 3.1 / 1.2 ± 0.7 / 94.8 ± 3.2 |
+| 1d | 13.53 / 53.58 / 32.89 | 13.3 ± 1.9 / 53.8 ± 3.9 / 32.9 ± 3.5 |
+| 1e | 55.12 / 29.62 / 15.25 | 57.8 ± 3.6 / 28.3 ± 3.2 / 13.9 ± 2.1 |
+| 1f | 27.06 / 17.72 / 55.22 | 26.8 ± 2.9 / 16.6 ± 2.1 / 56.6 ± 3.3 |
+| 1g | 31.37 / 34.42 / 34.21 | 31.4 ± 3.0 / 34.2 ± 3.2 / 34.4 ± 3.1 |
+| 1h | 35.12 / 34.69 / 30.19 | 35.4 ± 4.2 / 34.3 ± 6.0 / 30.3 ± 3.8 |
+| 3, crystalline part | 43.7 / 28.4 / 27.9 | 43.7 ± 3.6 / 27.7 ± 2.8 / 28.6 ± 3.6 |
+| 2, with brucite | 21.27 / 22.53 / 19.94 / 36.26 | 20.5 ± 3.1 / 22.4 ± 3.5 / 19.4 ± 3.3 / 37.7 ± 7.3 ("Check first") |
+| 4: corundum / magnetite / zircon | 50.46 / 19.64 / 29.90 | no amounts: line intensities too far from a powder's |
+
+The participants of the round robin, on the same supplied scans (Madsen et al., J. Appl. Cryst. 34 (2001) 409–426, Table 4): their means lie within 2.1 wt% of the weighed values for samples 1a–1h, with standard deviations of 0.2–0.5 wt% for 1a and 1b and 0.4–6.4 wt% for 1c–1h. LibreXRD is within 2.7 wt% throughout: inside the usual spread for 1c–1h, but worse than most participants, who refined the whole pattern, for 1a and 1b, where it misses 1.15 wt% corundum.
+
+Doubled or asymmetric lines are recognised as a second phase of the same structure type with another cell and get an amount of their own. `librexrd-cli --series` gives one row per scan,
+`--limits NAME,...` an upper limit for each phase asked for.
+
+A scan made with a variable (automatic) divergence slit is converted to a fixed slit (intensities divided by sin θ) when the .brml or .xrdml file states it; for other files use `librexrd-cli --variable-slit`. The conversion holds while the beam stays on the sample, not near the direct beam (2θ below about 5°).
+
+Preferred orientation (March–Dollase) was tested on 500 calculated mixtures of 2 to 4 phases, one of them oriented (r 0.3 to 2), the direction not given to the program. Amounts are given for 333 of them (203 without the correction), with a median error of 2.5 wt%, and below 7.8 wt% for nine amounts of ten; 82 % lie within 1 σ and 98 % within 2 σ. In 14 mixtures one amount is wrong by more than 2 σ. None of the amounts given for 200 mixtures without orientation is changed by the correction.
+
+Weighed values and scans: Madsen, Scarlett, Cranswick & Lwin, J. Appl. Cryst. 34 (2001) 409–426; Scarlett et al., J. Appl. Cryst. 35 (2002) 383–400.
 
 ## What it reports
 

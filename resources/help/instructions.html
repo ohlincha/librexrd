@@ -1,7 +1,7 @@
 <h2>LibreXRD: instructions</h2>
 <p>LibreXRD analyses powder diffraction scans. It does not control the diffractometer.</p>
 <ol>
-<li><b>Open scans</b>: .brml, .raw (RAW1.01, RAW4), .xrdml, or two-column text (.xy, .csv). A folder opens every scan in it. Files can also be dropped on the window. Opening replaces the scans already open; <b>File ▸ Add scans to compare</b> keeps them and adds more.</li>
+<li><b>Open scans</b>: .brml, .raw (RAW1.01, RAW2 and RAW4), .xrdml, Philips .rd (V3RD), Sietronics .cpi, .xda, GSAS (constant steps), LHPM .dat, or two-column text (.xy, .csv). A folder opens every scan in it. Files can also be dropped on the window. Opening replaces the scans already open; <b>File ▸ Add scans to compare</b> keeps them and adds more.</li>
 <li><b>References</b>: the built-in structures are listed on the left. <b>Add… ▸ Search the open database (COD)</b> finds structures by formula (CaCO3), elements (Ca Mg Si O) or name (hematite) and adds the ones you pick; this needs the internet. <b>Add… ▸ From files</b> takes your own CIFs and reference cards: ICDD PDF cards exported as text or CSV, AMCSD .dif files, or any table of d (or 2θ) and intensity, with h k l if available. Untick a reference to leave it out.</li>
 <li><b>Instrument peak width</b>: the FWHM of a standard (LaB₆ or Si) measured with the same optics. Without it, crystallite sizes are lower limits.</li>
 <li>Read the <b>Summary</b>: the answer in one line, the phases present, then each finding with what to do. <b>Details</b> below them lists the notes
@@ -44,3 +44,24 @@ among the references.</li>
 <p>File ▸ Save report writes the results as text. Help ▸ Open example scan opens a calculated example.</p>
 <h3>Driven from outside</h3>
 <p>Everything this window can do has a command: <code>librexrd-cli --remote help</code> lists them.</p>
+<h3>Variable divergence slit</h3>
+<p>A second phase of the same structure type with another cell (a solid solution in two compositions) shows as doubled or asymmetric lines. It is named with its cell and gets an amount of its own; when its share is not fixed, no amounts are given. Lines moved by less than about a fifth of their width cannot be told from broad ones.</p>
+<p>File, Table of all scans: one row per scan with amounts, cells, the unexplained share, and phases new against the first scan.</p>
+<p>A variable (automatic) slit keeps the illuminated length constant, so every intensity is sin θ times that of a fixed slit. When the .brml or .xrdml file states such a slit, intensities are divided by sin θ (relative to 2θ = 40°) before they are compared, and a note says so. This holds while the beam stays on the sample; not near the direct beam (2θ below about 5°). Other files do not state the slit: <code>librexrd-cli --variable-slit</code> converts them.</p>
+<h3>Tested on weighed mixtures</h3>
+<p>The mixtures of the round robin of the IUCr Commission on Powder Diffraction, weighed corundum / fluorite / zincite, in wt%; ± is 1 σ. Sample 2 is corrected for the preferred orientation of brucite (flat plates: direction 001, r = 0.65). Sample 4 also has strong and weak absorbers side by side, and gets no amounts.</p>
+<table border="1" cellpadding="3" cellspacing="0"><tr><th>Sample</th><th>Weighed</th><th>Found</th></tr>
+<tr><td>1a</td><td>1.15 / 94.81 / 4.04</td><td>not found (&lt; 2.9) / 96.8 ± 1.0 / 3.2 ± 1.0</td></tr>
+<tr><td>1b</td><td>94.31 / 4.33 / 1.36</td><td>96.1 ± 1.1 / 3.0 ± 0.9 / 0.9 ± 0.4</td></tr>
+<tr><td>1c</td><td>5.04 / 1.36 / 93.59</td><td>4.0 ± 3.1 / 1.2 ± 0.7 / 94.8 ± 3.2</td></tr>
+<tr><td>1d</td><td>13.53 / 53.58 / 32.89</td><td>13.3 ± 1.9 / 53.8 ± 3.9 / 32.9 ± 3.5</td></tr>
+<tr><td>1e</td><td>55.12 / 29.62 / 15.25</td><td>57.8 ± 3.6 / 28.3 ± 3.2 / 13.9 ± 2.1</td></tr>
+<tr><td>1f</td><td>27.06 / 17.72 / 55.22</td><td>26.8 ± 2.9 / 16.6 ± 2.1 / 56.6 ± 3.3</td></tr>
+<tr><td>1g</td><td>31.37 / 34.42 / 34.21</td><td>31.4 ± 3.0 / 34.2 ± 3.2 / 34.4 ± 3.1</td></tr>
+<tr><td>1h</td><td>35.12 / 34.69 / 30.19</td><td>35.4 ± 4.2 / 34.3 ± 6.0 / 30.3 ± 3.8</td></tr>
+<tr><td>3, crystalline part</td><td>43.7 / 28.4 / 27.9</td><td>43.7 ± 3.6 / 27.7 ± 2.8 / 28.6 ± 3.6</td></tr>
+<tr><td>2, with brucite</td><td>21.27 / 22.53 / 19.94 / 36.26</td><td>20.5 ± 3.1 / 22.4 ± 3.5 / 19.4 ± 3.3 / 37.7 ± 7.3 ("Check first")</td></tr>
+<tr><td>4: corundum / magnetite / zircon</td><td>50.46 / 19.64 / 29.90</td><td>no amounts: line intensities too far from a powder's</td></tr>
+</table>
+<p>Preferred orientation (March–Dollase) was tested on 500 calculated mixtures of 2 to 4 phases, one of them oriented (r 0.3 to 2), the direction not given to the program. Amounts are given for 333 of them (203 without the correction), with a median error of 2.5 wt%, and below 7.8 wt% for nine amounts of ten; 82 % lie within 1 σ and 98 % within 2 σ. In 14 mixtures one amount is wrong by more than 2 σ. None of the amounts given for 200 mixtures without orientation is changed by the correction.</p>
+<p>Weighed values and scans: Madsen, Scarlett, Cranswick &amp; Lwin, J. Appl. Cryst. 34 (2001) 409–426; Scarlett et al., J. Appl. Cryst. 35 (2002) 383–400.</p>

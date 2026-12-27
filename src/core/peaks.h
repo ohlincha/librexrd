@@ -20,7 +20,9 @@ struct Pattern {
     Scan scan;
     double l1 = NAN, l2 = NAN, ratio = NAN;   // the wavelengths in use (file, or Cu Kα)
     QVector<double> bg;                       // background per point
+    double minSnr = 5;                        // the threshold the peaks were searched with
     double noise = 1;                         // counting noise / √value: 1 for raw counts, else from the scatter (scaled data, cps)
+    double noise2(double tth) const { return noise * noise / (scan.converted() ? Scan::slitFactor(tth) : 1); }   // variance / value there
     QVector<Peak> peaks;                      // reflections, in 2θ order
     QVector<Peak> broad;                      // features wider than the background window (amorphous humps)
     QStringList notes;

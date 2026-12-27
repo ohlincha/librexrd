@@ -1,5 +1,40 @@
 # Changes
 
+## 0.2.3 (26 December 2026)
+
+- **A second phase of the same structure type with another cell** (a solid solution in two compositions) is found from doubled or asymmetric lines, named with its
+  cell, and given an amount of its own; when its share is not fixed, no amounts are given. Before, such a sample was called 100 % of the main phase. Not
+  separable: cells that move the lines by less than about a fifth of their width. Beside other phases it is named only on clear evidence.
+- "100 %" is no longer given when more than 5 % of the peak intensity lies where the only phase has no line; above 1 % the share is stated.
+- Upper limits ("below x") are safe: they allow for texture (plates and needles), a cell up to 0.5 % from the reference, shoulders within three
+  widths of a strong line and a phase of the same structure type at the displacement of the phase found. In calculated mixtures the true amount
+  lay above the limit in 6 % of the cases before, now in 0.5 %; with textured minor phases (r 0.2 to 0.5) in 0.4 % (1.7 % before the texture
+  allowance), with minor phases 3 to 10 times broader in 3 % (8 % before). The limits are wider than before (median of free minor phases 4.8 to
+  13 wt%). The background beside a line leaves out the lines of others. Each limit says what it holds for: lines at most twice as wide as those
+  found, moderate texture. `--limits NAME,...` answers for each phase asked for, with its strongest absent line.
+- Strong lines absent: the smallest line the search would find scales with the data (normalised and per-second scans) and uses the threshold of the search.
+- `librexrd-cli --series [--csv|--json] SCAN...` and File > Table of all scans: amounts, cells, unexplained share, phases new against the first scan.
+- JSON: answers to the phases asked for, cells with errors, second cells, unexplained intensity and whether it could hide a phase.
+- **Variable (automatic) divergence slit:** read from .brml and .xrdml. Such a scan has every intensity multiplied by sin θ; it is now divided by it before any intensity is
+  compared, and a note says so. Before, such scans were taken for preferred orientation and their amounts were wrong or withheld. **Look again at earlier results when the
+  scan was made with a variable slit.** A .raw or two-column file does not state the slit: with `librexrd-cli --variable-slit` it is converted.
+- The wavelength and the tube are read from every .brml (from most of them they were not: "The file gives no wavelength").
+- A phase found by few of its lines while its strong lines are absent is no longer called Present; the absent lines are named.
+- No "broad hump" note where the lines of the phases found are crowded.
+- No content from the cell of a mixed phase when an oxide of one of its metals stands beside it: the cell then does not follow the composition.
+- The JSON output states the slit mode.
+- **Copper that is not there:** a phase was called Present on one peak at a weak line of its own and rises of the scan at others. It now needs a listed peak on
+  one of its strong lines, or good odds with its strongest line under another phase's, or five lines. In 500 calculated scans the phases found are the same as in 0.2.2.
+- **Preferred orientation:** when the lines of a phase do not have a powder's intensities and one direction explains it (March–Dollase), the amounts are corrected and
+  marked "Check first". When several directions describe the lines equally well, the face of a plate or the axis of a needle is taken, and the ± covers the amounts of the others.
+  In 500 calculated mixtures with an oriented phase, amounts are given for 333 (0.2.2: 203), 98 % of them within 2 σ.
+- **No amounts when a phase's own lines are far stronger than its amount gives:** such an amount came out far too low.
+- **One meaning for each number:** peak intensity where the phases found have no line, and peak intensity beyond what their amounts give at their lines, are now said apart.
+- Weak lines of a very strong phase are no longer listed as peaks that no phase explains, if they are at most three times as strong as calculated; equivalent lines count together.
+- **New files:** Siemens/Bruker RAW2 (one range), Philips .rd (V3RD), Sietronics .cpi, .xda, GSAS with constant steps, LHPM .dat. Cut or altered files are refused when the
+  length or the number of counts does not fit. GSAS and LHPM files could be misread as two columns before: open them again.
+- Tested on the weighed mixtures of the IUCr round robin: table in the README and in Help.
+
 ## 0.2.2 (26 December 2026)
 
 - **Displaced samples:** a pure Si, CaF₂ or CeO₂ sample that sat too high or too low could be named as another of the three, or as two of them; so could Al and LiF, or

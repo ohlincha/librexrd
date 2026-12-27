@@ -197,6 +197,7 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         return ok(state());
     });
     add("report", "", "The report of all open scans, as text", "report", [this](const QStringList &) { return w_->results_.isEmpty() ? no(u("No scans open"), {"open FILE"}) : ok({{"text", w_->report()}}); });
+    add("series", "", "One row per open scan: amounts, cells, unexplained share, what is new against the first; tab-separated", "series", [this](const QStringList &) { return w_->results_.isEmpty() ? no(u("No scans open"), {"open FILE"}) : ok({{"text", xrd::seriesTable(w_->results_, false)}}); });
     add("save", "FILE.txt [--replace]", "Saves the report of all open scans", "save report.txt", [this](QStringList a) {
         const bool replace = a.removeAll(u("--replace"));
         const QString f = path(a.join(' '));
@@ -412,7 +413,7 @@ void Remote::bind() {
     name(w.modes_, "page"), name(w.refList_, "references"), name(w.addRef_, "references|search"), name(w.removeRef_, "references"), name(w.inst_, "width");
     name(w.scanTabs_, "scan"), name(w.scan_, "scan"), name(w.plot_, "zoom|peak"), name(w.open_, "open"), name(w.clear_, "clear"), name(w.again_, "analyse");
     name(w.summary_, "answers|details"), name(w.phases_, "table"), name(w.peaks_, "table|peak"), name(w.cells_, "table"), name(w.layers_, "table"), name(w.compare_, "table|scan");
-    const QMap<QString, const char *> menu{{u("Open scans…"), "open"}, {u("Open folder…"), "open"}, {u("Add scans to compare…"), "add"}, {u("Add references…"), "references"}, {u("Save report…"), "save"}, {"Copy result", "copy"}, {"Quit", "quit"},
+    const QMap<QString, const char *> menu{{u("Open scans…"), "open"}, {u("Table of all scans…"), "series"}, {u("Open folder…"), "open"}, {u("Add scans to compare…"), "add"}, {u("Add references…"), "references"}, {u("Save report…"), "save"}, {"Copy result", "copy"}, {"Quit", "quit"},
         {"Instructions", "help"}, {"Methods and references", "help"}, {"Open example scan", "example"}, {"About LibreXRD", "help"}, {u("Search the open database (COD)…"), "search"}, {u("From files…"), "references"}};
     for (QAction *a : w.menuBar()->findChildren<QAction *>() + w.addRef_->menu()->actions() + w.findChildren<QAction *>()) if (menu.contains(a->text())) name(a, menu[a->text()]);
 }

@@ -18,6 +18,7 @@ struct Finding {
 struct Options {
     double instFwhm = NAN;   // ° 2θ: the instrument's own peak width (from a standard); NaN: unknown
     double K = 0.9;          // Scherrer constant
+    QStringList ask;         // phases asked for: a verdict with a limit for each, found or not
     double minSnr = 5;       // peak detection threshold (counting-noise σ)
 };
 
@@ -33,6 +34,9 @@ struct Result {
     QVector<Match> matches;
     QVector<CellFit> cells;    // per match (ok only for those found and refined)
     QVector<PhaseSize> sizes;  // per match
+    QVector<SecondCell> seconds;   // a second phase of the same structure type beside one found (suspected or found)
+    struct Asked { QString name, text; Match::Verdict verdict = Match::Absent; double wt = NAN, sWt = NAN, below = NAN, absentAt = NAN; bool known = false; };
+    QVector<Asked> asked;      // the answers to Options::ask
     QVector<Basal> basal;
     QVector<int> unexplained, stronger;
     QStringList kbeta;         // unexplained peaks that are Kβ or W Lα lines of strong peaks, as text
@@ -50,6 +54,7 @@ struct Result {
 };
 
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o = Options());
+QString seriesTable(const QVector<Result> &results, bool csv);   // rows: scans; what is new against the first
 QJsonObject amountsObject(const Result &r);                 // the amounts of one scan for another program
 QByteArray amountsJson(const QVector<Result> &results);
 QString reportHead(const Options &o);   // what holds for the whole report

@@ -156,11 +156,13 @@ static double noiseFactor(const QVector<double> &y, const QVector<double> &bg) {
 
 Pattern analyse(const Scan &scan, const PeakOptions &o) {
     Pattern pt;
+    pt.minSnr = o.minSnr;
     pt.scan = scan;
+    if (scan.slit == Scan::SlitVariable) pt.scan.toFixedSlit();   // before any intensity is compared
     pt.l1 = scan.lambda1 > 0.1 ? scan.lambda1 : 1.540598;
     pt.l2 = scan.lambda2 > 0.1 ? scan.lambda2 : std::abs(pt.l1 - 1.540598) < 1e-3 ? 1.544426 : NAN;
     pt.ratio = std::isfinite(scan.ratio) ? scan.ratio : 0.5;
-    const QVector<double> &x = scan.tth, &y = scan.counts;
+    const QVector<double> &x = scan.tth, &y = pt.scan.counts;
     const int n = x.size();
     const double step = std::abs(scan.step());
     if (n < 20 || !(step > 0)) {
@@ -176,8 +178,12 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
     pt.bg = snipBackground(y, std::max(2, int(points(o.bgWindow / 2))));
     // counting noise: sqrt(counts) when the file holds counts. Scaled values (a refinement's export, normalised data, cps)
     // have the same form with another factor, taken from the scatter in the data
-    pt.noise = noiseFactor(y, pt.bg);
-    auto sigma = [&](int i) { return pt.noise * std::sqrt(std::max(y[i], pt.noise * pt.noise)); };
+    {
+        QVector<double> raw = pt.bg;   // the counts as measured tell the noise
+        if (pt.scan.converted()) for (int i = 0; i < n; ++i) raw[i] *= Scan::slitFactor(x[i]);
+        pt.noise = noiseFactor(pt.scan.converted() ? pt.scan.measured : y, raw);
+    }
+    auto sigma = [&](int i) { const double f2 = pt.noise2(x[i]); return std::sqrt(f2 * std::max(y[i], f2)); };
     QVector<double> net(n);
     for (int i = 0; i < n; ++i) net[i] = y[i] - pt.bg[i];
     // search: local maxima of the 5-point smoothed net signal that stand minSnr σ above the background
@@ -283,10 +289,12 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
             p.tth = x[i], p.height = hump[i], p.fwhm = std::abs(x[b] - x[a]), p.snr = hump[i] / sigma(i) * std::sqrt(double(Wh));
             p.d = dSpacing(p.tth, pt.l1);
             // the tails of crowded peaks also lift the narrow background: a hump must not be mostly under peaks
-            double under = 0;
+            // (in a crowded region the narrow background never comes down between the lines: peaks within the hump's
+            // width that together stand far above it explain it)
+            double under = 0, area = 0;
             for (const Peak &q : pt.peaks)
-                if (std::abs(q.tth - p.tth) < p.fwhm / 2) under += 3 * q.fwhm;
-            if (p.fwhm > o.bgWindow && p.fwhm < 15 && under < 0.3 * p.fwhm) pt.broad << p;   // wider than 15°: the background's own shape
+                if (std::abs(q.tth - p.tth) < p.fwhm / 2) under += 3 * q.fwhm, area += q.height * q.fwhm;
+            if (p.fwhm > o.bgWindow && p.fwhm < 15 && under < 0.3 * p.fwhm && area < 0.5 * p.height * p.fwhm) pt.broad << p;   // wider than 15°: the background's own shape
         }
     }
     merge(pt.broad);

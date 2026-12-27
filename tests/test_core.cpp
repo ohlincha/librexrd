@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <tuple>
 
 namespace {
 int failures = 0;
@@ -1022,6 +1023,18 @@ void testAmounts() {
     for (const ElementAmount &e : r.amounts.elements) at += e.at;
     check(std::abs(sum - 100) < 1e-6 && std::abs(at - 100) < 1e-6, "wt% and at.% sum to 100", sum, at);
     check(!r.amounts.limits.isEmpty() && r.amounts.limits[0].wt < 2, "limit of a phase that is not there (wt%)", r.amounts.limits.value(0).wt, 2);
+    {   // the same sample with a variable slit: every count, background included, times sin θ
+        Scan v = mix({{al, 60}, {ru, 40}});
+        const Result fix = analyseScan(v, {al, ru});
+        for (int i = 0; i < v.tth.size(); ++i) v.counts[i] = std::round(v.counts[i] * Scan::slitFactor(v.tth[i]));
+        const Result ignored = analyseScan(v, {al, ru});
+        v.slit = Scan::SlitVariable;
+        const Result var = analyseScan(v, {al, ru});
+        const auto wt = [](const Result &r) { return r.amounts.phases.value(0).wt; };
+        check(fix.amounts.phases.size() == 2 && std::abs(wt(var) - wt(fix)) < 1, "variable slit: the amounts of a fixed one", wt(var), wt(fix));
+        check(std::abs(wt(ignored) - wt(fix)) > 1 || ignored.amounts.phases.value(0).scatter > 2 * var.amounts.phases.value(0).scatter, "ignored, the slit spoils them", wt(ignored), wt(fix));
+        check(var.pt.scan.converted() && var.pt.scan.measured == v.counts, "the measured counts are kept");
+    }
     const Result u = analyseScan(mix({{al, 40}, {ru, 20}, {ce, 40}}), {al, ru});
     check(!u.amounts.shown() && u.amounts.elements.isEmpty() && !std::isfinite(u.amounts.phases.value(0).wt), "no amounts when most of the intensity is unexplained", u.amounts.unexplained);
     const auto lines = builtInPhases();
@@ -1049,7 +1062,7 @@ void testAmounts() {
     const Result one = analyseScan(mix({{al, 100}}), {al, ce});
     check(one.amounts.phases.size() == 1 && std::abs(one.amounts.phases[0].wt - 100) < 1e-9 && one.amounts.statement().contains("only one"), "one phase: 100 % and why");
     QString why;
-    check(u.amounts.cell(u.amounts.phases.value(0).match, &why).startsWith("no amount: ") && why.contains("not explained"), "no amount: the reason");
+    check(u.amounts.cell(u.amounts.phases.value(0).match, &why).startsWith("no amount: ") && why.contains("have no line"), "no amount: the reason");
     // a small phase with one usable line: its own ± is large and marked, the others keep their amounts
     const auto of = [](const Result &x, const Phase &p) { for (const PhaseAmount &a : x.amounts.phases) if (a.name == p.name) return a; return PhaseAmount(); };
     const Phase &qz = lib["1011172"], &an = lib["9009086"];
@@ -1089,38 +1102,418 @@ void testAmounts() {
     Phase split = an;
     split.system = "orthorhombic", split.b = split.a * 1.0015, split.source = "test";
     const auto below = [&](const Phase &p) { return analyseScan(clean, {al, ru, p}).amounts.limits.value(0).wt; };
-    check(std::abs(below(split) / below(an) - 1) < 0.25, "upper limit of a phase with split lines", below(split), below(an));
+    // What matters is that the limit is safe and not needlessly wide; that it equals the unsplit one does not (which lines lie
+    // free differs between the two). Safe: mixed in at most at its limit, the phase is found with an amount or its limit stays
+    // above what is there. Not wide: the split lines carry the same intensity, so the limit is not much above the unsplit one.
+    const double lSplit = below(split), lOne = below(an);
+    check(lSplit > 0 && lSplit < 1.25 * lOne, "upper limit of a phase with split lines: not wider than with single lines", lSplit, lOne);
+    for (const double part : {0.5, 0.9}) {
+        const double t = part * lSplit;
+        const Result r2 = analyseScan(mix({{al, 70 * (1 - t / 100)}, {ru, 30 * (1 - t / 100)}, {split, t}}), {al, ru, split});
+        const double given = of(r2, split).wt, lim = r2.amounts.limits.value(0).wt;
+        check(std::isfinite(given) || !(lim < t), "upper limit of a phase with split lines: not below the amount there", std::isfinite(given) ? given : lim, t);
+    }
     const QJsonObject j = amountsObject(r);
     check(j["phases"].toArray().size() == 3 && j["not_seen"].toObject().contains("amorphous_wt_percent") && j["verdict"].isString(), "amounts for another program");
 }
 
-int main(int argc, char **argv) {
+// Files of older diffractometers and programs, written here in the layout of each; and cut or altered ones.
+// the slit as the files state it: .xrdml (divergenceSlit) and .brml (a zip; primary VarSlit), small calculated files
+static QByteArray storedZip(const char *name, const QByteArray &data) {
+    quint32 crc = 0xffffffffu;
+    for (char ch : data) { crc ^= quint8(ch); for (int k = 0; k < 8; ++k) crc = crc & 1 ? (crc >> 1) ^ 0xedb88320u : crc >> 1; }
+    crc ^= 0xffffffffu;
+    QByteArray z;
+    auto u16 = [&](quint16 v) { z.append(char(v & 0xff)).append(char(v >> 8)); };
+    auto u32 = [&](quint32 v) { u16(quint16(v & 0xffff)), u16(quint16(v >> 16)); };
+    const quint16 n = quint16(std::strlen(name));
+    u32(0x04034b50u), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(quint32(data.size())), u32(quint32(data.size())), u16(n), u16(0);
+    z.append(name).append(data);
+    const quint32 cd = quint32(z.size());
+    u32(0x02014b50u), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(quint32(data.size())), u32(quint32(data.size())), u16(n), u16(0), u16(0), u16(0), u16(0), u32(0), u32(0);
+    z.append(name);
+    const quint32 cdSize = quint32(z.size()) - cd;
+    u32(0x06054b50u), u16(0), u16(0), u16(1), u16(1), u32(cdSize), u32(cd), u16(0);
+    return z;
+}
+
+void testSlitFromFiles() {
+    QTemporaryDir d;
+    xrd::Scan s;
+    QString e;
+    const char *xsi = "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+    auto xrdml = [&](const char *slit) {
+        return QByteArray("<?xml version=\"1.0\"?><xrdMeasurements ") + xsi + "><xrdMeasurement><incidentBeamPath>" + slit + "</incidentBeamPath>"
+               "<scan><dataPoints><positions axis=\"2Theta\"><listPositions>20 30 40 60</listPositions></positions>"
+               "<intensities unit=\"counts\">100 100 100 100</intensities></dataPoints></scan></xrdMeasurement></xrdMeasurements>";
+    };
+    check(xrd::readScan(writeFile(d, "v.xrdml", xrdml("<divergenceSlit xsi:type=\"programmableDivergenceSlitType\"><irradiatedLength unit=\"mm\">10</irradiatedLength></divergenceSlit>")), &s, &e)
+          && s.slit == xrd::Scan::SlitVariable && std::abs(s.illuminated - 10) < 1e-9, "xrdml: a slit that keeps the irradiated length is variable", s.illuminated, 10);
+    check(xrd::readScan(writeFile(d, "f.xrdml", xrdml("<divergenceSlit xsi:type=\"fixedDivergenceSlitType\"><height unit=\"mm\">0.38</height></divergenceSlit>")), &s, &e)
+          && s.slit == xrd::Scan::SlitFixed, "xrdml: a fixed slit");
+    check(xrd::readScan(writeFile(d, "p.xrdml", xrdml("<divergenceSlit xsi:type=\"programmableDivergenceSlitType\"><angle unit=\"deg\">0.5</angle></divergenceSlit>")), &s, &e)
+          && s.slit == xrd::Scan::SlitFixed && std::abs(s.opening - 0.5) < 1e-9, "xrdml: a programmable slit held at one angle is fixed", s.opening, 0.5);
+    check(xrd::readScan(writeFile(d, "n.xrdml", xrdml("")), &s, &e) && s.slit == xrd::Scan::SlitNotStated, "xrdml: no slit stated");
+
+    auto brml = [&](const char *name, const char *mode, const char *child) {
+        QByteArray x = QByteArray("<?xml version=\"1.0\"?><RawData ") + xsi + "><DataRoutes><DataRoute><ScanInformation><ScanAxes>"
+                       "<ScanAxisInfo AxisId=\"TwoTheta\"/><ScanAxisInfo AxisId=\"Theta\"/></ScanAxes></ScanInformation>";
+        for (int i = 0; i < 4; ++i) x += QByteArray("<Datum>1,1,") + QByteArray::number(20 + 10 * i) + "," + QByteArray::number(10 + 5 * i) + ",100</Datum>";
+        x += QByteArray("</DataRoute></DataRoutes><FixedInformation><Instrument><BeamPathContainers><BeamPathContainerAbc><Components>"
+                        "<InfoData xsi:type=\"VarSlitInfoData\" LogicName=\"") + name + "\" Mode=\"" + mode + "\">" + child + "</InfoData>"
+             "</Components></BeamPathContainerAbc></BeamPathContainers></Instrument></FixedInformation></RawData>";
+        return storedZip("Experiment0/RawData0.xml", x);
+    };
+    check(xrd::readScan(writeFile(d, "v.brml", brml("PrimaryVariableSlit", "FixedSampleIllumination", "<FixedSampleIllumination Value=\"12\"/>")), &s, &e)
+          && s.slit == xrd::Scan::SlitVariable && std::abs(s.illuminated - 12) < 1e-9 && s.tth.size() == 4, "brml: a primary slit at a fixed illuminated length is variable", s.illuminated, 12);
+    if (s.slit == xrd::Scan::SlitVariable) {
+        const xrd::Pattern p = xrd::analyse(s);
+        check(p.scan.converted() && std::abs(p.scan.counts[0] - 100 / xrd::Scan::slitFactor(20)) < 1e-6 && std::abs(p.scan.counts[2] - 100) < 1e-6,
+              "brml: variable slit converted to a fixed one (counts / sin θ, equal at 40°)", p.scan.counts.value(0), 100 / xrd::Scan::slitFactor(20));
+    }
+    check(xrd::readScan(writeFile(d, "f.brml", brml("PrimaryVariableSlit", "Opening", "<Opening Value=\"0.3\"/>")), &s, &e)
+          && s.slit == xrd::Scan::SlitFixed && std::abs(s.opening - 0.3) < 1e-9, "brml: a primary slit at one opening is fixed", s.opening, 0.3);
+    check(xrd::readScan(writeFile(d, "s.brml", brml("SecondaryVariableSlit", "FixedSampleIllumination", "<FixedSampleIllumination Value=\"12\"/>")), &s, &e)
+          && s.slit == xrd::Scan::SlitNotStated, "brml: a secondary slit says nothing of the divergence");
+}
+
+void testAbsentLinesHumpsCellContent() {   // strong lines absent; humps between crowded lines; no composition from the cell beside an oxide that forbids it
+    QVector<xrd::Phase> lib;
+    xrd::Phase goethite, hematite, corundum, v2o5;
+    for (const auto &p : xrd::builtInPhases()) {
+        if (p.name.startsWith(QStringLiteral("α-FeOOH"))) goethite = p;
+        else if (p.name.startsWith(QStringLiteral("α-Fe₂O₃"))) hematite = p;
+        else if (p.name.startsWith(QStringLiteral("α-Al₂O₃"))) corundum = p;
+        else if (p.name.startsWith(QStringLiteral("V₂O₅"))) v2o5 = p;
+    }
+    check(!goethite.name.isEmpty() && !hematite.name.isEmpty() && !corundum.name.isEmpty() && !v2o5.name.isEmpty(), "library: goethite, hematite, corundum, V₂O₅");
+    auto lines = [](const xrd::Phase &p, double scale, double below = 1e9) {
+        QVector<Refl> refl;
+        for (const auto &r : xrd::powderPattern(p, 1.5406, 80, 15)) if (r.intensity >= 2 && r.intensity < below) refl << Refl{r.d, r.intensity * scale};
+        return refl;
+    };
+    auto of = [](const xrd::Result &r, const QVector<xrd::Phase> &l, const QString &name) {
+        for (const auto &m : r.matches) if (l[m.phase].name == name) return m;
+        return xrd::Match();
+    };
+    // 1. a solid solution with iron, alone and beside hematite: beside it, the content is not taken from the cell
+    xrd::Phase endA = goethite, endB = goethite;
+    endA.name = "End A", endB.name = "End B";
+    endA.a *= 0.955, endA.b *= 0.965, endA.c *= 1.015;
+    xrd::Phase mix = xrd::solidSolution(endA, endB, "H", "Fe mixture", "Fe O2 H");
+    QVector<xrd::Phase> ss{endA, endB, mix, hematite, corundum};
+    xrd::Phase q = mix;
+    for (int i = 0; i < 3; ++i) (i == 0 ? q.a : i == 1 ? q.b : q.c) = mix.ends[0][i] + 0.45 * (mix.ends[1][i] - mix.ends[0][i]);
+    auto refused = [](const xrd::Result &r) {
+        return std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &f) { return f.what.startsWith(QLatin1String("No H content from the cell")); });
+    };
+    const auto alone = xrd::analyseScan(synthetic(lines(q, 60), 60, 0.5, 5, 200, 0.05), ss);
+    const auto beside = xrd::analyseScan(synthetic(lines(q, 60) + lines(hematite, 40), 60, 0.5, 5, 200, 0.05), ss);
+    check(of(alone, ss, mix.name).verdict == xrd::Match::Present && !refused(alone), "solid solution alone: its content from the cell");
+    check(of(beside, ss, mix.name).verdict == xrd::Match::Present && of(beside, ss, hematite.name).verdict == xrd::Match::Present && refused(beside),
+          "solid solution with iron beside an iron oxide: no content from the cell");
+    const auto other = xrd::analyseScan(synthetic(lines(q, 60) + lines(corundum, 40), 60, 0.5, 5, 200, 0.05), ss);
+    check(of(other, ss, mix.name).verdict == xrd::Match::Present && !refused(other), "beside an oxide without iron: the content from the cell");
+
+    // 2. V₂O₅ (many lines) beside corundum: its strongest line and a few weak ones, its other strong lines absent: not present
+    const QVector<xrd::Phase> two{corundum, v2o5};
+    QVector<Refl> some;
+    double top = 0, dTop = 0;
+    for (const auto &r : xrd::powderPattern(v2o5, 1.5406, 80, 15)) {
+        if (r.intensity > top) top = r.intensity, dTop = r.d;
+        if (r.intensity >= 8 && r.intensity < 30) some << Refl{r.d, 150 * r.intensity};
+    }
+    some << Refl{dTop, 150 * top};
+    const auto weak = xrd::analyseScan(synthetic(lines(corundum, 60) + some, 60, 0.5, 7), two);
+    const auto m = of(weak, two, v2o5.name);
+    check(m.verdict != xrd::Match::Present, "the strongest line and weak ones, other strong lines absent: not present", int(m.verdict), 1);
+    const auto full = xrd::analyseScan(synthetic(lines(corundum, 60) + lines(v2o5, 60), 60, 0.5, 7), two);
+    check(of(full, two, v2o5.name).verdict == xrd::Match::Present, "all its lines: present");
+    // the same, weaker, on a low background, in counts and normalised (counts / 10⁴): the smallest line the search finds scales with the data
+    QVector<Refl> faint = some;
+    for (Refl &x : faint) x.height *= 0.1;
+    xrd::Scan low = synthetic(lines(corundum, 6) + faint, 60, 0.5, 7, 2), cps = low;
+    for (double &c : cps.counts) c /= 10000;
+    for (int k = 0; k < 2; ++k) {
+        const auto w = of(xrd::analyseScan(k ? cps : low, two), two, v2o5.name);
+        check(w.verdict != xrd::Match::Present, "low background, counts or normalised: strong lines absent, not present", int(w.verdict), k);
+    }
+
+    // 3. a low swelling under crowded lines is not amorphous material; the same swelling where no line stands is
+    auto hump = [&](double at) {
+        xrd::Scan s = synthetic(lines(v2o5, 60), 40, 0.5, 9, 200);
+        for (int i = 0; i < s.tth.size(); ++i) s.counts[i] += std::round(800 * std::exp(-0.5 * std::pow((s.tth[i] - at) / 3, 2)));   // 7° wide
+        const auto r = xrd::analyseScan(s, QVector<xrd::Phase>{v2o5});
+        return std::any_of(r.findings.cbegin(), r.findings.cend(), [](const xrd::Finding &f) { return f.what.startsWith(QLatin1String("Broad hump")); });
+    };
+    QVector<double> at;   // where V₂O₅'s calculated lines crowd most
+    double crowd = 0, sparse = 1e9, cAt = 0, sAt = 0;
+    const auto vl = xrd::powderPattern(v2o5, 1.540598, 75, 18);
+    for (double t = 25; t <= 65; t += 0.5) {
+        const auto k = std::count_if(vl.cbegin(), vl.cend(), [&](const xrd::Reflection &r) { return r.intensity >= 0.5 && std::abs(r.tth - t) < 3.5; });
+        if (k > crowd) crowd = k, cAt = t;
+        if (k < sparse) sparse = k, sAt = t;
+    }
+    check(crowd > 7 && sparse < 4, "V₂O₅: crowded and empty places", crowd, sparse);
+    check(!hump(cAt), "a swelling under crowded lines: no broad hump", cAt);
+    check(hump(sAt), "the same swelling where no line stands: a broad hump", sAt);
+}
+
+void testOlderFormats() {
+    QTemporaryDir d;
+    const int n = 41;   // 10 to 18 degrees, 0.2 degrees per step
+    QVector<int> y;
+    for (int i = 0; i < n; ++i) y << (i * i % 57 + 3) * (i * i % 57 + 3);
+    const auto put = [](QByteArray &b, int at, auto v) { std::memcpy(b.data() + at, &v, sizeof v); };
+    QByteArray raw(256 + 60 + 4 * n, 0), rd(250 + 2 * n, 0), cpi, xda, gss, lhpm;
+    raw.replace(0, 4, "RAW2"), put(raw, 4, quint16(1)), raw.replace(188, 2, "Cu"), put(raw, 190, 1.5406f), put(raw, 194, 1.5443f), put(raw, 198, 0.5f);
+    put(raw, 256, quint16(60)), put(raw, 258, quint16(n)), put(raw, 264, 3.0f), put(raw, 268, 0.2f), put(raw, 272, 10.0f);
+    rd.replace(0, 4, "V3RD"), put(rd, 94, 1.54056), put(rd, 102, 1.54439), put(rd, 110, 0.5), put(rd, 214, 0.2), put(rd, 222, 10.0), put(rd, 230, 18.0);
+    cpi = "SIETRONICS XRD SCAN\n10.000\n18.000\n0.200\nCu\n1.54056\n1-1-2000\n1\nx\nSCANDATA\n";
+    xda = "This file was converted to xda by WinFit!\r\n\r\n   10.0000   18.0000    0.2000    1.0000\r\n";
+    gss = QByteArray("x").leftJustified(80) + "\nBANK    1         41         5 CONST       1000.00     20.00     0.000     0.000\n";
+    lhpm = "x\nDiffrType A\nAnode Cu    Alpha1  1.54056    Alpha2  1.54439    Ratio  0.50000\nMonochromatorUsed YES\n  10.000   0.200  18.000    StepTime   3.00\n";
+    for (int i = 0; i < n; ++i) {
+        put(raw, 316 + 4 * i, float(y[i])), put(rd, 250 + 2 * i, quint16(10 * (i * i % 57 + 3)));
+        const QByteArray v = QByteArray::number(y[i]), end = i % 10 == 9 || i == n - 1 ? "\n" : "";
+        cpi += v + "\n", xda += (v + ".").rightJustified(7) + end, gss += " 1" + v.rightJustified(6) + end, lhpm += v.rightJustified(8) + end;
+    }
+    const QVector<QPair<const char *, QByteArray>> files{{"a.raw", raw}, {"a.rd", rd}, {"a.cpi", cpi}, {"a.xda", xda}, {"a.gss", gss}, {"a.dat", lhpm}};
+    for (const auto &f : files) {
+        xrd::Scan s;
+        QString e;
+        bool same = xrd::readScan(writeFile(d, f.first, f.second), &s, &e) && s.tth.size() == n;
+        for (int i = 0; same && i < n; ++i) same = s.counts[i] == y[i] && std::abs(s.tth[i] - 10 - 0.2 * i) < 1e-4;
+        check(same, f.first, s.tth.size(), n);
+        bool refused = true;
+        for (int cut = 5; cut < f.second.size() - 12; cut += 7) {   // cut inside the data or the header
+            e.clear();
+            const bool read = xrd::readScan(writeFile(d, "cut", f.second.left(cut)), &s, &e);
+            refused = refused && (read ? s.tth.size() < n && s.format == QLatin1String("columns") : !e.isEmpty());
+        }
+        check(refused, "cut files of an older format are refused", 0, 0);
+    }
+    xrd::Scan s;
+    QString e;
+    put(raw, 4, quint16(3));
+    check(!xrd::readScan(writeFile(d, "r.raw", raw), &s, &e) && e.contains("3 ranges"), "RAW2 with several ranges refused");
+    rd[1] = '5';
+    check(!xrd::readScan(writeFile(d, "r.rd", rd), &s, &e) && e.contains("V3RD"), "another .rd version refused");
+    gss.replace("CONST", "RALF ");
+    check(!xrd::readScan(writeFile(d, "r.gss", gss), &s, &e) && e.contains("CONST"), "GSAS file with other steps refused");
+}
+
+void testPreferredOrientation() {
+    using namespace xrd;
+    QVector<Phase> br;
+    QString error;
+    check(parseCif(QStringLiteral("data_b\n_chemical_name_mineral Brucite\n_chemical_formula_sum 'H2 Mg O2'\n_cell_length_a 3.147\n_cell_length_b 3.147\n_cell_length_c 4.769\n"
+                                  "_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 120\n_symmetry_space_group_name_H-M 'P -3 m 1'\nloop_\n_atom_site_label\n_atom_site_type_symbol\n"
+                                  "_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nMg Mg 0 0 0\nO O 0.33333 0.66667 0.2216\nH H 0.33333 0.66667 0.43\n"), &br, &error) && br.size() == 1, "brucite read");
+    if (br.isEmpty()) return;
+    QHash<QString, Phase> lib;
+    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "9007432", "9009008", "2101167", "1010990"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    const Phase &al = lib["9008081"], &ru = lib["9007432"], &ce = lib["9009008"], &he = lib["2101167"], &lif = lib["1010990"];
+    // the function: plane on the axis r^-3, plane across it r^1.5, equivalents averaged, mean over all directions 1
+    const auto line = [](int h, int k, int l) { Reflection r{}; r.h = h, r.k = k, r.l = l; return r; };
+    for (double r : {0.4, 0.7, 1.0, 1.8}) {
+        check(std::abs(marchDollase(br[0], line(0, 0, 2), {0, 0, 1}, r) * r * r * r - 1) < 1e-9, "March-Dollase, plane on the axis", r);
+        check(std::abs(marchDollase(br[0], line(1, 1, 0), {0, 0, 1}, r) / std::pow(r, 1.5) - 1) < 1e-9, "March-Dollase, plane across the axis", r);
+        check(std::abs(marchDollase(lif, line(2, 0, 0), {0, 0, 1}, r) / ((std::pow(r, -3) + 2 * std::pow(r, 1.5)) / 3) - 1) < 1e-9, "March-Dollase, mean over the equivalents", r);
+        double sum = 0;
+        for (int i = 0; i < 2000; ++i) {   // equal steps of cos: equal parts of the sphere
+            const double c = (i + 0.5) / 2000;
+            sum += marchDollase(ru, line(int(1e6 * ru.a * std::sqrt(1 - c * c)), 0, int(1e6 * ru.c * c)), {0, 0, 1}, r) / 2000;
+        }
+        check(std::abs(sum - 1) < 1e-3, "March-Dollase, mean over all directions", sum, 1);
+    }
+    // mixtures by weight; the first phase textured along 001
+    const auto mix = [](const QVector<QPair<Phase, double>> &parts, double r) {
+        std::mt19937 rng(7);
+        QVector<QPair<double, double>> v;
+        double top = 0;
+        for (int k = 0; k < parts.size(); ++k)
+            for (const Reflection &l : absolutePattern(parts[k].first, 1.540598, 104, 8))
+                v << qMakePair(l.tth, parts[k].second * l.intensity * (k ? 1 : marchDollase(parts[k].first, l, {0, 0, 1}, r)) * parts[k].first.volume() / cellContent(parts[k].first).mass), top = std::max(top, v.last().second);
+        Scan s;
+        s.name = "mixture", s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5;
+        for (double t = 15; t <= 100; t += 0.02) {
+            double y = 100;
+            for (const auto &[x, a] : v)
+                if (std::abs(x - t) < 3) y += 20000 * a / top * (pseudoVoigt(t, x, 0.1, 0.5) + 0.5 * pseudoVoigt(t, kAlpha2Position(x, 1.540598, 1.544426), 0.1, 0.5));
+            s.tth << t, s.counts << countsOf(y, rng);
+        }
+        return s;
+    };
+    const auto wt = [](const Result &r, const Phase &p) { for (const PhaseAmount &a : r.amounts.phases) if (a.name == p.name) return a; return PhaseAmount(); };
+    for (double r : {0.5, 1.0}) {
+        const Result x = analyseScan(mix({{br[0], 35}, {al, 40}, {ru, 25}}, r), {br[0], al, ru, ce});
+        const PhaseAmount b = wt(x, br[0]), a = wt(x, al);
+        check(std::abs(b.wt - 35) < 3 && std::abs(a.wt - 40) < 3, "amounts of a mixture with a phase of flat plates", b.wt, 35);
+        check(r < 1 ? b.texture == QLatin1String("001") && std::abs(b.march - r) < 0.05 : b.texture.isEmpty() && b.march == 1, "its preferred orientation, and none where there is none", b.march, r);
+        check(a.texture.isEmpty() && wt(x, ru).texture.isEmpty(), "none for the phases that have none");
+    }
+    // one listed peak of its own on a weak line: enough with its strongest line hidden and more lines in the counts
+    const auto present = [](const Result &r, const Phase &p) { return std::any_of(r.matches.cbegin(), r.matches.cend(), [&](const Match &m) { return m.cell.name == p.name && m.verdict == Match::Present; }); };
+    check(present(analyseScan(mix({{he, 6}, {ce, 84}, {ru, 10}}, 1), {ce, ru, he, al}), he), "6 wt% hematite beside ceria and rutile");
+    check(present(analyseScan(mix({{he, 38}, {ce, 62}}, 0.34), {ce, ru, he, al}), he), "hematite of flat plates beside ceria");
+}
+
+void testRoomLimits() {   // limits of a minor phase that is there, textured or with a cell a little apart: never below the truth
+    using namespace xrd;
+    const auto lib = builtInPhases();
+    const auto by = [&](const char *n) { for (const Phase &p : lib) if (p.name.contains(QString::fromUtf8(n))) return p; return Phase(); };
+    const Phase A = by("corundum"), B = by("quartz");
+    // W: the width of its lines; flank: two lines of another kind 0.42° to either side of its three strongest (in the background window)
+    const auto scan = [&](const Phase &M, double pc, double r, double cell, double W = 0.096, bool flank = false, double from = 12) {
+        Phase Mt = M;
+        Mt.a *= 1 + cell, Mt.b *= 1 + cell, Mt.c *= 1 + cell;
+        Scan s;
+        for (double q = from; q < 90; q += 0.02) s.tth << q;
+        s.counts.fill(0, s.tth.size());
+        s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5, s.name = QStringLiteral("calculated");
+        double sc = 0;
+        const auto put = [&](const Phase &P, double S, double W, double r) {
+            const double rho = cellContent(P).mass / P.volume();
+            const auto L = absolutePattern(P, 1.540598, 95, 5);
+            if (!sc) for (const Reflection &k : L) sc = std::max(sc, k.intensity / rho);
+            for (const Reflection &k : L)
+                for (int K = 0; K < 2; ++K) {
+                    const double z = twoTheta(k.d, K ? 1.544426 : 1.540598), I = k.intensity / rho / sc * S * marchDollase(P, k, {0, 0, 1}, r);
+                    if (!std::isfinite(z)) continue;
+                    for (int q = std::max(0, int((z - 10 * W - from) / 0.02)); q < s.tth.size() && s.tth[q] < z + 10 * W; ++q) s.counts[q] += 6000 * I * (K ? 0.5 : 1) * 0.08 / W * pseudoVoigt(s.tth[q], z, W, 0.5);
+                }
+        };
+        const double m = pc / 100;
+        put(A, 0.6 * (1 - m), 0.08, 1), put(B, 0.4 * (1 - m), 0.08, 1), put(Mt, m, W, r);
+        if (flank) {
+            auto L = absolutePattern(Mt, 1.540598, 88, from + 1);
+            std::sort(L.begin(), L.end(), [](const Reflection &x, const Reflection &y) { return x.intensity > y.intensity; });
+            for (int k = 0; k < std::min(3, int(L.size())); ++k)
+                for (const double d : {-0.42, 0.42})
+                    for (int q = 0; q < s.tth.size(); ++q) s.counts[q] += 35 * pseudoVoigt(s.tth[q], L[k].tth + d, 0.08, 0.5);
+        }
+        std::mt19937 g(11);
+        for (double &q : s.counts) q = std::poisson_distribution<int>(q + 80)(g);
+        Options o;
+        o.ask << M.name;
+        return analyseScan(s, lib, o).asked.value(0);
+    };
+    for (const auto &[name, pc, r, cell] : {std::make_tuple("anatase", 1.3, 0.3, 0.0), std::make_tuple("goethite", 1.9, 0.3, 0.0), std::make_tuple("anatase", 1.7, 2.5, 0.0),
+                                           std::make_tuple("rutile", 4.2, 1.0, 0.007), std::make_tuple("anatase", 1.7, 1.0, -0.006)}) {
+        const Result::Asked q = scan(by(name), pc, r, cell);
+        check(q.verdict == Match::Present || !(q.below < pc), "a limit not below the truth (texture, cell)", q.below, pc);
+    }
+    for (const auto &[name, pc, r] : {std::make_tuple("anatase", 1.7, 0.2), std::make_tuple("goethite", 2.5, 0.2), std::make_tuple("rutile", 3.0, 0.25), std::make_tuple("goethite", 2.5, 0.35)}) {
+        const Result::Asked q = scan(by(name), pc, r, 0, 0.096, false, 40);   // strongly textured, from 40°: without its plate lines
+        check(q.verdict == Match::Present || !(q.below < pc), "a limit not below the truth (strong texture)", q.below, pc);
+    }
+    for (const auto &[name, pc] : {std::make_tuple("anatase", 1.7), std::make_tuple("rutile", 2.5), std::make_tuple("goethite", 2.5)}) {
+        const Result::Asked q = scan(by(name), pc, 1, 0, 0.096, true);   // lines of another kind in the background windows
+        check(q.verdict == Match::Present || !(q.below < pc), "a limit not below the truth (lines beside)", q.below, pc);
+    }
+    for (const auto &[name, pc, W] : {std::make_tuple("anatase", 4.0, 0.5), std::make_tuple("rutile", 6.0, 0.8), std::make_tuple("goethite", 5.0, 0.6)}) {
+        const Result::Asked q = scan(by(name), pc, 1, 0, W);   // broad lines: 6 to 10 times those of the others: a limit says it does not hold for them
+        check(q.verdict == Match::Present || !(q.below < pc) || q.text.contains(QLatin1String("twice as wide")), "a limit not below the truth, or not for broad lines", q.below, pc);
+    }
+}
+
+void testSecondCell() {   // a solid solution in two compositions: calculated
+    using namespace xrd;
+    Phase nio, si;
+    for (const Phase &p : builtInPhases()) { if (p.name == QLatin1String("NiO")) nio = p; if (p.name == QLatin1String("Si")) si = p; }
+    Phase other = nio;
+    other.a = other.b = other.c = 4.212;   // towards MgO
+    const auto scan = [&](double share, double width) {
+        Scan s;
+        std::mt19937 rng(3);
+        const auto one = absolutePattern(nio, 1.540598, 120), two = absolutePattern(other, 1.540598, 120);
+        double top = 0;
+        for (const Reflection &r : one) top = std::max(top, r.intensity);
+        for (double t = 20; t < 115; t += 0.02) {
+            double y = 60;
+            for (const Reflection &r : one) y += 8000 * (1 - share) * r.intensity / top * pseudoVoigt(t, r.tth, width, 0.5);
+            for (const Reflection &r : two) y += 8000 * share * r.intensity / top * pseudoVoigt(t, r.tth, width, 0.5);
+            s.tth << t, s.counts << double(std::poisson_distribution<int>(y)(rng));
+        }
+        s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0, s.name = QStringLiteral("calculated");
+        return s;
+    };
+    Options o;
+    o.ask << QStringLiteral("si") << QStringLiteral("nothing");
+    const Result r = analyseScan(scan(0.4, 0.25), {nio, si}, o), n = analyseScan(scan(0, 0.4), {nio, si}, o);
+    check(r.seconds.size() == 1 && r.seconds[0].state == SecondCell::Found, "a second cell of the same structure is found");
+    check(r.amounts.phases.size() == 2 && std::abs(r.amounts.phases.last().wt - 40) < 5, "its amount", r.amounts.phases.isEmpty() ? 0 : r.amounts.phases.last().wt, 40);
+    check(!r.seconds.isEmpty() && std::abs(r.seconds[0].cell[0] - 4.212) < 0.003, "its cell", r.seconds.isEmpty() ? 0 : r.seconds[0].cell[0], 4.212);
+    check(!r.amounts.statement().contains(QLatin1String("100 %")), "not 100 % of one phase");
+    check(n.seconds.isEmpty() && n.amounts.phases.size() == 1 && n.amounts.phases[0].wt == 100, "broad lines alone are no second cell");
+    check(n.asked.size() == 2 && n.asked[0].below < 5 && std::isfinite(n.asked[0].absentAt) && !n.asked[1].known, "a limit for a phase asked for", n.asked.value(0).below, 5);   // 5: the limit allows for moderate texture
+    check(seriesTable({n, r}, true).contains(QLatin1String("second cell")) && seriesTable({n, r}, true).count(QLatin1Char('\n')) == 3, "series: a row per scan");
+    {   // the second cell the larger share: each cell keeps its own share, and a phase asked for counts both
+        Options a;
+        a.ask << QStringLiteral("nio");
+        const Result big = analyseScan(scan(0.65, 0.25), {nio, si}, a);
+        check(big.seconds.size() == 1 && big.seconds[0].state == SecondCell::Found, "a second cell, the larger share");
+        const QJsonArray rows = amountsObject(big).value(QStringLiteral("phases")).toArray();
+        double wtNear = NAN, wtFar = NAN;
+        for (const QJsonValue &v : rows) {
+            const double a0 = v[QStringLiteral("cell_angstrom")][QStringLiteral("a")].toDouble(), wt = v[QStringLiteral("wt_percent")].toDouble();
+            if (std::abs(a0 - 4.177) < 0.006) wtNear = wt;
+            if (std::abs(a0 - 4.212) < 0.006) wtFar = wt;
+        }
+        check(rows.size() == 2 && std::abs(wtFar - 65) < 6 && std::abs(wtNear - 35) < 6, "each cell with its own share", wtFar, 65);
+        check(big.asked.size() == 1 && std::abs(big.asked[0].wt - 100) < 1, "a phase asked for: both cells", big.asked.value(0).wt, 100);
+    }
+}
+
+int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
-    testSilicon();
-    testAmounts();
-    testAirSensitiveAndSameStructure();
-    testSolidSolution(); testOwnLibrary(); testSiliconOrFluorite(); testDisplacedLookAlikes(); testSampleCellUncertainty(); testCellFromFewLines(); testMinorBesideClear(); testMinorRepairs();
-    testNotIdentified();
-    testWeakAndBroad();
-    testScaledValues();
-    testFilesBesideScans();
-    testSpaceGroupByName();
-    testScherrerInstrument();
-    testColumnsReader();
-    testCif();
-    testMatchAndRefine();
-    testCards();
-    testBasal();
-    testTubeLines();
-    testXmlAndRawReaders();
-    testFineStep();
-    testKalpha2FineStep();
-    testInflateShortTail();
-    testCubicFoilTexture();
-    testCubicTextureNegatives();
-    testCod();
-    testHall();
+    const std::pair<const char *, void (*)()> parts[] = {
+        {"testSecondCell", testSecondCell},
+        {"testRoomLimits", testRoomLimits},
+        {"testSlitFromFiles", testSlitFromFiles},
+        {"testAbsentLinesHumpsCellContent", testAbsentLinesHumpsCellContent},
+        {"testPreferredOrientation", testPreferredOrientation},
+        {"testSilicon", testSilicon},
+        {"testAmounts", testAmounts},
+        {"testPreferredOrientation", testPreferredOrientation},
+        {"testAirSensitiveAndSameStructure", testAirSensitiveAndSameStructure},
+        {"testSolidSolution", testSolidSolution},
+        {"testOwnLibrary", testOwnLibrary},
+        {"testSiliconOrFluorite", testSiliconOrFluorite},
+        {"testDisplacedLookAlikes", testDisplacedLookAlikes},
+        {"testSampleCellUncertainty", testSampleCellUncertainty},
+        {"testCellFromFewLines", testCellFromFewLines},
+        {"testMinorBesideClear", testMinorBesideClear},
+        {"testMinorRepairs", testMinorRepairs},
+        {"testNotIdentified", testNotIdentified},
+        {"testWeakAndBroad", testWeakAndBroad},
+        {"testScaledValues", testScaledValues},
+        {"testFilesBesideScans", testFilesBesideScans},
+        {"testSpaceGroupByName", testSpaceGroupByName},
+        {"testScherrerInstrument", testScherrerInstrument},
+        {"testColumnsReader", testColumnsReader},
+        {"testCif", testCif},
+        {"testMatchAndRefine", testMatchAndRefine},
+        {"testCards", testCards},
+        {"testBasal", testBasal},
+        {"testTubeLines", testTubeLines},
+        {"testXmlAndRawReaders", testXmlAndRawReaders},
+        {"testOlderFormats", testOlderFormats},
+        {"testFineStep", testFineStep},
+        {"testKalpha2FineStep", testKalpha2FineStep},
+        {"testInflateShortTail", testInflateShortTail},
+        {"testCubicFoilTexture", testCubicFoilTexture},
+        {"testCubicTextureNegatives", testCubicTextureNegatives},
+        {"testCod", testCod},
+        {"testHall", testHall},
+    };
+    for (const auto &[name, run] : parts) {
+        bool want = argc < 2;
+        for (int k = 1; k < argc; ++k) want |= std::strstr(name, argv[k]) != nullptr;
+        if (want) std::fprintf(stderr, "%s\n", name), run();
+    }
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

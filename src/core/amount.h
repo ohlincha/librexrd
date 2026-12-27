@@ -1,7 +1,7 @@
 #pragma once
 // How much of each phase: weight % of the crystalline phases found, from the peak areas and the calculated absolute
 // intensities, and the atomic % of the elements that follow from it. Semi-quantitative: no refinement of a whole pattern.
-#include "core/phase.h"
+#include "core/second.h"
 
 namespace xrd {
 
@@ -13,14 +13,19 @@ struct PhaseAmount {
     double unitMass = NAN;       // g/mol of that formula unit
     int lines = 0;               // peaks that are mostly this phase's and strong enough to judge it by
     double scatter = NAN;        // relative scatter of observed / calculated intensity between them
+    QString texture;             // the direction (hkl) of the preferred orientation taken into account, else empty
+    double march = 1, moved = 0;   // its March–Dollase number; relative error of the share from it: half of the change, or the difference to other directions that fit as well
     double absorption = NAN;     // linear absorption coefficient, 1/cm
     QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
     bool orDiffers = false;      // and with one of them the amounts or the elements would be others
+    int secondOf = -1;           // a second phase of the same structure type with another cell: the match it stands beside (match is -1)
+    std::array<double, 3> cell{NAN, NAN, NAN}, sCell{NAN, NAN, NAN};   // of such a phase (and of the phase it stands beside): a, b, c (Å), 1 σ
     bool poor() const { return lines < 2 || scatter > 0.6; }   // the lines judge it badly: ± at least 40 % of the amount
     QString mark() const;        // " (1 line)" and the like after the amount of such a phase, else empty
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
-struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; };   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
+struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; double absentAt = NAN; };   // absentAt: °2θ of its strongest line that is not there, clear of the lines of others
+//   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
 
 struct Amounts {
     enum Verdict { Report, Check, None } verdict = None;
@@ -30,7 +35,9 @@ struct Amounts {
     QVector<PhaseAmount> phases;      // the phases found (wt NaN when no amounts are given)
     QVector<ElementAmount> elements;  // empty when no amounts are given
     QVector<PhaseLimit> limits;       // the references not found, "possible" ones first
-    double unexplained = NAN;         // share of the peak intensity the phases found do not account for
+    double unexplained = NAN;         // share of the peak intensity beyond what the amounts of the phases give (Result::assigned asks for the positions, and 3× of the strength)
+    double elsewhere() const { return unexplained - tooStrong; }   // the part where the phases found have no line
+    double tooStrong = NAN;           // the part of it that is on lines of these phases
     QStringList weak;                 // light elements XRD sees badly in these phases (H, Li ... beside heavier ones)
     QStringList notes;                // what the numbers rest on
     double grain = NAN;               // µm: the uncertainty holds for grains up to this size; NaN: it does not matter here
@@ -43,7 +50,9 @@ struct Amounts {
     static QString notSeen();         // what they leave out
 };
 // minSnr: the threshold of the peak search
-Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5);
+Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5, const QVector<SecondCell> &seconds = {});
+// how much stronger a line is when the crystals lie with the normal of the plane `axis` (hkl) along that of the flat sample
+double marchDollase(const Phase &p, const Reflection &line, const std::array<double, 3> &axis, double r);
 double corundumRatio(const Phase &p, double lambda);   // I/Ic: strongest line against corundum's strongest, 1:1 by weight
 
 }  // namespace xrd

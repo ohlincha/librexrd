@@ -1131,7 +1131,8 @@ Fits howWell(const Pattern &pt, const Match &a, const Phase &ref, const Phase &o
             double level = 0;
             int c = 0;
             for (int i = 0; i < pt.scan.tth.size(); ++i) if (std::abs(pt.scan.tth[i] - t) < 0.5) level += std::max(0.0, pt.scan.counts[i]), ++c;
-            floor = 5 * std::sqrt(std::max(1.0, level / std::max(1, c))) * fwhm;   // the peak search needs 5 standard errors
+            const double f2 = pt.noise2(t);   // one count, in the units of the scan
+            floor = 5 * std::sqrt(f2 * std::max(f2, level / std::max(1, c))) * fwhm;   // the peak search needs 5 standard errors
         }
         const bool telling = std::min(Im, It) < 0.1 * std::max(Im, It);   // one of the two has no such line: texture is no excuse
         sizes << Size{seen, Im, floor, telling ? 25. : 4.};
@@ -1280,6 +1281,7 @@ struct Own {            // what a phase finds among the peaks the phases before 
     int lines = 0;      // peaks of its own
     int weak = 0;       // of those, too weak for the peak search and measured at their positions
     bool strongest = false, secondMissing = false;   // the strongest line is there, or hidden under another phase's
+    bool strongPeak = false;   // a listed peak of its own on one of its strong lines (40 % and more)
     double shift = 0, off = 0;   // offset used; the mean distance of its lines, in standard errors
     QSet<int> peaks;
     bool ownOffset = false;
@@ -1328,7 +1330,7 @@ double lineSignificance(const Pattern &pt, double t, double fwhm, double sigma, 
         else if (std::abs(dt) >= from) side += c[at(i)], ++(dt < 0 ? left : right);
     }
     if (n < 3 || left < 3 || right < 3) return NAN;
-    const double base = side / (left + right), net = sum - n * base, var = pt.noise * pt.noise * (std::max(sum, 1.0) + double(n) * n * std::max(base, 1.0) / (left + right));
+    const double base = side / (left + right), net = sum - n * base, f2 = pt.noise2(t), var = f2 * (std::max(sum, f2) + double(n) * n * std::max(base, f2) / (left + right));   // f2: one count
     *height = net / n * 1.4;   // mean over the window → top
     return net / std::sqrt(std::max(var, 1e-12));
 }
@@ -1383,6 +1385,7 @@ Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, co
                     o.gain += (other && std::abs(ratio) > std::log(3.0) ? 0.7 : 1.0) * g;
                     ++o.lines, o.peaks << hits[i].peak, zz += std::abs(hits[i].z);
                     if (i == first) o.strongest = true;
+                    if (lines[i].I >= 0.4 * lines[first].I) o.strongPeak = true;
                     continue;
                 }
                 if (ratio > 0) { if (i == first) o.strongest = true; continue; }   // a larger peak of something else hides it
@@ -1394,8 +1397,8 @@ Own ownEvidence(const Pattern &pt, const QVector<OwnLine> &lines, bool cubic, co
             if (hidden) { if (i == first) o.strongest = true; continue; }
             const int at = std::clamp(int((t - std::min(pt.scan.tth.first(), pt.scan.tth.last())) / step), 0, int(pt.scan.counts.size()) - 1);
             const int point = pt.scan.tth.first() <= pt.scan.tth.last() ? at : int(pt.scan.counts.size()) - 1 - at;
-            const double y = std::max(1.0, pt.scan.counts[point]);
-            const double h = pb.height * lines[i].I / lines[b].I, snr = h / (std::max(pt.noise, 1e-9) * std::sqrt(y + h));
+            const double y = std::max(pt.noise2(t), pt.scan.counts[point]);   // one count at least, in the units of the scan
+            const double h = pb.height * lines[i].I / lines[b].I, snr = h / std::sqrt(std::max(pt.noise2(t), 1e-18) * (y + h));
             const bool slack = other && (cubic || plates);
             // a weaker line than the peak search finds still counts when the scan rises there as it should
             for (const auto &q : known) hidden = hidden || (std::abs(q.first - t) < 1.5 * pb.fwhm + 0.05 && q.second > 0.25 * expected);
@@ -1525,6 +1528,9 @@ static void judgeMinor(const Pattern &pt, const QVector<Phase> &phases, QVector<
         }
         for (int j = 0; j < out.size(); ++j) {
             const Own &o = all[j];
+            // one listed peak on a weak line, and the rises of the scan at others: any weak line of a phase already found does that.
+            // More is needed then: good odds, and its strongest line under another phase's, or five lines
+            if (o.lines - o.weak < 2 && !o.strongPeak && (o.gain < kOwnPresent + 3 || !(o.strongest || o.lines >= 5))) continue;
             if (o.lines < 2 || o.secondMissing || (best >= 0 && o.gain <= bo.gain)) continue;
             double need = kOwnPresent + (phases[out[j].phase].airSensitive ? 4 : 0) + (o.lines - o.weak < 2 ? 1 : 0);
             // somewhat less is enough when nothing else comes near for the same peaks
@@ -1790,6 +1796,35 @@ QVector<Match> matchPhases(const Pattern &pt, const QVector<Phase> &phases, doub
         else if (m.verdict == Match::Possible)
             m.verdict = Match::Absent, m.twins.clear(), m.twinOf.clear(), m.why += QStringLiteral("; not named on weak evidence, because it does not last in air");
     }
+    // Strong lines that would have to be seen and are not count against a phase. Judged only where most of the lines are
+    // missing; texture moves intensity between lines, but does not leave a few of forty.
+    for (Match &m : out) {
+        if (m.verdict != Match::Present || !m.textured.isEmpty() || m.lines < 8 || 3 * m.found >= m.lines) continue;
+        QVector<double> scale;   // measured height / calculated intensity on the lines found
+        for (int i = 0; i < m.refl.size(); ++i)
+            if (const int k = m.peakOf.value(i, -1); k >= 0 && m.refl[i].intensity >= 2) scale << pt.peaks[k].height / m.refl[i].intensity;
+        if (scale.isEmpty()) continue;
+        const double typical = *std::min_element(scale.cbegin(), scale.cend());   // the others may be partly another phase's
+        QStringList gone;
+        int strongSeen = 0;
+        for (int i = 0; i < m.refl.size(); ++i) {
+            if (m.refl[i].intensity < 30) continue;
+            if (m.peakOf.value(i, -1) >= 0) { ++strongSeen; continue; }
+            const double t = m.refl[i].tth + m.shift;
+            if (pt.bg.size() != pt.scan.tth.size() || t < std::min(pt.scan.tth.first(), pt.scan.tth.last()) || t > std::max(pt.scan.tth.first(), pt.scan.tth.last())) continue;
+            const bool up = pt.scan.tth.last() > pt.scan.tth.first();
+            const auto at = up ? std::lower_bound(pt.scan.tth.cbegin(), pt.scan.tth.cend(), t) - pt.scan.tth.cbegin()
+                               : std::lower_bound(pt.scan.tth.crbegin(), pt.scan.tth.crend(), t) - pt.scan.tth.crbegin();
+            const int k0 = std::clamp(int(up ? at : pt.scan.tth.size() - 1 - at), 0, int(pt.bg.size()) - 1);
+            // the smallest peak the search finds there: height ≥ k f √(background + height)
+            const double f2 = pt.noise2(t), k2 = pt.minSnr * pt.minSnr, B = std::max(1.0, pt.bg[k0] / f2);   // B in counts: one count at least
+            const double seen = f2 * (k2 + std::sqrt(k2 * k2 + 4 * k2 * B)) / 2;
+            if (typical * m.refl[i].intensity > 3 * seen) gone << QStringLiteral("%1%2%3 at %4°").arg(m.refl[i].h).arg(m.refl[i].k).arg(m.refl[i].l).arg(t, 0, 'f', 1);
+        }
+        if (gone.size() < 2 || gone.size() < strongSeen) continue;
+        m.verdict = Match::Possible;
+        m.why = QStringLiteral("only %1 of %2 lines found; strong lines absent: %3").arg(m.found).arg(m.lines).arg(gone.mid(0, 5).join(QStringLiteral(", ")));
+    }
     std::stable_sort(out.begin(), out.end(), [&](const Match &a, const Match &b) { return int(a.verdict) > int(b.verdict); });
     return out;
 }
@@ -1852,9 +1887,19 @@ QVector<int> unexplainedPeaks(const Pattern &pt, const QVector<Match> &ms, doubl
         for (int i = 0; i < m.refl.size(); ++i)
             if (m.peakOf.value(i, -1) >= 0 && m.refl[i].intensity >= 2) hit[m.peakOf[i]] = true;
         // a weak peak on a weak calculated line (below the 2 % used for matching) is that line
-        for (const Reflection &r : m.refl)
-            for (int k = 0; k < pt.peaks.size(); ++k)
-                if (r.intensity >= 0.3 && pt.peaks[k].snr < 10 && std::abs(r.tth + m.shift - pt.peaks[k].tth) <= tol) hit[k] = true;
+        QVector<double> scale;   // and so is a clearer one no more than 3× as strong as calculated (a very strong phase shows its weakest lines)
+        for (int k : explainedBy(pt, m)) {
+            double c = 0;
+            for (int i = 0; i < m.refl.size(); ++i) if (m.peakOf[i] == k) c += m.refl[i].intensity;
+            if (c > 0) scale << pt.peaks[k].area / c;
+        }
+        std::sort(scale.begin(), scale.end());
+        const double usual = scale.isEmpty() ? 0 : scale[scale.size() / 2];
+        for (int k = 0; k < pt.peaks.size(); ++k) {
+            double here = 0;   // together: equivalent lines may be listed apart when the atoms are given to few digits
+            for (const Reflection &r : m.refl) if (std::abs(r.tth + m.shift - pt.peaks[k].tth) <= tol) here += r.intensity;
+            if (here >= 0.3 && (pt.peaks[k].snr < 10 || pt.peaks[k].area <= 3 * usual * here)) hit[k] = true;
+        }
     }
     // a peak much wider than the rest holds unresolved lines: a line anywhere under its excess width explains it
     QVector<double> widths;

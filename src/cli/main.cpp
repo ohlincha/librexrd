@@ -41,13 +41,16 @@ int main(int argc, char **argv) {
     if (app.arguments().size() < 2) {
         std::printf("librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...   phases, cells, sizes, what to do (FWHM: instrument peak width, degrees 2theta)\n"
                     "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
+                    "librexrd-cli --series [--library] [--cif FILE]... [--csv|--json] SCAN...  one row per scan: amounts, cells, unexplained share, what is new against the first\n"
+                    "  --limits NAME,NAME...: with --report or --json, an answer for each of these phases: amount, or \"not found, < x wt%%\"\n"
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
+                    "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
                     "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
         return 1;
     }
     int bad = 0;
-    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false;
+    bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false, variable = false, series = false, csv = false;
     QVector<xrd::Result> forJson;
     xrd::Options opt;
     QVector<xrd::Phase> phases;
@@ -57,7 +60,11 @@ int main(int argc, char **argv) {
         if (a[i] == QLatin1String("--peaks")) peaks = true;
         else if (a[i] == QLatin1String("--report")) report = true;
         else if (a[i] == QLatin1String("--json")) json = true;
+        else if (a[i] == QLatin1String("--series")) series = true;
+        else if (a[i] == QLatin1String("--csv")) csv = true;
+        else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
+        else if (a[i] == QLatin1String("--variable-slit")) variable = true;
         else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases();
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
@@ -65,7 +72,8 @@ int main(int argc, char **argv) {
             if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e)), ++bad;
         } else scans << a[i];
     }
-    if (report && !json) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
+    if (!opt.ask.isEmpty() && !json && !series) report = true;
+    if (report && !json && !series) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
     for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
@@ -73,11 +81,12 @@ int main(int argc, char **argv) {
             s = xrd::demoScan();
             if (phases.isEmpty()) phases = xrd::builtInPhases();
         } else if (!xrd::readScan(p, &s, &e)) {
-            std::fprintf(json ? stderr : stdout, "%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
+            std::fprintf(json || series ? stderr : stdout, "%s\tnot read: %s\n", p.toUtf8().constData(), e.toUtf8().constData());
             ++bad;
             continue;
         }
-        if (json) {
+        if (variable) s.slit = xrd::Scan::SlitVariable;
+        if (json || series) {
             forJson << xrd::analyseScan(s, phases, opt);
             continue;
         }
@@ -136,6 +145,7 @@ int main(int argc, char **argv) {
             if (!x.isEmpty()) std::printf("  peaks stronger than their phase predicts (° 2θ): %s\n", qPrintable(x.join(QStringLiteral(", "))));
         }
     }
+    if (series && !json) std::fputs(xrd::seriesTable(forJson, csv).toUtf8().constData(), stdout);
     if (json) std::fputs(xrd::amountsJson(forJson).constData(), stdout);
     return bad ? 1 : 0;
 }

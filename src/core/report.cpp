@@ -153,6 +153,12 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (const QString &n : pt.scan.notes) if (!n.startsWith(QLatin1String("no wavelength")))   // (that has its own warning)
         // what the reader found in the file (a refinement export, points left out)
         add(F, Finding::Note, QStringLiteral("file"), n.endsWith(QLatin1Char('.')) ? n : n + QLatin1Char('.'), n.startsWith(QLatin1String("from a refinement")) ? QStringLiteral("Analyse the scan as measured if you have it.") : QStringLiteral("Check that nothing you need is missing.")), F.last().answer = true;
+    if (pt.scan.converted()) {
+        add(F, Finding::Note, QStringLiteral("slit"), QStringLiteral("Variable divergence slit%1: intensities divided by sin θ, as with a fixed slit.")
+                .arg(pt.scan.illuminated > 0 ? QStringLiteral(" (%1 mm illuminated)").arg(pt.scan.illuminated) : QString()),
+            QStringLiteral("Below 2θ of about 5°, or if the sample is shorter than the illuminated length, do not rely on intensities."));
+        F.last().answer = true;
+    }
     if (pt.scan.tth.size() < 20 || pt.bg.isEmpty()) return r;   // not analysed (the reason is above)
     if (pt.peaks.isEmpty()) {
         add(F, Finding::Stop, QStringLiteral("peaks"), QStringLiteral("No reflections above the counting noise."),
@@ -181,6 +187,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         add(F, Finding::Note, QStringLiteral("peaks"), QStringLiteral("%1 peak(s) could not be fitted; their positions are from the search only.").arg(unfitted),
             QStringLiteral("Treat their widths and sizes as rough."));
 
+    QSet<int> ofSecond;   // peaks on the lines of a second cell
     // phases
     r.matches = matchPhases(pt, refs);
     {   // when most peaks belong to no phase found, a few lines of any phase fit by luck
@@ -264,6 +271,24 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         }
         r.sizes << s;
     }
+    for (int i = 0; i < r.matches.size(); ++i) {   // doubled or asymmetric lines: a second cell of the same structure
+        if (r.matches[i].verdict != Match::Present || r.matches[i].explained < 0.2) continue;
+        const SecondCell c = secondCell(pt, r.matches, i);
+        if (c.state == SecondCell::None) continue;
+        r.seconds << c;
+        Match &m = r.matches[i];
+        if (c.state == SecondCell::Found) {   // the peaks on its lines are explained
+            Phase q = m.cell;
+            q.a = c.cell[0], q.b = c.cell[1], q.c = c.cell[2];
+            for (const Reflection &l : powderPattern(q, pt.l1, pt.scan.tth.last(), pt.scan.tth.first()))
+                for (int k = 0; k < pt.peaks.size() && l.intensity >= 1; ++k)
+                    if (std::abs(pt.peaks[k].tth - l.tth - m.shift) < std::max(0.08, 0.4 * pt.peaks[k].fwhm) && !m.explains.contains(k)) m.explains << k, ofSecond << k;
+        }
+        add(F, Finding::Warning, m.cell.name, c.state == SecondCell::Found
+                ? QStringLiteral("A second %1 with another cell (%2) holds %3 of the intensity of both: the same structure, another composition.").arg(m.cell.name, c.cellText(), Amounts::number(100 * c.share, 100 * c.sShare) + QStringLiteral(" %"))
+                : QStringLiteral("The lines of %1 are asymmetric or doubled, as from a second %1 with another cell (about %2).").arg(m.cell.name, c.cellText()),
+            QStringLiteral("Do not take the sample for one composition; sizes and strain from these lines are too small and too large."));
+    }
     {   // a layer series counts only where the phases found do not already account for its lines
         QSet<int> known;
         for (const Match &m : r.matches)
@@ -279,6 +304,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     r.unexplained = unexplainedPeaks(pt, r.matches);
     const QVector<int> beforeTube = r.unexplained;
     r.stronger = strongerThanPredicted(pt, r.matches);
+    for (int k : ofSecond) r.unexplained.removeAll(k), r.stronger.removeAll(k);
 
     // unexplained peaks that are other lines of the tube: Cu Kβ (1.39222 Å) or W Lα1 (1.47642 Å). Such a line comes
     // with every strong peak, so it is claimed only when at least two of the five strongest peaks show it (≤ 30 % as high)
@@ -313,6 +339,18 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     r.named = true;
     int present = 0;
     QStringList notNeeded, offsets;
+    // where the calculated lines of the phases found stand closer than 1° the background never comes down between them:
+    // a low swelling there says nothing about amorphous material
+    for (const Peak &h : pt.broad) {
+        const auto at = std::lower_bound(pt.scan.tth.cbegin(), pt.scan.tth.cend(), h.tth) - pt.scan.tth.cbegin();
+        double top = 0;   // the highest line there
+        for (const Peak &q : pt.peaks) if (std::abs(q.tth - h.tth) < h.fwhm / 2) top = std::max(top, q.height);
+        if (h.height > std::max(0.5 * top, 0.7 * pt.bg.value(int(at)))) continue;
+        int lines = 0;
+        for (const Match &m : r.matches)
+            if (m.verdict == Match::Present) for (const Reflection &q : m.refl) lines += q.intensity >= 0.5 && std::abs(q.tth - h.tth) < h.fwhm / 2;
+        if (lines > h.fwhm) F.removeIf([&](const Finding &x) { return x.level == Finding::Note && x.where == QStringLiteral("%1°").arg(f(h.tth, 1)) && x.what.startsWith(QLatin1String("Broad hump")); });
+    }
     for (int i = 0; i < r.matches.size(); ++i) {
         const Match &m = r.matches[i];
         const QString &name = refs[m.phase].name;
@@ -323,9 +361,22 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                     QStringLiteral("If it was in air, look for another phase with these lines."));
                 F.last().answer = true;
             }
-            if (std::isfinite(m.x)) {
+            // an oxide of the element that changes its charge, beside the solid solution: some of it has left the structure
+            QString oxide;
+            if (std::isfinite(m.x))
+                for (const Match &q : r.matches) {
+                    const auto e = formulaAtoms(refs[q.phase].formula);
+                    if (q.verdict == Match::Present && e.size() == 2 && e.contains(QStringLiteral("Fe")) && e.contains(QStringLiteral("O")) && refs[m.phase].formula.contains(QLatin1String("Fe")))
+                        oxide = refs[q.phase].name;
+                }
+            if (!oxide.isEmpty()) {
+                add(F, Finding::Warning, name, QStringLiteral("No %1 content from the cell: %2 stands beside it, so this phase has lost iron.").arg(refs[m.phase].mixElement, oxide),
+                    QStringLiteral("The volume is linear in x only with all iron in place. Determine it by chemical analysis."));
+                F.last().answer = true;
+            } else if (std::isfinite(m.x)) {
                 add(F, Finding::Note, name, QStringLiteral("%1 roughly %2 per formula unit (x), from the cell volume %3 Å³.").arg(refs[m.phase].mixElement, f(m.x, 1), f(r.cells.value(i).ok ? r.cells.value(i).volume : m.cell.volume(), 1)),
                     QStringLiteral("An estimate: it assumes that the volume is linear in x between %1 and %2 and that nothing else differs. "
+                                   "It does not hold when iron has left the phase, for example as an oxide below the detection limit. "
                                    "Confirm by chemical analysis.").arg(refs[m.phase].endNames.value(0), refs[m.phase].endNames.value(1)));
                 F.last().answer = true;
             }
@@ -408,13 +459,13 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
             const double A = pt.peaks[k].area;
             if (!(A > 0)) continue;
             all += A;
-            if (conf.contains(k)) a += A, r.confirmed << k;
+            if (conf.contains(k) || ofSecond.contains(k)) a += A, r.confirmed << k;
             else if (tent.contains(k)) t += A;
             else if (tube.contains(k)) u += A;
         }
         r.peakClass.fill(Result::Unexplained, pt.peaks.size());   // one classification for the Summary, plot, Peaks and Compare
         for (int k = 0; k < pt.peaks.size(); ++k)
-            r.peakClass[k] = conf.contains(k) ? Result::ByPhase : tent.contains(k) ? Result::ByPossible : tube.contains(k) ? Result::TubeLine
+            r.peakClass[k] = conf.contains(k) || ofSecond.contains(k) ? Result::ByPhase : tent.contains(k) ? Result::ByPossible : tube.contains(k) ? Result::TubeLine
                            : left.contains(k) ? Result::Unexplained
                            : !hit.contains(k) && pt.peaks[k].snr < 10 ? (present ? Result::ByPhase : Result::ByPossible)   // a weak peak on a weak line
                            : Result::TooStrong;   // on a line, but not carried by it
@@ -424,7 +475,7 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
         std::sort(b.begin(), b.end());
         const double bgMed = b.isEmpty() ? NAN : b[b.size() / 2];
         // as the peak search tests it: height ≥ k f √(background + height), i.e. h = (k² + √(k⁴ + 4k²B)) / 2 in counts, value / f²
-        const double k = o.minSnr, f2 = pt.noise * pt.noise;
+        const double k = o.minSnr, f2 = pt.noise2(40);
         const double hMin = bgMed >= 0 ? f2 * (k * k + std::sqrt(k * k * k * k + 4 * k * k * bgMed / f2)) / 2 : NAN;
         double top = 0;
         for (const Peak &q : pt.peaks) top = std::max(top, q.height);
@@ -476,26 +527,117 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (Finding &x : F)   // of the notes only those about what the phase is are shown at once
         x.detail = x.level == Finding::Note && !x.answer;
     std::stable_sort(F.begin(), F.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });   // stops, then warnings, then notes
-    if (r.named) r.amounts = quantify(pt, r.matches, o.minSnr);
+    if (r.named) r.amounts = quantify(pt, r.matches, o.minSnr, r.seconds);
     if (std::any_of(F.cbegin(), F.cend(), [](const Finding &x) { return x.level == Finding::Stop; })) r.amounts = Amounts();   // the finding says why
+    const auto plain = [](QString s) {   // "al2o3" finds "α-Al₂O₃ (corundum)"
+        for (QChar &c : s) if (c.unicode() >= 0x2080 && c.unicode() <= 0x2089) c = QChar('0' + c.unicode() - 0x2080);
+        return s.toLower().remove(QLatin1Char(' ')).remove(QLatin1Char('\''));
+    };
+    for (const QString &want : o.ask) {
+        const QString w = plain(want);
+        bool any = false;
+        if (w.isEmpty()) continue;
+        for (const bool exact : {true, false}) {
+            if (any) break;
+            for (int i = 0; i < r.matches.size(); ++i) {
+                const Match &m = r.matches[i];
+                const QString n = plain(m.cell.name);
+                if (exact ? n != w && plain(m.cell.formula) != w : !n.contains(w)) continue;
+                any = true;
+                Result::Asked q{m.cell.name, {}, m.verdict, NAN, NAN, NAN, NAN, true};
+                for (const PhaseAmount &a : r.amounts.phases)   // with a second cell of it: both
+                    if (a.match == i || a.secondOf == i) q.wt = std::isfinite(q.wt) ? q.wt + a.wt : a.wt, q.sWt = std::isfinite(q.sWt) ? std::hypot(q.sWt, a.sWt) : a.sWt;
+                for (const PhaseLimit &a : r.amounts.limits) if (a.match == i) q.below = a.wt, q.absentAt = a.absentAt;
+                const bool hid = !m.twinOf.isEmpty();
+                q.text = m.verdict == Match::Present && !hid ? QStringLiteral("present, %1").arg(std::isfinite(q.wt) ? Amounts::number(q.wt, q.sWt) + QStringLiteral(" wt%") : QStringLiteral("no amount"))
+                       : (m.verdict == Match::Possible ? QStringLiteral("not decided") : QStringLiteral("not found"))
+                             + (std::isfinite(q.below) ? QStringLiteral(", < %1 wt% (for lines at most twice as wide as those found, moderate texture)").arg(f(q.below, 1)) : !r.amounts.shown() ? QStringLiteral(", no limit because no amounts can be given") : QStringLiteral(", no limit: its lines lie under those of others"))
+                             + (std::isfinite(q.absentAt) ? QStringLiteral("; strongest line absent at %1°").arg(f(q.absentAt, 2)) : QString());
+                r.asked << q;
+            }
+        }
+        if (!any) r.asked << Result::Asked{want, QStringLiteral("no reference of this name"), Match::Absent, NAN, NAN, NAN, NAN, false};
+    }
     return r;
 }
 
 QJsonObject amountsObject(const Result &r) {
     const Amounts &q = r.amounts;
     const auto num = [](double v) { return std::isfinite(v) ? QJsonValue(std::round(v * 100) / 100) : QJsonValue(QJsonValue::Null); };
-    QJsonArray ph, el, lim, why;
+    QJsonArray ph, el, lim, why, asked, second;
+    const auto cellOf = [&](const PhaseAmount &a) {
+        const auto len = [](double v) { return std::isfinite(v) ? QJsonValue(std::round(v * 1e5) / 1e5) : QJsonValue(); };
+        const auto make = [&](double x, double y, double z, double sx, double sy, double sz) {
+            return QJsonObject{{"a", len(x)}, {"b", len(y)}, {"c", len(z)}, {"a_sigma", len(sx)}, {"b_sigma", len(sy)}, {"c_sigma", len(sz)}};
+        };
+        if (std::isfinite(a.cell[0])) return make(a.cell[0], a.cell[1], a.cell[2], a.sCell[0], a.sCell[1], a.sCell[2]);
+        const CellFit c = r.cells.value(a.match);
+        return c.ok ? make(c.a, c.b, c.c, c.sa, c.sb, c.sc) : QJsonObject();
+    };
+    for (const Result::Asked &a : r.asked)
+        asked << QJsonObject{{"name", a.name}, {"known", a.known}, {"verdict", a.verdict == Match::Present ? "present" : a.verdict == Match::Possible ? "not decided" : "not found"}, {"text", a.text}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)},
+                             {"below_wt_percent", num(a.below)}, {"strongest_line_absent_at_deg", num(a.absentAt)},
+                             {"unexplained_can_hide_it", a.verdict != Match::Present && !(100 * q.unexplained < 0.5 * a.below)}};
+    for (const SecondCell &c : r.seconds)
+        second << QJsonObject{{"phase", r.matches[c.match].cell.name}, {"state", c.state == SecondCell::Found ? "found" : "suspected"}, {"share_percent", num(100 * c.share)}, {"share_percent_sigma", num(100 * c.sShare)},
+                              {"cell", QJsonObject{{"a", num(c.cell[0])}, {"b", num(c.cell[1])}, {"c", num(c.cell[2])}}}};
     for (const PhaseAmount &a : q.phases)
-        ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"mol_percent", num(a.mol)}, {"mol_percent_sigma", num(a.sMol)}, {"formula_unit_g_per_mol", num(a.unitMass)}, {"lines_used", a.lines},
+        ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"mol_percent", num(a.mol)}, {"mol_percent_sigma", num(a.sMol)}, {"formula_unit_g_per_mol", num(a.unitMass)}, {"lines_used", a.lines}, {"cell_angstrom", cellOf(a)}, {"second_cell_of", a.secondOf >= 0 ? QJsonValue(r.matches[a.secondOf].cell.name) : QJsonValue()},
                           {"line_scatter_percent", num(100 * a.scatter)}, {"absorption_per_cm", num(a.absorption)}, {"or_phase", QJsonArray::fromStringList(a.orElse)}};
     for (const ElementAmount &a : q.elements) el << QJsonObject{{"element", a.element}, {"at_percent", num(a.at)}, {"at_percent_sigma", num(a.sAt)}};
-    for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"possible", a.possible}};
+    for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"strongest_line_absent_at_deg", num(a.absentAt)}, {"possible", a.possible}};
     for (const Amounts::Reason &x : q.reasons) why << QJsonObject{{"text", x.what}, {"what_to_do", x.todo}, {"no_numbers", x.stops}};
-    return {{"scan", r.pt.scan.name}, {"basis", Amounts::basis()}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"phases", ph}, {"elements", el},
+    return {{"scan", r.pt.scan.name}, {"divergence_slit", QJsonObject{{"mode", r.pt.scan.slit == Scan::SlitVariable ? "variable" : r.pt.scan.slit == Scan::SlitFixed ? "fixed" : "not stated"},
+                {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
             {"not_seen", QJsonObject{{"amorphous_wt_percent", QJsonValue::Null}, {"amorphous_note", QStringLiteral("unknown: not measured; not included in the percentages")},
-                                     {"unexplained_peak_intensity_percent", num(100 * q.unexplained)}, {"phases_below_limit", lim},
+                                     {"unexplained_peak_intensity_percent", num(100 * q.unexplained)}, {"unexplained_away_from_all_lines_percent", num(100 * q.elsewhere())}, {"phases_below_limit", lim},
                                      {"weak_scatterers", QJsonArray::fromStringList(q.weak)}}},
             {"assumptions", QJsonArray::fromStringList(q.notes)}};
+}
+
+QString seriesTable(const QVector<Result> &rs, bool csv) {
+    QStringList names;   // every phase found in one of the scans
+    const auto base = [](const Result &r, const PhaseAmount &a) { return a.secondOf >= 0 ? r.matches[a.secondOf].cell.name + QStringLiteral(", second cell") : a.name; };
+    for (const Result &r : rs) for (const PhaseAmount &a : r.amounts.phases) if (!names.contains(base(r, a))) names << base(r, a);
+    QVector<QStringList> rows;
+    QStringList head{QStringLiteral("scan")};
+    for (const QString &n : names)
+        if (csv) head << n + QStringLiteral(" wt%") << n + QStringLiteral(" 1 sigma") << n + QStringLiteral(" below wt%") << n + QStringLiteral(" a") << n + QStringLiteral(" a 1 sigma") << n + QStringLiteral(" b") << n + QStringLiteral(" b 1 sigma") << n + QStringLiteral(" c") << n + QStringLiteral(" c 1 sigma");
+        else head << n + QStringLiteral(" wt%") << QStringLiteral("a, b, c (Å)");
+    head << QStringLiteral("unexplained %") << QStringLiteral("new against the first scan") << QStringLiteral("verdict");
+    rows << head;
+    QStringList first;
+    for (const Result &r : rs) {
+        QStringList row{r.pt.scan.name.isEmpty() ? r.pt.scan.path : r.pt.scan.name}, here, fresh;
+        for (const QString &n : names) {
+            const PhaseAmount *a = nullptr;
+            for (const PhaseAmount &x : r.amounts.phases) if (base(r, x) == n) a = &x;
+            double below = NAN;
+            for (const PhaseLimit &x : r.amounts.limits) if (x.name == n) below = x.wt;
+            if (a) here << n;
+            if (a && &r != &rs.first() && !first.contains(n)) fresh << n;
+            std::array<double, 6> c{NAN, NAN, NAN, NAN, NAN, NAN};
+            if (a && std::isfinite(a->cell[0])) c = {a->cell[0], a->sCell[0], a->cell[1], a->sCell[1], a->cell[2], a->sCell[2]};
+            else if (a && r.cells.value(a->match).ok) { const CellFit &q = r.cells[a->match]; c = {q.a, q.sa, q.b, q.sb, q.c, q.sc}; }
+            const auto num = [](double v, int d) { return std::isfinite(v) ? f(v, d) : QString(); };
+            if (csv) {
+                row << num(a ? a->wt : NAN, 2) << num(a ? a->sWt : NAN, 2) << num(below, 2);
+                for (double v : c) row << num(v, 5);
+            } else {
+                row << (a ? std::isfinite(a->wt) ? Amounts::number(a->wt, a->sWt) : QStringLiteral("found, no amount") : std::isfinite(below) ? QStringLiteral("< ") + f(below, 1) : QStringLiteral("–"));
+                row << (std::isfinite(c[0]) ? QStringLiteral("%1 ± %2, %3 ± %4, %5 ± %6").arg(f(c[0], 4), f(c[1], 4), f(c[2], 4), f(c[3], 4), f(c[4], 4), f(c[5], 4)) : QString());
+            }
+        }
+        if (&r == &rs.first()) first = here;
+        row << (std::isfinite(r.amounts.unexplained) ? f(100 * r.amounts.unexplained, 1) : QString()) << fresh.join(QStringLiteral("; ")) << r.amounts.verdictText();
+        rows << row;
+    }
+    QString t;
+    for (QStringList row : rows) {
+        if (csv) for (QString &c : row) if (c.contains(QLatin1Char(',')) || c.contains(QLatin1Char('"')) || c.contains(QLatin1Char(';'))) c = QLatin1Char('"') + c.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + QLatin1Char('"');
+        t += row.join(csv ? QLatin1Char(',') : QLatin1Char('\t')) + QLatin1Char('\n');
+    }
+    return t;
 }
 
 QByteArray amountsJson(const QVector<Result> &results) {
@@ -563,6 +705,7 @@ QString reportText(const QVector<Result> &results, const Options &o) {
                 if (!l.isEmpty()) t += QStringLiteral("    No upper limit (lines under those of a phase found, or too few in range): %1\n").arg(l.join(QStringLiteral(", ")));
             }
         }
+        for (const Result::Asked &a : r.asked) t += QStringLiteral("  Asked for: %1: %2\n").arg(a.name, a.text);
         for (const Finding &x : r.findings)
             t += QStringLiteral("  %1 %2: %3 What to do: %4\n").arg(x.level == Finding::Stop ? "Stop" : x.level == Finding::Warning ? "Warning" : "Note", x.place(), x.what, x.todo);
     }

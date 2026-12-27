@@ -5,6 +5,7 @@
 #include "app/theme.h"
 #include "core/demo.h"
 
+#include <QScreen>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -339,6 +340,27 @@ MainWindow::MainWindow() {
     file->addSeparator();
     file->addAction(QStringLiteral("Add references…"), this, [this] { addRef_->showMenu(); });
     file->addSeparator();
+    file->addAction(QStringLiteral("Table of all scans…"), this, [this] {   // one row per scan, as librexrd-cli --series
+        const QStringList rows = xrd::seriesTable(results_, false).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        auto *d = new QDialog(this);
+        d->setAttribute(Qt::WA_DeleteOnClose);
+        d->setWindowTitle(QStringLiteral("All scans"));
+        const QStringList head = rows.value(0).split(QLatin1Char('\t'));
+        auto *t = new QTableWidget(int(rows.size()) - 1, int(head.size()), d);
+        t->setHorizontalHeaderLabels(head), t->setEditTriggers(QAbstractItemView::NoEditTriggers), t->verticalHeader()->hide();
+        for (int i = 1; i < rows.size(); ++i) { const QStringList c = rows[i].split(QLatin1Char('\t')); for (int k = 0; k < c.size(); ++k) t->setItem(i - 1, k, new QTableWidgetItem(c[k])); }
+        t->resizeColumnsToContents();
+        auto *box = new QVBoxLayout(d);
+        box->addWidget(t);
+        // as large as the table, within the screen
+        int w = t->verticalHeader()->isVisible() ? t->verticalHeader()->width() : 0, h = t->horizontalHeader()->height();
+        for (int k = 0; k < t->columnCount(); ++k) w += t->columnWidth(k);
+        for (int k = 0; k < t->rowCount(); ++k) h += t->rowHeight(k);
+        const QRect room = screen() ? screen()->availableGeometry() : QRect(0, 0, 1366, 768);
+        const QMargins m = box->contentsMargins();
+        d->resize(std::min(w + 2 * t->frameWidth() + m.left() + m.right() + 24, room.width() - 40), std::min(h + 2 * t->frameWidth() + m.top() + m.bottom() + 24, room.height() - 80));
+        d->show();
+    });
     save_ = file->addAction(QStringLiteral("Save report…"), QKeySequence::Save, this, &MainWindow::saveReport);
     copy_ = file->addAction(QStringLiteral("Copy result"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), this, [this] {
         QApplication::clipboard()->setText(report());
@@ -516,7 +538,7 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
             files << fi.absoluteFilePath();
             continue;
         }
-        QDirIterator it(p, {"*.brml", "*.raw", "*.xrdml", "*.xy", "*.xye", "*.csv", "*.txt", "*.dat"}, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator it(p, {"*.brml", "*.raw", "*.xrdml", "*.xy", "*.xye", "*.csv", "*.txt", "*.dat", "*.rd", "*.cpi", "*.xda", "*.gss", "*.gsa"}, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) files << it.next();
     }
     QMap<QString, QStringList> bad;   // reason -> files

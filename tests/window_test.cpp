@@ -2,6 +2,7 @@
 // librexrd-windowtest LIBREXRD-CLI PICTURE-FOLDER      (offscreen; no network: the search is filled from here)
 #include "app/theme.h"
 #include "core/cod.h"
+#include "core/phase.h"
 #include "gui/coddialog.h"
 #include "gui/mainwindow.h"
 #include "gui/remote.h"
@@ -114,6 +115,46 @@ int main(int argc, char **argv) {
     d.showFound({e});
     check(run("search", {"list"})["search"].toObject()["found"].toArray().size() == 1 && !run("search", {"add", "9"})["ok"].toBool(), "search list");
     run("picture", {QDir(pictures).filePath("dialog-search.png"), "--replace"});
+    run("close");
+    {   // a solid solution in two compositions (two cells of one structure, 60 : 40): the Phases page and File > Table of all scans
+        xrd::Phase ce;
+        for (const auto &p : xrd::builtInPhases()) if (p.name.startsWith(QStringLiteral("CeO₂"))) ce = p;
+        QFile f(tmp.filePath("two-cells.xy"));
+        if (!ce.name.isEmpty() && f.open(QIODevice::WriteOnly)) {
+            QVector<QPair<double, double>> lines;
+            for (const double a : {ce.a, ce.a * 0.992}) {
+                xrd::Phase q = ce;
+                q.a = q.b = q.c = a;
+                for (const auto &r : xrd::powderPattern(q, 1.540598, 90, 15)) lines << qMakePair(r.tth, r.intensity * (a == ce.a ? 0.6 : 0.4));
+            }
+            for (int i = 0; i < 3750; ++i) {
+                const double x = 15 + 0.02 * i;
+                double y = 150 + (i * 7919 % 17);
+                for (const auto &l : lines) y += 60 * l.second * std::exp(-std::pow((x - l.first) / 0.07, 2));
+                f.write(QStringLiteral("%1 %2\n").arg(x, 0, 'f', 2).arg(y, 0, 'f', 0).toLatin1());
+            }
+            f.close();
+            const QJsonObject added = shell({"add", "two-cells.xy"});
+            if (code) std::printf("  %s\n", QJsonDocument(added).toJson(QJsonDocument::Compact).constData());
+            check(shell({"wait", "60"})["scans"].toArray().size() == 3 && code == 0, "a scan with two cells added");
+            run("scan", {"number", "3"});
+            for (const QString &theme : {QString("light"), QString("dark")}) {
+                run("theme", {theme}), run("page", {"Phases"}), QApplication::processEvents();
+                check(run("picture", {QDir(pictures).filePath(theme + "-two-cells-Phases.png"), "--replace"})["ok"].toBool(), "picture: two cells");
+                for (QAction *x : w.menuBar()->findChildren<QAction *>()) if (x->text() == QStringLiteral("Table of all scans…")) x->trigger();
+                QApplication::processEvents();
+                QDialog *d = nullptr;
+                for (auto *x : w.findChildren<QDialog *>()) if (x->isVisible() && x->windowTitle() == QStringLiteral("All scans")) d = x;
+                check(d, "File > Table of all scans opens");
+                if (!d) continue;
+                QApplication::processEvents();
+                d->grab().save(QDir(pictures).filePath(theme + "-all-scans.png"));
+                auto *t = d->findChild<QTableWidget *>();
+                check(t && t->rowCount() == 3, QStringLiteral("the table of all scans: one row per scan (%1)").arg(t ? t->rowCount() : -1));
+                d->close(), QApplication::processEvents();
+            }
+        }
+    }
     run("close");
     QLocalSocket s;   // too long: answered once, then dropped
     s.connectToServer(Remote::socketName());
