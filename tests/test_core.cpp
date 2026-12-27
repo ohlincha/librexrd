@@ -1553,6 +1553,7 @@ void testRietveld() {
     auto amounts = [&](const RietCase &c, const QVector<xrd::Phase> &start, const char *what) {
         const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan(c)), start);
         check(r.ok && r.converged, what);
+        if (!r.converged && qEnvironmentVariableIsSet("LIBREXRD_RIET_DEBUG")) std::printf("%s", qPrintable(r.steps.join(QLatin1Char('\n'))));
         double sum = 0;
         for (double w : c.wt) sum += w;
         for (int i = 0; i < r.phases.size() && i < c.wt.size(); ++i) {

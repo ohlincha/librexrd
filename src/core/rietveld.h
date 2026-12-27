@@ -63,9 +63,15 @@ struct Rietveld {
     int points = 0, parameters = 0;
     QVector<RietveldParam> params; // every parameter at the end
     QStringList steps;             // one line per step: what was refined, Rwp, converged or not
-    struct Warning { QString phase, what, todo; };
+    // id (stable, for programs): not-settled, singular, not-detected (amount not above 2 statistical σ; limit: the upper limit,
+    // wt%), uncertain-amount (seen, but not above 2 × the ± shown), few-own-lines, texture, no-adp, no-dispersion, correlated,
+    // at-limit, misfit, not-refined (rietveldMissing)
+    struct Warning { QString phase, what, todo, id; double limit = NAN; };
     QVector<Warning> warnings;     // the result cannot be fully trusted because ...
     QStringList skipped;           // phases not refined (no structure) and why
+    bool singular = false;         // parameters depend on each other: no ESDs (NaN), amounts of the phases named not determined
+    QStringList dependent;         // the phases concerned
+    QVector<double> weight;        // the weight of each point in the fit (1/variance), for rietveldMissing
 };
 
 // the calculated pattern without background (tests, synthetic scans): scales per phase, Kα1/Kα2
@@ -78,5 +84,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
 QStringList rietveldMissing(Rietveld *r, const Pattern &pt, const QVector<Phase> &candidates, double monochromator = NAN);
 QString rietveldText(const Rietveld &r);   // plain text: amounts, cells, fit, warnings
 QString rietveldJson(const Rietveld &r);   // the same as JSON (no curves)
+// several scans: {"program", "content", "format", "scans": [ {"scan": name, ...as above} ]}, as the amounts JSON of several scans
+QString rietveldJson(const QVector<Rietveld> &rs, const QStringList &scans);
 
 }  // namespace xrd

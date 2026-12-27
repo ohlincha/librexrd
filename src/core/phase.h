@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QSet>
 #include <array>
+#include <complex>
 
 namespace xrd {
 
@@ -55,6 +56,23 @@ QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax
 // m|F|² of each reflection (no LP, no volume), with the tube's dispersion corrections where tabulated (*dispersion: whether);
 // empty for a card. For the Rietveld refinement.
 QVector<Reflection> structureLines(const Phase &p, double lambda, double tthMax, double tthMin = 0, bool *dispersion = nullptr);
+// The reflections for the Rietveld refinement, the cell-independent part of F kept so that |F|² can be calculated again for
+// any cell: every reflection with qMin ≤ 1/d ≤ qMax at the phase's cell, grouped by symmetry orbit (the phase's operators,
+// with Friedel mates); per group the representative h k l, the multiplicity, and per scatterer kind (element, B) the sum
+// A = Σ occ·exp(2πi h·r). F(h) = Σ (f0(s) + f′ + i f″)·exp(−B s²)·A; F(−h) the same with A conjugated.
+struct StructureTerms {
+    QStringList el;                          // per scatterer kind
+    QVector<double> B;                       // Å², per kind
+    QVector<std::complex<double>> fp;        // f′ + i f″ per kind (0 without tabulated dispersion)
+    struct Group { int h, k, l, mult; QVector<std::complex<double>> A; };
+    QVector<Group> groups;                   // systematic absences (|F|² ≈ 0 at the cell) left out
+    QSet<qint64> all;                        // every h k l enumerated (hklKey), absences included
+    bool dispersion = false;
+    double qMin = 0, qMax = 0;
+    static qint64 hklKey(int h, int k, int l) { return (qint64(h + 2048) << 24) | (qint64(k + 2048) << 12) | qint64(l + 2048); }
+    double f2(int g, double s) const;        // mult·(|F(h)|² + |F(−h)|²)/2 at s = sin θ / λ
+};
+StructureTerms structureTerms(const Phase &p, double lambda, double qMin, double qMax);
 struct CellContent { double mass = NAN; QMap<QString, double> atoms; bool known = true; QStringList added; };   // g/mol per cell, atoms per cell
 CellContent cellContent(const Phase &p);   // from the sites and occupancies; elements only the formula names (H, often) are added
 QMap<QString, double> formulaAtoms(const QString &formula);   // "Al2 O3", "Al₂O₃", "Ni(OH)2"; empty when not readable

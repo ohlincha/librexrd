@@ -542,6 +542,75 @@ QVector<Reflection> structureLines(const Phase &p, double lambda, double tthMax,
     return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, 2, disp);
 }
 
+double StructureTerms::f2(int g, double s) const {
+    const Group &G = groups[g];
+    std::complex<double> fa = 0, fb = 0;
+    for (int j = 0; j < el.size(); ++j) {
+        const std::complex<double> f = (f0(el[j], s) + fp[j]) * std::exp(-B[j] * s * s);
+        fa += f * G.A[j], fb += f * std::conj(G.A[j]);
+    }
+    return G.mult * (std::norm(fa) + std::norm(fb)) / 2;
+}
+
+StructureTerms structureTerms(const Phase &p, double lambda, double qMin, double qMax) {
+    StructureTerms t;
+    t.qMin = qMin, t.qMax = qMax;
+    if (p.atoms.isEmpty() || !validCell(p) || !(lambda > 0.1) || !(qMax > qMin)) return t;
+    const M3 gs = inv(metric(p.a, p.b, p.c, p.alpha, p.beta, p.gamma));
+    const int hm = int(p.a * qMax) + 1, km = int(p.b * qMax) + 1, lm = int(p.c * qMax) + 1;
+    if (double(2 * hm + 1) * (2 * km + 1) * (2 * lm + 1) > 4e6 || hm > 2000 || km > 2000 || lm > 2000) return t;
+    const QVector<Site> cell = sitesOf(p);
+    QVector<int> kind;   // per site
+    bool all = true;
+    for (const Site &st : cell) {
+        int j = 0;
+        while (j < t.el.size() && !(t.el[j] == st.el && std::abs(t.B[j] - st.B) < 1e-9)) ++j;
+        if (j == t.el.size()) {
+            const Dispersion d = dispersion(st.el, lambda);
+            all &= std::isfinite(d.f1);
+            t.el << st.el, t.B << st.B, t.fp << (std::isfinite(d.f1) ? std::complex<double>(d.f1, d.f2) : std::complex<double>(0, 0));
+        }
+        kind << j;
+    }
+    if (!all) std::fill(t.fp.begin(), t.fp.end(), std::complex<double>(0, 0));
+    t.dispersion = all;
+    struct Raw { int h, k, l; double qq; };
+    QVector<Raw> raw;
+    for (int h = -hm; h <= hm; ++h)
+        for (int k = -km; k <= km; ++k)
+            for (int l = -lm; l <= lm; ++l) {
+                if (!h && !k && !l) continue;
+                const double qq = q(gs, h, k, l);
+                if (qq > qMax * qMax || qq < qMin * qMin) continue;
+                raw.push_back({h, k, l, qq}), t.all.insert(StructureTerms::hklKey(h, k, l));
+            }
+    std::sort(raw.begin(), raw.end(), [](const Raw &a, const Raw &b) { return std::tie(a.qq, a.h, a.k, a.l) < std::tie(b.qq, b.h, b.k, b.l); });
+    QSet<qint64> used;
+    for (const Raw &r : raw) {
+        const qint64 key = StructureTerms::hklKey(r.h, r.k, r.l);
+        if (used.contains(key)) continue;
+        // the orbit: h·R for every operator, and the Friedel mates
+        QSet<qint64> orbit;
+        orbit << key << StructureTerms::hklKey(-r.h, -r.k, -r.l);
+        for (const SymOp &o : p.ops) {
+            double v[3] = {0, 0, 0};
+            for (int j = 0; j < 3; ++j) v[j] = r.h * o.r[0][j] + r.k * o.r[1][j] + r.l * o.r[2][j];
+            const int a = int(std::lround(v[0])), b = int(std::lround(v[1])), c = int(std::lround(v[2]));
+            orbit << StructureTerms::hklKey(a, b, c) << StructureTerms::hklKey(-a, -b, -c);
+        }
+        int mult = 0;
+        for (qint64 m : orbit) if (t.all.contains(m) && !used.contains(m)) used.insert(m), ++mult;
+        StructureTerms::Group g{r.h, r.k, r.l, mult, QVector<std::complex<double>>(t.el.size(), 0)};
+        for (int i = 0; i < cell.size(); ++i) {
+            const double ph = 2 * kPi * (r.h * cell[i].x + r.k * cell[i].y + r.l * cell[i].z);
+            g.A[kind[i]] += cell[i].occ * std::complex<double>(std::cos(ph), std::sin(ph));
+        }
+        t.groups << g;
+        if (!(t.f2(int(t.groups.size()) - 1, std::sqrt(r.qq) / 2) >= 1e-6 * mult)) t.groups.removeLast();   // systematic absence
+    }
+    return t;
+}
+
 QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax, double tthMin) {
     return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, 1);
 }
