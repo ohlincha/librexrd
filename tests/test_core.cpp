@@ -12,6 +12,7 @@
 #include "core/peaks.h"
 #include "core/phase.h"
 #include "core/report.h"
+#include "core/rietveld.h"
 #include "core/scan.h"
 
 #include <QCoreApplication>
@@ -1466,10 +1467,101 @@ void testSecondCell() {   // a solid solution in two compositions: calculated
     }
 }
 
+// Rietveld: calculated scans with known truth (cells, widths, amounts, displacement, variable slit)
+xrd::Phase rietPhase(const char *file) {
+    QVector<xrd::Phase> v;
+    QString e;
+    xrd::readCif(QStringLiteral(PHASES_DIR "/") + QLatin1String(file), &v, &e);
+    return v.value(0);
+}
+struct RietCase { QVector<xrd::Phase> truth; QVector<double> wt; xrd::RietveldProfile prof; bool variable = false; double counts = 20000; unsigned seed = 1; };
+xrd::Scan rietScan(const RietCase &c) {
+    QVector<double> tth;
+    for (double t = 10; t <= 120.0001; t += 0.02) tth << t;
+    QVector<double> sc;   // S ∝ w V / (ZM): mass fraction to the scale of m|F|²/V²
+    for (int i = 0; i < c.truth.size(); ++i) sc << c.wt[i] * c.truth[i].volume() / xrd::cellContent(c.truth[i]).mass;
+    QVector<double> y = xrd::rietveldPattern(c.truth, sc, c.prof, tth, 1.540598, 1.544426, 0.5);
+    double top = *std::max_element(y.begin(), y.end());
+    std::mt19937 rng(c.seed);
+    xrd::Scan s;
+    s.name = QStringLiteral("riet"), s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5;
+    for (int i = 0; i < tth.size(); ++i) {
+        double v = c.counts * y[i] / top + 150 + 80 * std::exp(-tth[i] / 30);
+        if (c.variable) v *= xrd::Scan::slitFactor(tth[i]);
+        s.tth << tth[i], s.counts << xrd::countsOf(v, rng);
+    }
+    if (c.variable) s.slit = xrd::Scan::SlitVariable;
+    return s;
+}
+xrd::Phase moved(xrd::Phase p, double fa, double fc) { p.a *= fa, p.b *= fa, p.c *= fc; return p; }
+
+void testRietveld() {
+    const xrd::Phase cor = rietPhase("Corundum_9008081.cif"), flu = rietPhase("CaF2_2300449.cif"), si = rietPhase("Silicon_4104917.cif");
+    check(!cor.atoms.isEmpty() && !flu.atoms.isEmpty() && !si.atoms.isEmpty(), "rietveld: phases read");
+    xrd::RietveldProfile prof;
+    prof.zero = 0.03, prof.displacement = -0.02, prof.U = 0.006, prof.V = -0.003, prof.W = 0.003, prof.X = 0.01, prof.Y = {0.02, 0.03, 0.01};
+    {   // one phase, cell moved from the reference: cell, zero and widths recovered
+        RietCase c{{moved(cor, 1.002, 0.999)}, {1}, prof};
+        const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan(c)), {cor});
+        check(r.ok && r.converged, "rietveld one phase: converged");
+        if (qEnvironmentVariableIsSet("LIBREXRD_RIET_VERBOSE")) std::printf("%s", qPrintable(xrd::rietveldText(r)));
+        if (!r.phases.isEmpty()) {
+            const auto &p = r.phases[0];
+            check(std::abs(p.a - c.truth[0].a) < 3 * p.sa + 1e-5, "rietveld one phase: a", p.a, c.truth[0].a);
+            check(std::abs(p.c - c.truth[0].c) < 3 * p.sc + 1e-5, "rietveld one phase: c", p.c, c.truth[0].c);
+            check(std::abs(r.profile.zero - prof.zero) < 3 * r.sZero + 0.002, "rietveld one phase: zero", r.profile.zero, prof.zero);
+            auto H = [](const xrd::RietveldProfile &q, double Y, double t2) {   // Gaussian and Lorentzian widths at 2θ
+                const double th = t2 / 2 * kDeg, t = std::tan(th);
+                return std::pair{std::sqrt(q.U * t * t + q.V * t + q.W), q.X * t + Y / std::cos(th)};
+            };
+            for (double t2 : {30.0, 60.0, 100.0}) {
+                const auto a = H(r.profile, p.Y, t2), b = H(prof, 0.02, t2);
+                check(std::abs(a.first + a.second - b.first - b.second) < 0.05 * (b.first + b.second), "rietveld one phase: width", a.first + a.second, b.first + b.second);
+            }
+            check(r.gof < 1.2, "rietveld one phase: GOF", r.gof);
+        }
+    }
+    int within = 0, total = 0;
+    auto amounts = [&](const RietCase &c, const QVector<xrd::Phase> &start, const char *what) {
+        const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan(c)), start);
+        check(r.ok && r.converged, what);
+        double sum = 0;
+        for (double w : c.wt) sum += w;
+        for (int i = 0; i < r.phases.size() && i < c.wt.size(); ++i) {
+            const double t = 100 * c.wt[i] / sum, d = std::abs(r.phases[i].wt - t);
+            ++total, within += d <= 2 * r.phases[i].sWt;
+            if (qEnvironmentVariableIsSet("LIBREXRD_RIET_VERBOSE")) std::printf("%s: %s %.3f ± %.3f (truth %.3f) Rwp %.2f GOF %.2f\n", what, qPrintable(r.phases[i].name), r.phases[i].wt, r.phases[i].sWt, t, r.rwp, r.gof);
+            check(d < std::max(3 * r.phases[i].sWt, 0.3), what, r.phases[i].wt, t);
+        }
+        return r;
+    };
+    for (unsigned seed = 1; seed <= 3; ++seed) {
+        amounts({{cor, flu}, {70, 30}, prof, false, 20000, seed}, {cor, flu}, "rietveld two phases: amounts");
+        amounts({{moved(cor, 0.999, 1.001), flu, moved(si, 1.001, 1.001)}, {50, 35, 15}, prof, false, 20000, seed + 10}, {cor, flu, si}, "rietveld three phases: amounts");
+    }
+    check(within >= total * 8 / 10, "rietveld: amounts within 2 sigma", within, total);
+    {   // sample displacement
+        xrd::RietveldProfile q = prof;
+        q.displacement = 0.08;
+        const xrd::Rietveld r = amounts({{cor, si}, {60, 40}, q, false, 20000, 7}, {cor, si}, "rietveld displacement: amounts");
+        check(std::abs(r.profile.displacement - 0.08) < 3 * r.sDisplacement + 0.003, "rietveld displacement", r.profile.displacement, 0.08);
+    }
+    {   // variable slit: the scan is converted and refined as a fixed slit
+        amounts({{cor, flu}, {40, 60}, prof, true, 20000, 9}, {cor, flu}, "rietveld variable slit: amounts");
+    }
+    {   // a phase absent from the scan is said to be unseen
+        const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan({{cor}, {1}, prof})), {cor, flu});
+        bool said = false;
+        for (const auto &w : r.warnings) said |= w.phase == flu.name;
+        check(r.ok && said, "rietveld: an absent phase is named");
+    }
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     const std::pair<const char *, void (*)()> parts[] = {
+        {"testRietveld", testRietveld},
         {"testSecondCell", testSecondCell},
         {"testRoomLimits", testRoomLimits},
         {"testSlitFromFiles", testSlitFromFiles},
