@@ -83,6 +83,12 @@ int main(int argc, char **argv) {
     }
     if (!opt.ask.isEmpty() && !json && !series) report = true;
     if (report && !json && !series) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
+    // refinement: phases named with --cif (and no --library) are all refined; otherwise the search picks from the library.
+    // Decided once, here, so that every scan is treated the same.
+    const bool givenCifs = rietveld && !phases.isEmpty() && !library;
+    if (rietveld && phases.isEmpty()) phases = xrd::builtInPhases();
+    QVector<xrd::Rietveld> rietResults;
+    QStringList rietScans;
     for (const QString &p : scans) {
         xrd::Scan s;
         QString e;
@@ -96,8 +102,7 @@ int main(int argc, char **argv) {
         }
         if (variable) s.slit = xrd::Scan::SlitVariable;
         if (rietveld) {   // the phases found (present), each with the cell its lines gave, refined over the whole scan
-            const bool given = !phases.isEmpty() && !library;   // phases named with --cif: all of them are refined
-            if (phases.isEmpty()) phases = xrd::builtInPhases();
+            const bool given = givenCifs;
             const xrd::Pattern pt = xrd::analyse(s);
             QVector<xrd::Phase> found = given ? phases : QVector<xrd::Phase>();
             double zero = 0;
@@ -107,7 +112,7 @@ int main(int argc, char **argv) {
             o.zero = zero;
             xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
             if (!given) xrd::rietveldMissing(&r, pt, phases, o.monochromator);   // a phase the search missed, seen in the difference
-            if (json) std::fputs(xrd::rietveldJson(r).toUtf8().constData(), stdout);
+            if (json) rietResults << r, rietScans << (s.name.isEmpty() ? p : s.name);
             else std::printf("%s\n%s", qPrintable(p), xrd::rietveldText(r).toUtf8().constData());
             if (!r.ok) ++bad;
             continue;
@@ -173,5 +178,6 @@ int main(int argc, char **argv) {
     }
     if (series && !json) std::fputs(xrd::seriesTable(forJson, csv).toUtf8().constData(), stdout);
     if (json && !rietveld) std::fputs(xrd::amountsJson(forJson).constData(), stdout);
+    if (json && rietveld) std::fputs((rietResults.size() == 1 && scans.size() == 1 ? xrd::rietveldJson(rietResults[0]) : xrd::rietveldJson(rietResults, rietScans)).toUtf8().constData(), stdout);
     return bad ? 1 : 0;
 }
