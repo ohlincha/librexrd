@@ -11,7 +11,7 @@ namespace xrd {
 
 struct Reflection { int h, k, l, mult; double d, tth, intensity; };   // intensity: strongest = 100
 
-struct Atom { QString label, element; double x = 0, y = 0, z = 0, occ = 1, B = 0.5; };
+struct Atom { QString label, element; double x = 0, y = 0, z = 0, occ = 1, B = 0.5; bool adp = false; };   // adp: B (or U) from the file, else 0.5 Å² assumed
 struct SymOp { std::array<std::array<double, 3>, 3> r{}; std::array<double, 3> t{}; };
 
 struct Phase {

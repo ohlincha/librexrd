@@ -310,9 +310,9 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
                     continue;
                 }
                 if (oc >= 0 && std::isfinite(num(r[oc]))) a.occ = num(r[oc]);
-                if (ui >= 0 && num(r[ui]) > 0) a.B = 8 * kPi * kPi * num(r[ui]);
+                if (ui >= 0 && num(r[ui]) > 0) a.B = 8 * kPi * kPi * num(r[ui]), a.adp = true;
                 else if (bi >= 0 && num(r[bi]) > 20) p.notes << QStringLiteral("atom %1: B = %2 Å² is not possible, the usual value used").arg(a.label).arg(num(r[bi]));
-                else if (bi >= 0 && num(r[bi]) > 0) a.B = num(r[bi]);
+                else if (bi >= 0 && num(r[bi]) > 0) a.B = num(r[bi]), a.adp = true;
                 p.atoms << a;
                 const double times = mu >= 0 ? num(r[mu]) : 0;   // "?" and "." are NaN: not stated
                 mult << (times >= 1 && times <= 192 ? int(times) : 0);

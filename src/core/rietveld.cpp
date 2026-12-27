@@ -549,6 +549,9 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
         if (r.march != 1 && (r.march < 0.7 || r.march > 1.4))
             res.warnings.push_back({r.name, QStringLiteral("Strong texture in %1 (March-Dollase %2).").arg(r.name).arg(r.march, 0, 'f', 2),
                                     QStringLiteral("The amount depends on the texture model: prepare the sample again (side loading, finer grinding).")});
+        if (std::any_of(m.ph[i].ph.atoms.cbegin(), m.ph[i].ph.atoms.cend(), [](const Atom &a) { return !a.adp; }))
+            res.warnings.push_back({r.name, QStringLiteral("The structure of %1 gives no isotropic thermal parameters; B = 0.5 Å² was assumed.").arg(r.name),
+                                    QStringLiteral("Its amount may be off by a few % of its value: use a CIF with B or U values.")});
         if (!m.ph[i].disp)
             res.warnings.push_back({r.name, QStringLiteral("No dispersion corrections for %1 at this wavelength.").arg(r.name),
                                     QStringLiteral("Amounts are a little less accurate.")});
