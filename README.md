@@ -52,6 +52,22 @@ Preferred orientation (March–Dollase) was tested on 500 calculated mixtures of
 
 Weighed values and scans: Madsen, Scarlett, Cranswick & Lwin, J. Appl. Cryst. 34 (2001) 409–426; Scarlett et al., J. Appl. Cryst. 35 (2002) 383–400.
 
+## Rietveld refinement
+
+**Refine ticked phases** (top right, page Phases) fits the whole scan with the patterns calculated from the crystal structures of the
+ticked phases and gives wt% (Hill & Howard) and mol% with ±, cells with ±, Rwp, Rexp and the goodness of fit, and warnings in words,
+each with what to do. Nothing has to be set: scales, background, cells, zero error, sample displacement and peak widths are refined in
+a fixed order. Amounts are corrected for microabsorption (Brindley, grains of 5 µm). A phase that was not ticked but whose lines
+stand in the difference curve is named: tick it and refine again. ± (1 σ) is the counting statistics (corrected for correlated
+residuals) together with 0.5 wt% for grain size, microabsorption, structure files and weighing; a phase not refined, strong texture and
+amorphous material are not in it. Every phase needs a CIF with atoms; reference cards cannot be refined.
+
+On the weighed mixtures 1a–1h of the IUCr CPD round robin (24 amounts), with the built-in structures: rms error 0.54 wt% (largest
+1.28) for the refinement, 0.92 wt% (largest 1.99) for the peak-area amounts, against 1.09 wt% for the peak-area amounts of 0.2.3.
+With the structures supplied with the round robin the refinement gives 0.44 wt%. Details: `docs/rietveld.md`.
+
+    librexrd-cli --rietveld [--library] [--cif FILE]... [--grain UM] [--json] SCAN
+
 ## What it reports
 
 - **Phases.** Each reference gets a verdict: present, possible, not needed or absent. The verdict comes from
@@ -91,6 +107,7 @@ On the command line:
     librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...
     librexrd-cli --json SCAN...       # amounts for another program
     librexrd-cli --peaks SCAN...
+    librexrd-cli --rietveld --library SCAN   # whole-pattern refinement
     librexrd-cli --remote COMMAND     # drives the open window
     librexrd-cli --report --example
 

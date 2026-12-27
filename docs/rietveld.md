@@ -1,6 +1,8 @@
 # Rietveld refinement in LibreXRD
 
-Code: `src/core/rietveld.h`, `src/core/rietveld.cpp`. Command line: `librexrd-cli --rietveld SCAN [--json]`.
+Code: `src/core/rietveld.h`, `src/core/rietveld.cpp`. Command line: `librexrd-cli --rietveld SCAN [--library] [--cif FILE]... [--grain UM] [--json]`.
+Window: page Phases, **Refine ticked phases** (top right); tabs Refinement and Refinement details; after a refinement the
+Summary shows the refined amounts and the peak-area ones move to Details. Help ▸ Instructions, Refinement (Rietveld).
 
 ## What it does
 
@@ -48,12 +50,19 @@ Atomic positions, occupancies and B stay fixed (experts, later).
 ## Amounts
 
 Hill & Howard (J. Appl. Cryst. 20 (1987) 467–474): with S_p scaling m|F|²/V², the mass fraction is
-w_p = S_p (ZM)_p / V_p / Σ S_i (ZM)_i / V_i  ((ZM) the mass of the cell content). ESDs from the covariance of the
-scales and cell volumes (propagated), times the correction above. The amounts are of the crystalline phases refined.
+w_p = S_p (ZM)_p / V_p / Σ S_i (ZM)_i / V_i  ((ZM) the mass of the cell content), divided by the Brindley factor (below). The
+amounts are of the crystalline phases refined.
+
+Uncertainty: the statistical ESD (from the covariance of the scales and cell volumes, propagated, times the correction for
+correlated residuals above) is far smaller than the real error on weighed mixtures. The ± shown is √(ESD² + 0.5²) wt%: 0.5 wt% for
+grain size, microabsorption, structure files and weighing, from the weighed round-robin mixtures. The statistical ESD alone is kept
+in the JSON and in brackets in the text. Not covered: a phase not refined, strong texture, amorphous material.
 
 ## When the result is not reliable (it says so, with what to do)
 
 - not converged, or a step stopped early: "the fit did not settle";
+- a structure without B or U values: "B = 0.5 Å² was assumed" (the amount may be off by a few % of its value);
+- a phase not ticked whose lines stand in the difference curve: "tick it in Phases found and refine again";
 - a phase whose scale goes to 0 or whose amount is below 2 σ: "not seen by the refinement; less than ...";
 - a correlation above 0.9 between parameters of two phases (lines on top of each other): both amounts named;
 - a phase with fewer than three lines of its own (not under another phase's lines);
@@ -67,12 +76,17 @@ scales and cell volumes (propagated), times the correction above. The amounts ar
   one phase with a moved cell (cell, zero and widths recovered), two and three phases (amounts within 2 σ), sample displacement,
   variable slit, March–Dollase texture, a phase that is not there (named as not seen).
 - The weighed mixtures 1a–1h of the IUCr CPD round robin (Madsen et al., J. Appl. Cryst. 34 (2001) 409–426; corundum, fluorite,
-  zincite, 24 amounts), with the structures supplied with the round robin: mean error 0.90 wt%, rms 1.11, largest 2.24 (corundum in 1e).
-  The peak-area method of LibreXRD 0.2.3 on the same scans: mean 0.82, rms 1.08, largest 2.68. Not yet better. The errors are systematic
-  (corundum too high by 1.5–2.2 wt% in 1d–1h, zincite and fluorite too low), as expected from microabsorption (corundum absorbs least),
-  and much larger than the ESDs (0.1–0.2 wt%): a Brindley correction is the next step. With the built-in structures the errors are larger
-  (rms 1.65): the built-in zincite has an oxygen position far from the accepted one, and the zincite and corundum files give no thermal
-  parameters (the refinement now says so).
+  zincite, 24 amounts), Brindley correction at 5 µm:
+
+  | Method | mean error | rms | largest |
+  |---|---|---|---|
+  | Rietveld, built-in structures | 0.44 | 0.54 | 1.28 |
+  | Rietveld, structures supplied with the round robin | 0.36 | 0.44 | 0.90 |
+  | Peak-area amounts (this version) | 0.77 | 0.92 | 1.99 |
+  | Peak-area amounts of LibreXRD 0.2.3 | | 1.09 | |
+
+  (wt%.) The first version without the Brindley correction gave rms 0.71 (built-in structures). The participants of the round robin,
+  who mostly refined the whole pattern, lay within 2.1 wt% of the weighed values on average.
 
 ## Microabsorption (Brindley)
 
@@ -84,5 +98,11 @@ tau_i, µ̄ follows the corrected amounts. Grain diameter 5 µm by default (well
 grinding); `--grain UM` changes it, 0 switches it off. The factor of each phase is in the JSON (`brindleyTau`).
 
 Weighed round-robin sample 1 (corundum, fluorite, zincite; Madsen et al. 2001), built-in structures, rms error of 24 amounts:
-Rietveld 0.71 wt% without, 0.54 wt% with the correction (5 µm). The peak-area method does not apply it: there it raised the error
-(1.43 -> 1.97 wt% at 5 µm); its remaining error has another cause (under study).
+Rietveld 0.71 wt% without, 0.54 wt% with the correction (5 µm). The peak-area method does not apply it: there it raised the error;
+its remaining error (rms 0.92 wt%) has another cause.
+
+## Structures
+
+The built-in structures are COD entries (CC0) with isotropic or anisotropic thermal parameters where a suitable entry exists
+(anisotropic ones are reduced to B_eq). Al, Fe, NaF, LiF, LiOH, Co₃O₄ and AlF₃ have none yet; the refinement then assumes
+B = 0.5 Å² and says so. Sources and the reasons for each choice: `resources/phases/README.md`.

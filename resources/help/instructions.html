@@ -31,6 +31,38 @@ elements in at.%. <i>&lt; 1.4</i>: not found, and more than 1.4 wt% would have b
 among the references.</li>
 </ul>
 <p>A phase that does not last in air (such as LiC₆) is named only on clear evidence, and the condition is written beside it.</p>
+<h3>Refinement (Rietveld)</h3>
+<p>The amounts on the page Phases come from the areas of single peaks. A refinement fits the whole scan at once, point by point, with the
+patterns calculated from the crystal structures of the phases, and is usually closer to the truth: on the weighed IUCr round-robin
+mixtures its amounts were off by 0.54 wt% (rms), against 0.92 wt% from the peak areas.</p>
+<ul>
+<li><b>When to use it</b>: when the amounts matter, when lines of different phases overlap, or when a phase has few lines of its own.
+It needs a structure (a CIF with atoms) for every phase; reference cards with lines only cannot be refined and are named.</li>
+<li><b>Refine ticked phases</b>, top right: refines the phases ticked on the page Phases (those found are ticked). Nothing has to be set:
+it refines scales, background, cells, zero error, sample displacement and peak widths in a fixed order and stops by itself.
+The fit and the difference curve appear in the plot; the Summary then shows the refined amounts, and the peak-area ones move to Details.</li>
+<li><b>Refinement</b> tab: wt% and mol% with ±, the cells, the fit in one sentence and the warnings. <b>Refinement details</b>:
+R values (Rwp, Rexp, goodness of fit), the steps and every parameter.</li>
+<li><b>A missed phase</b>: when lines of a phase that is not ticked stand in the difference curve, it is named with
+"Tick it in Phases found and refine again". Tick it and press Refine ticked phases once more. A peak no phase explains stays in the
+difference curve: add a reference for it.</li>
+<li><b>What ± covers</b> (1 σ): the counting statistics, corrected for neighbouring points that are not independent, together with
+0.5 wt% for grain size, microabsorption, the structure files and weighing, as found on weighed mixtures. Not in it: a phase that was
+not refined, strong texture, and amorphous material (the amounts are of the crystalline phases refined).</li>
+<li><b>Microabsorption</b>: grains that absorb more than the mixture give weaker lines; amounts are corrected for grains of 5 µm
+(<code>librexrd-cli --grain UM</code>, 0 switches it off).</li>
+</ul>
+<p>Warnings, each with what to do:</p>
+<ul>
+<li><i>did not settle</i>: treat the numbers as rough; check that the right phases are ticked.</li>
+<li><i>not clearly seen by the refinement</i>: the phase may not be there; its amount is then an upper estimate.</li>
+<li><i>line(s) clear of the other phases' lines</i>: few lines of its own, so its amount leans on overlapping lines.</li>
+<li><i>The amounts of … and … depend on each other</i>: their lines lie on top of each other; only their sum is well determined.</li>
+<li><i>Strong texture</i>: the grains lie in one direction; grind finer or use a side-loaded holder if the amount matters.</li>
+<li><i>no isotropic thermal parameters</i>: the structure file gives no B or U values, 0.5 Å² is assumed; the amount may be off by a few % of its value. Use a CIF with B or U.</li>
+<li><i>The fit does not describe the scan fully</i>: something is missing near the 2θ given (a phase not ticked, texture, an amorphous hump).</li>
+</ul>
+<p>On the command line: <code>librexrd-cli --rietveld [--library] [--cif FILE]... [--json] SCAN</code>.</p>
 <h3>Zooming</h3>
 <p>The baseline always stays at the bottom of the plot, so peaks keep their height above it.</p>
 <ul>

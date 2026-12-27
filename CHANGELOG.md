@@ -2,11 +2,22 @@
 
 ## Unreleased
 
-- **Rietveld refinement** (first version, command line only): `librexrd-cli --rietveld SCAN [--json]` refines the phases found (or all phases
-  given with `--cif`) over the whole scan and gives wt% (Hill & Howard) with ±, cells with ±, Rwp, Rexp, GOF and warnings in words. See
-  `docs/rietveld.md`. In the window: page Phases, **Refine ticked phases** beside the tabs Phases found, Refinement and Refinement
-  details; the fit and the difference curve in the plot. A phase not ticked whose lines stand in the difference curve is named, with
-  "tick it and refine again". Microabsorption (Brindley) corrected for a grain diameter of 5 µm (`--grain UM`, 0: off).
+- **Rietveld refinement.** In the window: page Phases, **Refine ticked phases** (top right, with the run controls) refines the ticked
+  phases over the whole scan; tabs Refinement (wt% and mol% with ±, cells, the fit in one sentence, warnings) and Refinement details
+  (R values, steps, parameters); the fit and the difference curve in the plot; the Summary then shows the refined amounts (the
+  peak-area ones under Details). A phase not ticked whose lines stand in the difference curve is named, with "tick it and refine
+  again". Command line: `librexrd-cli --rietveld SCAN [--library] [--cif FILE]... [--json]`. Amounts by Hill & Howard, corrected for
+  microabsorption (Brindley, grains of 5 µm; `--grain UM`, 0: off). ± (1 σ) is the statistical ESD (corrected for correlated
+  residuals) together with 0.5 wt% for grain size, microabsorption, structure files and weighing. Help ▸ Instructions, Refinement
+  (Rietveld); `docs/rietveld.md`.
+- **Tested on the weighed IUCr CPD round-robin mixtures 1a–1h** (corundum, fluorite, zincite; 24 amounts), built-in structures:
+  Rietveld rms error 0.54 wt%, peak-area amounts rms 0.92 wt%; LibreXRD 0.2.3 gave 1.09 wt%. With the structures supplied with the
+  round robin the refinement gives 0.44 wt%.
+- Peak-area amounts: a line without a peak counts the rise of the scan in its limit; the limit uses the local peak width; weak
+  lines get the shape of their strong neighbours.
+- Built-in structures: Cu, Ni, CeO₂, NaCl, LaB₆, anatase, goethite, hematite and quartz now come from COD entries with thermal
+  parameters (sources in `resources/phases/README.md`); the refinement no longer has to assume B = 0.5 Å² for them. Still without
+  thermal parameters (no suitable COD entry): Al, Fe, NaF, LiF, LiOH, Co₃O₄, AlF₃.
 
 ## 0.2.3 (27 December 2026)
 
