@@ -1,0 +1,70 @@
+#pragma once
+// Rietveld refinement: the whole scan fitted point by point with the patterns calculated from the crystal structures,
+// and the amounts by Hill & Howard (ZMV). Design and formulas: docs/rietveld.md.
+#include "core/phase.h"
+
+namespace xrd {
+
+// the instrument and sample terms shared by all phases, and the per-phase Lorentzian width (crystallite size)
+struct RietveldProfile {
+    double zero = 0, displacement = 0;   // ° 2θ: zero error, and D in D·cos θ (sample displacement)
+    double U = 0, V = 0, W = 0.004;      // Gaussian: H_G² = U tan²θ + V tan θ + W (°²)
+    double X = 0;                        // Lorentzian: H_L = X tan θ + Y_p / cos θ (°)
+    double asymmetry = 0;                // P in 1 − P·sign(Δ)·Δ²/tan θ (°⁻²)
+    QVector<double> Y;                   // per phase (°); missing entries count as 0
+    QVector<double> march;               // per phase March–Dollase number (1: none); missing: 1
+    QVector<std::array<double, 3>> axis; // per phase texture direction (hkl); missing: none
+};
+
+struct RietveldOptions {
+    double monochromator = NAN;   // 2θ of a monochromator crystal (°), e.g. 26.6 for graphite with Cu; NaN or 0: none
+    int background = 6;           // Chebyshev terms
+    bool texture = false;         // step 4: March–Dollase, one direction per phase (the axis below, or 001)
+    QVector<std::array<double, 3>> axis;   // per phase; empty: 0 0 1
+    double tthMin = NAN, tthMax = NAN;     // range used; NaN: the whole scan
+    int maxIterations = 40;       // per step
+    double zero = NAN;            // start of the zero error (°), e.g. the offset the phase search found
+};
+
+struct RietveldPhase {
+    QString name, formula, source;
+    double scale = NAN, sScale = NAN;         // S on m|F|²·LP/V²
+    double wt = NAN, sWt = NAN;               // % by weight of the phases refined (Hill & Howard), 1 σ
+    double a = NAN, b = NAN, c = NAN, alpha = NAN, beta = NAN, gamma = NAN;
+    double sa = NAN, sb = NAN, sc = NAN, salpha = NAN, sbeta = NAN, sgamma = NAN;
+    double volume = NAN, sVolume = NAN;       // Å³
+    double Y = NAN, sY = NAN;                 // Lorentzian width term (°)
+    double march = 1, sMarch = NAN;           // March–Dollase number (1: not refined)
+    double cellMass = NAN;                    // g/mol of the cell content (ZM)
+    int lines = 0, own = 0;                   // lines in range (≥ 1 % of the strongest), and of those clear of other phases' lines
+    bool dispersion = false;                  // f′, f″ of the tube used
+};
+
+struct RietveldParam { QString name; double value = NAN, esd = NAN; bool refined = false, atBound = false; };
+
+struct Rietveld {
+    bool ok = false;               // a result (it may still carry warnings)
+    bool converged = false;        // every step settled
+    QString error;                 // why there is no result
+    QVector<RietveldPhase> phases;
+    RietveldProfile profile;
+    double sZero = NAN, sDisplacement = NAN;
+    QVector<double> tth, obs, calc, bg;   // the range refined
+    double rwp = NAN, rexp = NAN, rp = NAN, gof = NAN;
+    double esdFactor = 1;          // Bérar–Lelann correction applied to every ESD
+    int points = 0, parameters = 0;
+    QVector<RietveldParam> params; // every parameter at the end
+    QStringList steps;             // one line per step: what was refined, Rwp, converged or not
+    struct Warning { QString phase, what, todo; };
+    QVector<Warning> warnings;     // the result cannot be fully trusted because ...
+    QStringList skipped;           // phases not refined (no structure) and why
+};
+
+// the calculated pattern without background (tests, synthetic scans): scales per phase, Kα1/Kα2
+QVector<double> rietveldPattern(const QVector<Phase> &phases, const QVector<double> &scales, const RietveldProfile &prof,
+                                const QVector<double> &tth, double l1, double l2, double ratio, double monochromator = NAN);
+Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o = RietveldOptions());
+QString rietveldText(const Rietveld &r);   // plain text: amounts, cells, fit, warnings
+QString rietveldJson(const Rietveld &r);   // the same as JSON (no curves)
+
+}  // namespace xrd

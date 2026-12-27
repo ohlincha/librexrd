@@ -52,6 +52,9 @@ QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, 
 // the same lines on an absolute scale: |F|² × multiplicity × LP / V² (e²/Å⁶), with the dispersion corrections of the
 // tube's wavelength. For amounts. Empty for a card and for a wavelength without tabulated corrections.
 QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
+// m|F|² of each reflection (no LP, no volume), with the tube's dispersion corrections where tabulated (*dispersion: whether);
+// empty for a card. For the Rietveld refinement.
+QVector<Reflection> structureLines(const Phase &p, double lambda, double tthMax, double tthMin = 0, bool *dispersion = nullptr);
 struct CellContent { double mass = NAN; QMap<QString, double> atoms; bool known = true; QStringList added; };   // g/mol per cell, atoms per cell
 CellContent cellContent(const Phase &p);   // from the sites and occupancies; elements only the formula names (H, often) are added
 QMap<QString, double> formulaAtoms(const QString &formula);   // "Al2 O3", "Al₂O₃", "Ni(OH)2"; empty when not readable

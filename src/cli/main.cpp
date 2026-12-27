@@ -1,6 +1,7 @@
 // librexrd-cli [--peaks | --report [--inst FWHM]] [--cif FILE]... SCAN...
 //   prints what was read (format, range, wavelength); --peaks the reflections; with --cif the phase matches
 //   and the refined cell of each matched phase
+#include "core/rietveld.h"
 #include "core/peaks.h"
 #include "core/phase.h"
 #include "core/report.h"
@@ -43,6 +44,7 @@ int main(int argc, char **argv) {
                     "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
                     "librexrd-cli --series [--library] [--cif FILE]... [--csv|--json] SCAN...  one row per scan: amounts, cells, unexplained share, what is new against the first\n"
                     "  --limits NAME,NAME...: with --report or --json, an answer for each of these phases: amount, or \"not found, < x wt%%\"\n"
+                    "librexrd-cli --rietveld [--json] [--library] [--cif FILE]... [--mono 2THETA] [--texture] SCAN...  Rietveld refinement of the phases found: amounts, cells, fit\n"
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
@@ -53,6 +55,8 @@ int main(int argc, char **argv) {
     bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false, variable = false, series = false, csv = false;
     QVector<xrd::Result> forJson;
     xrd::Options opt;
+    bool rietveld = false;
+    xrd::RietveldOptions ropt;
     QVector<xrd::Phase> phases;
     QStringList scans;
     const QStringList a = app.arguments().mid(1);
@@ -61,6 +65,9 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--report")) report = true;
         else if (a[i] == QLatin1String("--json")) json = true;
         else if (a[i] == QLatin1String("--series")) series = true;
+        else if (a[i] == QLatin1String("--rietveld")) rietveld = true;
+        else if (a[i] == QLatin1String("--texture")) ropt.texture = true;
+        else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble();
         else if (a[i] == QLatin1String("--csv")) csv = true;
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
@@ -86,6 +93,21 @@ int main(int argc, char **argv) {
             continue;
         }
         if (variable) s.slit = xrd::Scan::SlitVariable;
+        if (rietveld) {   // the phases found (present), each with the cell its lines gave, refined over the whole scan
+            if (phases.isEmpty()) phases = xrd::builtInPhases();
+            const xrd::Pattern pt = xrd::analyse(s);
+            QVector<xrd::Phase> found;
+            double zero = 0;
+            for (const xrd::Match &m : xrd::matchPhases(pt, phases))
+                if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && m.phase >= 0) found << (validCell(m.cell) ? m.cell : phases[m.phase]), zero = m.shift;
+            xrd::RietveldOptions o = ropt;
+            o.zero = zero;
+            const xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
+            if (json) std::fputs(xrd::rietveldJson(r).toUtf8().constData(), stdout);
+            else std::printf("%s\n%s", qPrintable(p), xrd::rietveldText(r).toUtf8().constData());
+            if (!r.ok) ++bad;
+            continue;
+        }
         if (json || series) {
             forJson << xrd::analyseScan(s, phases, opt);
             continue;
@@ -146,6 +168,6 @@ int main(int argc, char **argv) {
         }
     }
     if (series && !json) std::fputs(xrd::seriesTable(forJson, csv).toUtf8().constData(), stdout);
-    if (json) std::fputs(xrd::amountsJson(forJson).constData(), stdout);
+    if (json && !rietveld) std::fputs(xrd::amountsJson(forJson).constData(), stdout);
     return bad ? 1 : 0;
 }

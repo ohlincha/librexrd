@@ -392,7 +392,10 @@ QVector<Site> sitesOf(const Phase &p) {
     return cell;
 }
 
-QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double tthMin, bool absolute) {
+// mode 0: relative (strongest 100), 1: absolute m|F|²·LP/V² with dispersion (empty without it), 2: m|F|² alone, with the
+// dispersion where tabulated (*disp says whether it was)
+QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double tthMin, int mode, bool *disp = nullptr) {
+    const bool absolute = mode == 1;
     QVector<Reflection> out;
     if (p.atoms.isEmpty() && !p.sticks.isEmpty()) {   // a card: its lines at this wavelength (the cell, when refined, moves them)
         // listed d-spacings stand; only a cell refined on this scan moves them
@@ -419,12 +422,17 @@ QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double
     struct Raw { int h, k, l; double qq, f2; };
     QVector<Raw> raw;
     QHash<QString, std::complex<double>> fcache, extra;
-    if (absolute)
+    if (mode >= 1) {
+        bool all = true;
         for (const Site &st : cell) {
             const Dispersion d = dispersion(st.el, lambda);
-            if (!std::isfinite(d.f1)) return out;
+            if (!std::isfinite(d.f1)) { all = false; break; }
             extra.insert(st.el, {d.f1, d.f2});
         }
+        if (!all && absolute) return out;
+        if (!all) extra.clear();
+        if (disp) *disp = all;
+    }
     for (int h = -hm; h <= hm; ++h)
         for (int k = -km; k <= km; ++k)
             for (int l = -lm; l <= lm; ++l) {
@@ -460,7 +468,7 @@ QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double
         }
         const double d = 1 / std::sqrt(raw[i].qq), th = std::asin(lambda / (2 * d));
         const double lp = (1 + std::pow(std::cos(2 * th), 2)) / (std::pow(std::sin(th), 2) * std::cos(th));
-        const double I = cell.isEmpty() ? 0 : raw[i].f2 * mult * lp;
+        const double I = cell.isEmpty() ? 0 : raw[i].f2 * mult * (mode == 2 ? 1 : lp);
         if (!cell.isEmpty() && raw[i].f2 < 1e-6) continue;   // systematic absence
         out.push_back({raw[best].h, raw[best].k, raw[best].l, mult, d, 2 * th / kDeg, I});
     }
@@ -473,6 +481,10 @@ QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double
         top = std::max(top, sumI);
         i = j;
     }
+    if (mode == 2) {
+        std::sort(out.begin(), out.end(), [](const Reflection &a, const Reflection &b) { return a.tth < b.tth; });
+        return out;
+    }
     const double v2 = p.volume() * p.volume();
     for (auto &r : out) r.intensity = absolute ? r.intensity / v2 : top > 0 ? 100 * r.intensity / top : 100;
     std::sort(out.begin(), out.end(), [](const Reflection &a, const Reflection &b) { return a.tth < b.tth; });
@@ -480,10 +492,14 @@ QVector<Reflection> pattern(const Phase &p, double lambda, double tthMax, double
 }
 }  // namespace
 
-QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) { return pattern(p, lambda, tthMax, tthMin, false); }
+QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin) { return pattern(p, lambda, tthMax, tthMin, 0); }
+
+QVector<Reflection> structureLines(const Phase &p, double lambda, double tthMax, double tthMin, bool *disp) {
+    return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, 2, disp);
+}
 
 QVector<Reflection> absolutePattern(const Phase &p, double lambda, double tthMax, double tthMin) {
-    return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, true);
+    return p.atoms.isEmpty() ? QVector<Reflection>() : pattern(p, lambda, tthMax, tthMin, 1);
 }
 
 QMap<QString, double> formulaAtoms(const QString &formula) {
