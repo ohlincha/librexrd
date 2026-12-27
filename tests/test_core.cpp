@@ -999,6 +999,15 @@ void testAmounts() {
     check(std::abs(corundumRatio(ce, 1.540598) / 14.1 - 1) < 0.12, "I/Ic ceria (published 14.1)", corundumRatio(ce, 1.540598), 14.1);
     check(formulaAtoms("Ni(OH)2").value("H") == 2 && formulaAtoms(QString::fromUtf8("Al₂O₃")).value("O") == 3 && formulaAtoms("Al2 O3").value("Al") == 2 && formulaAtoms("sand").isEmpty(), "atoms in a formula");
     const CellContent c = cellContent(al);
+    {   // thermal parameters: U_iso, or U_eq from the anisotropic loop (corundum: Al U_eq = (4/3 (U11 + U22 - U12) + U33)/3 = 0.00187 Å²)
+        bool allAdp = !al.atoms.isEmpty();
+        for (const Atom &a : al.atoms) allAdp = allAdp && a.adp;
+        const double bAl = al.atoms.value(0).B;
+        check(allAdp && std::abs(bAl - 8 * M_PI * M_PI * 0.00187) < 0.01, "corundum B from the anisotropic loop", bAl, 0.147);
+        bool mag = false;
+        for (const Atom &a : lib["magnetite"].atoms) mag = a.adp && a.B > 0.3 && a.B < 0.8;
+        check(mag, "magnetite B from the anisotropic loop");
+    }
     check(std::abs(c.atoms.value("Al") - 12) < 1e-9 && std::abs(c.atoms.value("O") - 18) < 1e-9, "atoms in the corundum cell", c.atoms.value("Al"), 12);
     const auto mix = [](const QVector<QPair<Phase, double>> &parts) {   // by weight
         std::mt19937 rng(7);
