@@ -60,3 +60,16 @@ scales and cell volumes (propagated), times the correction above. The amounts ar
 - GOF above 2 with a stretch of the scan the fit misses: where (2θ) and what it may be (a phase not included,
   texture, an amorphous hump);
 - a texture number below 0.7 or above 1.4: texture takes over, amount uncertain.
+
+## Tested
+
+- Calculated scans (`test_core testRietveld`; the same model makes and fits them, so these test the least squares, not the physics):
+  one phase with a moved cell (cell, zero and widths recovered), two and three phases (amounts within 2 σ), sample displacement,
+  variable slit, March–Dollase texture, a phase that is not there (named as not seen).
+- The weighed mixtures 1a–1h of the IUCr CPD round robin (Madsen et al., J. Appl. Cryst. 34 (2001) 409–426; corundum, fluorite,
+  zincite, 24 amounts), with the structures supplied with the round robin: mean error 0.90 wt%, rms 1.11, largest 2.24 (corundum in 1e).
+  The peak-area method of LibreXRD 0.2.3 on the same scans: mean 0.82, rms 1.08, largest 2.68. Not yet better. The errors are systematic
+  (corundum too high by 1.5–2.2 wt% in 1d–1h, zincite and fluorite too low), as expected from microabsorption (corundum absorbs least),
+  and much larger than the ESDs (0.1–0.2 wt%): a Brindley correction is the next step. With the built-in structures the errors are larger
+  (rms 1.65): the built-in zincite has an oxygen position far from the accepted one, and the zincite and corundum files give no thermal
+  parameters (the refinement now says so).

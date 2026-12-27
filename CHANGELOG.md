@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- **Rietveld refinement** (first version, command line only): `librexrd-cli --rietveld SCAN [--json]` refines the phases found (or all phases
+  given with `--cif`) over the whole scan and gives wt% (Hill & Howard) with ±, cells with ±, Rwp, Rexp, GOF and warnings in words. See
+  `docs/rietveld.md`. The window follows.
+
 ## 0.2.3 (27 December 2026)
 
 - **A second phase of the same structure type with another cell** (a solid solution in two compositions) is found from doubled or asymmetric lines, named with its
