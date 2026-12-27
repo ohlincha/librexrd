@@ -90,12 +90,21 @@ int main(int argc, char **argv) {
         const QJsonObject res = run("refinement");
         const QString text = res["text"].toString();
         check(res["ok"].toBool() && res["numbers"].toObject()["phases"].toArray().size() == 3, "refinement: the three phases of the example " + text.left(300));
-        check(text.contains("wt%") && text.contains("mol%") && text.contains("counting statistics only") && text.contains("GOF"), "refinement: in words, ± explained, GOF below");
+        check(text.contains("wt%") && text.contains("mol%") && text.contains("sample and structure errors"), "refinement: in words, ± explained");
+        const QJsonObject p0 = res["numbers"].toObject()["phases"].toArray().first().toObject();
+        check(p0["uWt"].toDouble() > p0["sWt"].toDouble() && p0["uWt"].toDouble() >= 0.5, QString("refinement: the ± shown is the realistic one (%1), the statistical ESD apart (%2)").arg(p0["uWt"].toDouble()).arg(p0["sWt"].toDouble()));
+        QTextBrowser *rt = nullptr, *sum = nullptr;
+        for (auto *b : w.findChildren<QTextBrowser *>()) {
+            if (b->toPlainText().contains("Cell (Å)")) rt = b;
+            if (b->toPlainText().contains("Amounts: Rietveld refinement")) sum = b;
+        }
+        check(sum && sum->toPlainText().contains("Before the refinement") == false, "Summary: the refined amounts, the peak-area ones only under Details");
         for (const QSize sz : {QSize(1366, 768), QSize(1536, 864)})
             for (const QString &theme : {QString("light"), QString("dark")}) {
                 w.resize(sz), run("theme", {theme}), QApplication::processEvents();
                 const QJsonObject p = run("picture", {QDir(pictures).filePath(QString("%1-refine-%2.png").arg(theme).arg(sz.width())), "--replace"});
                 check(p["ok"].toBool(), "picture: refine " + p["error"].toString());
+                check(rt && rt->verticalScrollBar()->maximum() == 0, QString("Refinement fits without scrolling at %1 (%2 px over)").arg(sz.width()).arg(rt ? rt->verticalScrollBar()->maximum() : -1));
             }
         w.resize(1366, 768), QApplication::processEvents();
     }

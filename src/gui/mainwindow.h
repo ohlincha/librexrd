@@ -42,6 +42,7 @@ private:
     void analyse();        // every open scan against the references in use
     void clearAll();
     void showScan(int k);
+    void fillSummary(int k);   // the right-hand Summary: the refined amounts once refined, else the peak-area ones
     void showMode();
     void fillPhases(const xrd::Result &r);
     void refine();           // Rietveld refinement of the ticked phases of the scan shown, off the GUI thread

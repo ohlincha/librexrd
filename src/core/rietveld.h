@@ -26,10 +26,17 @@ struct RietveldOptions {
     double zero = NAN;            // start of the zero error (°), e.g. the offset the phase search found
 };
 
+// wt%: added (in quadrature) to the statistical ESD of an amount for the ± shown. Counting statistics give 0.05-0.2 wt%; on the
+// weighed IUCr round-robin mixtures 1b-1h (Madsen et al., J. Appl. Cryst. 34 (2001) 409) the refined amounts were off by 0.1-0.9
+// wt% (rms 0.44): with this floor 2/3 of them lie within ± and all within 2 ±. Grain size, microabsorption, structure files and
+// weighing are in it; a phase not refined, texture or an amorphous part are not.
+constexpr double kAmountFloor = 0.5;
+
 struct RietveldPhase {
     QString name, formula, source;
     double scale = NAN, sScale = NAN;         // S on m|F|²·LP/V²
-    double wt = NAN, sWt = NAN;               // % by weight of the phases refined (Hill & Howard), 1 σ
+    double wt = NAN, sWt = NAN;               // % by weight of the phases refined (Hill & Howard), 1 σ from counting statistics
+    double uWt = NAN;                         // the ± shown: √(sWt² + kAmountFloor²), what amounts really scatter by
     double a = NAN, b = NAN, c = NAN, alpha = NAN, beta = NAN, gamma = NAN;
     double sa = NAN, sb = NAN, sc = NAN, salpha = NAN, sbeta = NAN, sgamma = NAN;
     double volume = NAN, sVolume = NAN;       // Å³

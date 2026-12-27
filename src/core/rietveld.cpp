@@ -514,6 +514,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             for (size_t j = 0; j < m.ph.size(); ++j)
                 for (size_t k = 0; k < m.ph.size(); ++k) var += gr[j] * gr[k] * cov(m.ph[j].scale, m.ph[k].scale);
             r.sWt = std::sqrt(std::max(0.0, var));
+            r.uWt = m.ph.size() > 1 ? std::hypot(r.sWt, kAmountFloor) : r.sWt;
         }
 
     // lines of each phase, and those clear of the others' lines
@@ -549,8 +550,8 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     for (int i = 0; i < res.phases.size(); ++i) {
         const RietveldPhase &r = res.phases[i];
         if (!(r.wt > 2 * r.sWt) && res.phases.size() > 1)
-            res.warnings.push_back({r.name, QStringLiteral("%1 is not clearly seen by the refinement (%2 ± %3 wt%).").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.sWt, 0, 'f', 2),
-                                    QStringLiteral("Take it as less than %1 wt%, or refine without it.").arg(std::max(r.wt, 0.0) + 2 * r.sWt, 0, 'f', 1)});
+            res.warnings.push_back({r.name, QStringLiteral("%1 is not clearly seen by the refinement (%2 ± %3 wt%).").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.uWt, 0, 'f', 2),
+                                    QStringLiteral("Take it as less than %1 wt%, or refine without it.").arg(std::max(r.wt, 0.0) + 2 * r.uWt, 0, 'f', 1)});
         if (r.own < 3)
             res.warnings.push_back({r.name, QStringLiteral("%1 has %2 line(s) clear of the other phases' lines.").arg(r.name).arg(r.own),
                                     QStringLiteral("Its amount rests on overlapped lines: check it against a scan over a wider range or a second method.")});
@@ -635,9 +636,10 @@ QStringList rietveldMissing(Rietveld *r, const Pattern &pt, const QVector<Phase>
 QString rietveldText(const Rietveld &r) {
     if (!r.ok) return QStringLiteral("Rietveld refinement: no result. %1\n").arg(r.error);
     QString s = QStringLiteral("Rietveld refinement%1\n").arg(r.converged ? QString() : QStringLiteral(" (did not settle)"));
-    s += QStringLiteral("Amounts (wt%, Hill & Howard, of the phases refined; ± 1 σ):\n");
-    for (const RietveldPhase &p : r.phases) s += QStringLiteral("  %1  %2 ± %3\n").arg(p.name, -24).arg(p.wt, 0, 'f', 2).arg(p.sWt, 0, 'f', 2);
-    s += QStringLiteral("  (± from counting statistics, × %1 for correlated residuals; errors of weighing, microabsorption and of the structures used are not in it)\n").arg(r.esdFactor, 0, 'f', 2);
+    s += QStringLiteral("Amounts (wt%, Hill & Howard, of the phases refined; ± 1 σ, realistic; in brackets: counting statistics alone):\n");
+    for (const RietveldPhase &p : r.phases) s += QStringLiteral("  %1  %2 ± %3  (± %4)\n").arg(p.name, -24).arg(p.wt, 0, 'f', 2).arg(p.uWt, 0, 'f', 2).arg(p.sWt, 0, 'f', 2);
+    s += QStringLiteral("  (± = √(statistical² + %1²): %1 wt% for grain size, microabsorption, structure files and weighing, from weighed mixtures;\n"
+                        "   a phase not refined, texture or an amorphous part are not in it. Statistical ESDs × %2 for correlated residuals)\n").arg(kAmountFloor, 0, 'f', 1).arg(r.esdFactor, 0, 'f', 2);
     s += QStringLiteral("Cells (Å, °):\n");
     for (const RietveldPhase &p : r.phases) {
         s += QStringLiteral("  %1  a %2(%3)").arg(p.name, -24).arg(p.a, 0, 'f', 5).arg(p.sa, 0, 'f', 5);
@@ -665,7 +667,7 @@ QString rietveldJson(const Rietveld &r) {
     QJsonArray ph;
     for (const RietveldPhase &p : r.phases)
         ph.append(QJsonObject{{QStringLiteral("name"), p.name}, {QStringLiteral("formula"), p.formula}, {QStringLiteral("source"), p.source},
-                              {QStringLiteral("wt"), p.wt}, {QStringLiteral("sWt"), p.sWt}, {QStringLiteral("brindleyTau"), p.tau}, {QStringLiteral("a"), p.a}, {QStringLiteral("sa"), p.sa},
+                              {QStringLiteral("wt"), p.wt}, {QStringLiteral("sWt"), p.sWt}, {QStringLiteral("uWt"), p.uWt}, {QStringLiteral("brindleyTau"), p.tau}, {QStringLiteral("a"), p.a}, {QStringLiteral("sa"), p.sa},
                               {QStringLiteral("b"), p.b}, {QStringLiteral("sb"), p.sb}, {QStringLiteral("c"), p.c}, {QStringLiteral("sc"), p.sc},
                               {QStringLiteral("alpha"), p.alpha}, {QStringLiteral("beta"), p.beta}, {QStringLiteral("gamma"), p.gamma},
                               {QStringLiteral("volume"), p.volume}, {QStringLiteral("sVolume"), p.sVolume}, {QStringLiteral("Y"), p.Y},
@@ -675,6 +677,7 @@ QString rietveldJson(const Rietveld &r) {
     o[QStringLiteral("zero")] = r.profile.zero, o[QStringLiteral("sZero")] = r.sZero;
     o[QStringLiteral("displacement")] = r.profile.displacement, o[QStringLiteral("sDisplacement")] = r.sDisplacement;
     o[QStringLiteral("esdFactor")] = r.esdFactor;
+    o[QStringLiteral("amountFloor")] = kAmountFloor;   // uWt = √(sWt² + amountFloor²); sWt: counting statistics alone
     QJsonArray st, wa, sk;
     for (const QString &s : r.steps) st.append(s);
     for (const auto &w : r.warnings) wa.append(QJsonObject{{QStringLiteral("phase"), w.phase}, {QStringLiteral("what"), w.what}, {QStringLiteral("todo"), w.todo}});
