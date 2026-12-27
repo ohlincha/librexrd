@@ -563,9 +563,12 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
                                         QStringLiteral("Their lines overlap: give their sum, or check with another method.")});
         }
     }
-    for (const RietveldParam &p : res.params)
-        if (p.atBound) res.warnings.push_back({QString(), QStringLiteral("%1 reached its limit (%2).").arg(p.name).arg(p.value, 0, 'g', 6),
+    for (int i = 0; i < res.params.size(); ++i) {   // widths may rest at 0; a cell, zero, displacement or texture at its limit is suspect
+        const RietveldParam &p = res.params[i];
+        const Kind k = m.par[i].kind;
+        if (p.atBound && (k == Cell || k == Zero || k == Disp || k == March)) res.warnings.push_back({QString(), QStringLiteral("%1 reached its limit (%2).").arg(p.name).arg(p.value, 0, 'g', 6),
                                                QStringLiteral("The structure or the start values may not fit this sample.")});
+    }
     if (res.gof > 2) {   // where the fit misses most: windows of 2°
         double worst = 0, at = NAN;
         for (double t0 = x.front(); t0 < x.back(); t0 += 1) {
@@ -586,6 +589,7 @@ QString rietveldText(const Rietveld &r) {
     QString s = QStringLiteral("Rietveld refinement%1\n").arg(r.converged ? QString() : QStringLiteral(" (did not settle)"));
     s += QStringLiteral("Amounts (wt%, Hill & Howard, of the phases refined; ± 1 σ):\n");
     for (const RietveldPhase &p : r.phases) s += QStringLiteral("  %1  %2 ± %3\n").arg(p.name, -24).arg(p.wt, 0, 'f', 2).arg(p.sWt, 0, 'f', 2);
+    s += QStringLiteral("  (± from counting statistics, × %1 for correlated residuals; errors of weighing, microabsorption and of the structures used are not in it)\n").arg(r.esdFactor, 0, 'f', 2);
     s += QStringLiteral("Cells (Å, °):\n");
     for (const RietveldPhase &p : r.phases) {
         s += QStringLiteral("  %1  a %2(%3)").arg(p.name, -24).arg(p.a, 0, 'f', 5).arg(p.sa, 0, 'f', 5);
