@@ -1,25 +1,25 @@
 file,name,note
 Aluminium_9008460.cif,Al
-Copper_9008468.cif,Cu
+Copper_4105681.cif,Cu
 Graphite_2H_9011577.cif,Graphite (2H)
 Silicon_4104917.cif,Si
-LaB6_1000057.cif,LaB₆
+LaB6_1000055.cif,LaB₆
 Corundum_1000032.cif,α-Al₂O₃ (corundum)
 Li2CO3_9009641.cif,Li₂CO₃ (zabuyelite)
 LiF_1010990.cif,LiF
-NaCl_9003308.cif,NaCl (halite)
-Quartz_1011172.cif,SiO₂ (α-quartz)
-Nickel_9013024.cif,Ni
+NaCl_7132177.cif,NaCl (halite)
+Quartz_9012600.cif,SiO₂ (α-quartz)
+Nickel_4320486.cif,Ni
 NiO_4329325.cif,NiO
-CeO2_9009008.cif,CeO₂
+CeO2_4343161.cif,CeO₂
 ZnO_2300450.cif,ZnO (zincite)
-Anatase_9009086.cif,TiO₂ (anatase)
+Anatase_9008213.cif,TiO₂ (anatase)
 Rutile_9007432.cif,TiO₂ (rutile)
 CuO_tenorite_9016105.cif,CuO (tenorite)
 Cu2O_9007497.cif,Cu₂O (cuprite)
 Iron_9008536.cif,α-Fe
 LiOH_9008958.cif,LiOH
-Hematite_2101167.cif,α-Fe₂O₃ (hematite)
+Hematite_9015964.cif,α-Fe₂O₃ (hematite)
 Magnetite_9013529.cif,Fe₃O₄ (magnetite)
 AlF3_1000467.cif,AlF₃
 NaF_9007457.cif,NaF
@@ -29,6 +29,6 @@ NiOH2_1548811.cif,Ni(OH)₂ (β)
 CaF2_2300449.cif,CaF₂ (fluorite)
 Na2CO3_9011304.cif,Na₂CO₃
 AlPO4_berlinite_9006404.cif,AlPO₄ (berlinite)
-Goethite_9003076.cif,α-FeOOH (goethite)
+Goethite_2211652.cif,α-FeOOH (goethite)
 Brucite_9006330.cif,Mg(OH)₂ (brucite)
 Zircon_9005518.cif,ZrSiO₄ (zircon)

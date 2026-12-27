@@ -1,7 +1,7 @@
 #------------------------------------------------------------------------------
-#$Date: 2024-05-06 10:39:41 +0300 (Mon, 06 May 2024) $
-#$Revision: 291735 $
-#$URL: svn://www.crystallography.net/cod/cif/9/00/90/9009086.cif $
+#$Date: 2024-05-02 13:48:35 +0300 (Thu, 02 May 2024) $
+#$Revision: 291455 $
+#$URL: svn://www.crystallography.net/cod/cif/9/00/82/9008213.cif $
 #------------------------------------------------------------------------------
 #
 # This file is available in the Crystallography Open Database (COD),
@@ -13,19 +13,24 @@
 # proper attribution is given to the journal article from which the
 # data were obtained.
 #
-data_9009086
+data_9008213
 loop_
 _publ_author_name
-'Wyckoff, R. W. G.'
+'Horn, M.'
+'Schwerdtfeger, C. F.'
+'Meagher, E. P.'
 _publ_section_title
 ;
- Second edition. Interscience Publishers, New York, New York
+ Refinement of the structure of anatase at several temperatures
+ Sample: T = 25 C
 ;
-_journal_name_full               'Crystal Structures'
-_journal_page_first              239
-_journal_page_last               444
-_journal_volume                  1
-_journal_year                    1963
+_journal_name_full               'Zeitschrift fur Kristallographie'
+_journal_page_first              273
+_journal_page_last               281
+_journal_paper_doi               10.1524/zkri.1972.136.3-4.273
+_journal_volume                  136
+_journal_year                    1972
+_chemical_compound_source        'Lengenbach quarry, Binnatal, Switzerland'
 _chemical_formula_sum            'O2 Ti'
 _chemical_name_mineral           Anatase
 _space_group_IT_number           141
@@ -34,16 +39,17 @@ _symmetry_space_group_name_H-M   'I 41/a m d :1'
 _cell_angle_alpha                90
 _cell_angle_beta                 90
 _cell_angle_gamma                90
-_cell_length_a                   3.785
-_cell_length_b                   3.785
-_cell_length_c                   9.514
+_cell_length_a                   3.7842
+_cell_length_b                   3.7842
+_cell_length_c                   9.5146
 _cell_formula_units_Z            4
-_cell_volume                     136.300
-_database_code_amcsd             0011765
-_exptl_crystal_density_diffrn    3.893
+_cell_volume                     136.251
+_database_code_amcsd             0010735
+_diffrn_ambient_temperature      298.15
+_exptl_crystal_density_diffrn    3.894
 _cod_original_sg_symbol_H-M      'I 41/a m d'
 _cod_original_formula_sum        'Ti O2'
-_cod_database_code               9009086
+_cod_database_code               9008213
 loop_
 _space_group_symop_operation_xyz
 x,y,z
@@ -83,11 +89,12 @@ _atom_site_label
 _atom_site_fract_x
 _atom_site_fract_y
 _atom_site_fract_z
-Ti 0.00000 0.00000 0.00000
-O 0.00000 0.00000 0.20660
+_atom_site_U_iso_or_equiv
+Ti 0.00000 0.00000 0.00000 0.00494
+O 0.00000 0.00000 0.20810 0.00776
 loop_
 _cod_related_entry_id
 _cod_related_entry_database
 _cod_related_entry_code
 1 ChemSpider 142802
-2 AMCSD 0011765
+2 AMCSD 0010735

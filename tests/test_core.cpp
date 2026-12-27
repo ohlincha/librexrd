@@ -658,10 +658,10 @@ void testSolidSolution() {
 
 void testOwnLibrary() {   // a folder with index.csv and CIFs, also with a solid solution
     QTemporaryDir d;
-    for (const auto &n : {"Corundum_1000032.cif", "Hematite_2101167.cif"}) QFile::copy(QStringLiteral(":/phases/") + n, d.filePath(n));
+    for (const auto &n : {"Corundum_1000032.cif", "Hematite_9015964.cif"}) QFile::copy(QStringLiteral(":/phases/") + n, d.filePath(n));
     QFile f(d.filePath("index.csv"));
     check(f.open(QIODevice::WriteOnly), "own library: index");
-    f.write("file,name,note\r\nCorundum_1000032.cif,My corundum\r\nHematite_2101167.cif,My hematite,air\r\nmissing.cif,Missing\r\nmix,Between,(AlFe)2O3,Fe,Corundum_1000032.cif,Hematite_2101167.cif\r\nmix,Bad,X,Fe,missing.cif,Hematite_2101167.cif\r\n");
+    f.write("file,name,note\r\nCorundum_1000032.cif,My corundum\r\nHematite_9015964.cif,My hematite,air\r\nmissing.cif,Missing\r\nmix,Between,(AlFe)2O3,Fe,Corundum_1000032.cif,Hematite_9015964.cif\r\nmix,Bad,X,Fe,missing.cif,Hematite_9015964.cif\r\n");
     f.close();
     const auto p = xrd::phasesIn(d.path());
     check(p.size() == 3 && p[0].name == "My corundum" && p[1].airSensitive && !p[0].airSensitive && p[2].name == "Between" && p[2].ends.size() == 2, "own library read; missing files left out", p.size(), 3);
