@@ -13,12 +13,14 @@
 #include "core/phase.h"
 #include "core/report.h"
 #include "core/rietveld.h"
+#include "core/scattering.h"
 #include "core/scan.h"
 
 #include <QCoreApplication>
 #include <QFile>
 #include <QSet>
 #include <QTemporaryDir>
+#include <complex>
 #include <cstdio>
 #include <cstring>
 #include <random>
@@ -1498,6 +1500,20 @@ xrd::Phase moved(xrd::Phase p, double fa, double fc) { p.a *= fa, p.b *= fa, p.c
 void testRietveld() {
     const xrd::Phase cor = rietPhase("Corundum_9008081.cif"), flu = rietPhase("CaF2_2300449.cif"), si = rietPhase("Silicon_4104917.cif");
     check(!cor.atoms.isEmpty() && !flu.atoms.isEmpty() && !si.atoms.isEmpty(), "rietveld: phases read");
+    for (auto [el, z] : {std::pair{"O", 8}, std::pair{"Si", 14}, std::pair{"Fe", 26}, std::pair{"Zn", 30}, std::pair{"Ba", 56}})   // f0(0) = Z (Waasmaier-Kirfel)
+        check(std::abs(xrd::f0(QLatin1String(el), 0) - z) < 0.02, "rietveld: f0(0) = Z", xrd::f0(QLatin1String(el), 0), z);
+    {   // m|F|² of Si 111 against the diamond structure by hand: F = 4f(1 - i), |F|² = 32|f|², multiplicity 8
+        bool disp = false;
+        const auto lines = xrd::structureLines(si, 1.540598, 40, 20, &disp);
+        const xrd::Dispersion dd = xrd::dispersion(QStringLiteral("Si"), 1.540598);
+        check(disp && !lines.isEmpty() && lines[0].h * lines[0].h == 1 && lines[0].mult == 8, "rietveld: Si 111 found");
+        if (!lines.isEmpty()) {
+            const double s = 1 / (2 * lines[0].d), B = si.atoms[0].B;
+            const std::complex<double> f(xrd::f0(QStringLiteral("Si"), s) + dd.f1, dd.f2);
+            const double want = 8 * 32 * std::norm(f) * std::exp(-2 * B * s * s);
+            check(std::abs(lines[0].intensity - want) < 1e-6 * want, "rietveld: Si 111 m|F|^2", lines[0].intensity, want);
+        }
+    }
     xrd::RietveldProfile prof;
     prof.zero = 0.03, prof.displacement = -0.02, prof.U = 0.006, prof.V = -0.003, prof.W = 0.003, prof.X = 0.01, prof.Y = {0.02, 0.03, 0.01};
     {   // one phase, cell moved from the reference: cell, zero and widths recovered
