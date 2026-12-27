@@ -4,7 +4,9 @@
 
 - **Rietveld refinement** (first version, command line only): `librexrd-cli --rietveld SCAN [--json]` refines the phases found (or all phases
   given with `--cif`) over the whole scan and gives wt% (Hill & Howard) with ±, cells with ±, Rwp, Rexp, GOF and warnings in words. See
-  `docs/rietveld.md`. The window follows.
+  `docs/rietveld.md`. In the window: page Phases, **Refine ticked phases** beside the tabs Phases found, Refinement and Refinement
+  details; the fit and the difference curve in the plot. A phase not ticked whose lines stand in the difference curve is named, with
+  "tick it and refine again". Microabsorption (Brindley) corrected for a grain diameter of 5 µm (`--grain UM`, 0: off).
 
 ## 0.2.3 (27 December 2026)
 

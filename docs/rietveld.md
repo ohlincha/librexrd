@@ -73,3 +73,16 @@ scales and cell volumes (propagated), times the correction above. The amounts ar
   and much larger than the ESDs (0.1–0.2 wt%): a Brindley correction is the next step. With the built-in structures the errors are larger
   (rms 1.65): the built-in zincite has an oxygen position far from the accepted one, and the zincite and corundum files give no thermal
   parameters (the refinement now says so).
+
+## Microabsorption (Brindley)
+
+A grain that absorbs more than the mixture around it gives weaker lines. Brindley (Philos. Mag. 36 (1945) 347; formula as used by
+J. C. Taylor, Powder Diffr. 6 (1991) 2, eq. 2): tau_i = (1/V) ∫ exp(−(µ_i − µ̄) x) dV over the grain, µ̄ the linear absorption of the
+solid mixture (from the volume fractions), x the path in the grain. LibreXRD takes a sphere and the path in and out at back reflection
+(x = twice the depth along the beam), integrated numerically; for small contrast tau = 1 − 1.5 (µ_i − µ̄) R. Amounts are divided by
+tau_i, µ̄ follows the corrected amounts. Grain diameter 5 µm by default (well-ground powder; Taylor found radii of about 5 µm for hand
+grinding); `--grain UM` changes it, 0 switches it off. The factor of each phase is in the JSON (`brindleyTau`).
+
+Weighed round-robin sample 1 (corundum, fluorite, zincite; Madsen et al. 2001), built-in structures, rms error of 24 amounts:
+Rietveld 0.71 wt% without, 0.54 wt% with the correction (5 µm). The peak-area method does not apply it: there it raised the error
+(1.43 -> 1.97 wt% at 5 µm); its remaining error has another cause (under study).
