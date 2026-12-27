@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
                     "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
                     "librexrd-cli --series [--library] [--cif FILE]... [--csv|--json] SCAN...  one row per scan: amounts, cells, unexplained share, what is new against the first\n"
                     "  --limits NAME,NAME...: with --report or --json, an answer for each of these phases: amount, or \"not found, < x wt%%\"\n"
-                    "librexrd-cli --rietveld [--json] [--library] [--cif FILE]... [--mono 2THETA] [--texture] SCAN...  Rietveld refinement of the phases found: amounts, cells, fit\n"
+                    "librexrd-cli --rietveld [--json] [--library] [--cif FILE]... [--mono 2THETA] [--texture] SCAN...  Rietveld refinement of the phases found (or of all phases given with --cif): amounts, cells, fit\n"
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
     bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false, variable = false, series = false, csv = false;
     QVector<xrd::Result> forJson;
     xrd::Options opt;
-    bool rietveld = false;
+    bool rietveld = false, library = false;
     xrd::RietveldOptions ropt;
     QVector<xrd::Phase> phases;
     QStringList scans;
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
         else if (a[i] == QLatin1String("--variable-slit")) variable = true;
-        else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases();
+        else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases(), library = true;
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
             QString e;
@@ -94,11 +94,12 @@ int main(int argc, char **argv) {
         }
         if (variable) s.slit = xrd::Scan::SlitVariable;
         if (rietveld) {   // the phases found (present), each with the cell its lines gave, refined over the whole scan
+            const bool given = !phases.isEmpty() && !library;   // phases named with --cif: all of them are refined
             if (phases.isEmpty()) phases = xrd::builtInPhases();
             const xrd::Pattern pt = xrd::analyse(s);
-            QVector<xrd::Phase> found;
+            QVector<xrd::Phase> found = given ? phases : QVector<xrd::Phase>();
             double zero = 0;
-            for (const xrd::Match &m : xrd::matchPhases(pt, phases))
+            if (!given) for (const xrd::Match &m : xrd::matchPhases(pt, phases))
                 if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && m.phase >= 0) found << (validCell(m.cell) ? m.cell : phases[m.phase]), zero = m.shift;
             xrd::RietveldOptions o = ropt;
             o.zero = zero;
