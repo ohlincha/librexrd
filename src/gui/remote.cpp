@@ -252,12 +252,36 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
     });
     add("quit", "", "Closes the program", "quit", [this](const QStringList &) { QTimer::singleShot(100, w_, [] { QApplication::quit(); }); return ok(); });
     bind();
+    add("refine", "[tick N|NAME...]", "Page Phases: Rietveld refinement of the ticked phases of the scan shown (tick: rows of the table, from 1, or names, ticked as well); then wait and refinement", "refine tick 3", [this](const QStringList &a) {
+        if (w_->busy_ || w_->rietBusy_) return no(u("An analysis or refinement runs."), {"wait"});
+        if (w_->scan_->currentIndex() < 0 || w_->scan_->currentIndex() >= w_->results_.size()) return no(u("No scan analysed."), {"open", "example"});
+        w_->modes_->setCurrentRow(0);
+        if (a.value(0) == "tick") {
+            for (const QString &x : a.mid(1)) {
+                bool isN = false;
+                const int n = x.toInt(&isN) - 1;
+                for (int i = 0; i < w_->phases_->rowCount(); ++i)
+                    if (auto *it = w_->phases_->item(i, 0); it && (isN ? i == n : it->text().contains(x, Qt::CaseInsensitive))) {
+                        if (!(it->flags() & Qt::ItemIsUserCheckable)) return no(u("No crystal structure for ") + it->text() + u(": it cannot be refined."));
+                        it->setCheckState(Qt::Checked);
+                    }
+            }
+        } else if (!a.isEmpty()) return no(u("Tick what?"), {"refine tick 3"});
+        w_->refine();
+        if (!w_->rietBusy_) return ok({{"text", w_->rietText_->toPlainText()}});
+        return ok({{"busy", true}, {"next", "wait"}});
+    });
+    add("refinement", "", "The last Rietveld result: in words as shown, and the numbers (amounts, cells, Rwp, GOF, warnings)", "refinement", [this](const QStringList &) {
+        if (w_->rietScan_ < 0) return no(u("No refinement yet."), {"refine"});
+        return ok({{"text", w_->rietText_->toPlainText()}, {"numbers", QJsonDocument::fromJson(xrd::rietveldJson(w_->riet_).toUtf8()).object()}});
+    });
     connect(w_, &MainWindow::analysed, this, &Remote::answerWaiting);
+    connect(w_, &MainWindow::refined, this, &Remote::answerWaiting);
 }
 
 bool Remote::running() const {
     const auto *d = w_->findChild<CodDialog *>();
-    return pending_ || w_->busy_ || (d && d->reply_);
+    return pending_ || w_->busy_ || w_->rietBusy_ || (d && d->reply_);
 }
 // a few scans: done at once. Many: the answer comes first, then the work
 QJsonObject Remote::work(std::function<void()> f, bool opening) {
@@ -278,6 +302,7 @@ QJsonArray Remote::references() const {
 }
 QJsonObject Remote::state() const {
     QJsonObject o{{"busy", running()}, {"page", w_->modes_->currentItem()->text()}, {"message", w_->status_->text()}};
+    if (w_->rietBusy_) o["refining"] = true;
     if (w_->busy_) { o["analysing_scan"] = w_->busyAt_, o["scans_open"] = w_->scans_.size(); return o; }
     QJsonArray s;
     for (int i = 0; i < w_->results_.size(); ++i) s << QJsonObject{{"number", i + 1}, {"name", w_->scans_[i].name}, {"file", w_->paths_.value(i)}, {"result", w_->results_[i].answer()}};
@@ -317,7 +342,7 @@ QJsonObject Remote::answersNow() const {
 }
 QJsonObject Remote::tableNow() const {
     if (w_->results_.isEmpty()) return no(u("No scans open"), {"open FILE"});
-    const auto *t = qobject_cast<QTableWidget *>(w_->stack_->currentWidget());
+    const auto *t = w_->stack_->currentIndex() == 0 ? w_->phases_ : qobject_cast<QTableWidget *>(w_->stack_->currentWidget());
     QJsonArray rows;
     QJsonObject meaning;
     QStringList head;

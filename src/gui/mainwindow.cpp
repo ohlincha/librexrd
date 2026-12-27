@@ -4,6 +4,7 @@
 #include "app/plot.h"
 #include "app/theme.h"
 #include "core/demo.h"
+#include "core/scattering.h"
 
 #include <QScreen>
 #include <QApplication>
@@ -30,6 +31,8 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
+#include <QThread>
+#include <memory>
 #include <QSaveFile>
 #include <QSettings>
 #include <QSplitter>
@@ -273,7 +276,38 @@ MainWindow::MainWindow() {
     compare_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     phases_->horizontalHeader()->setSectionResizeMode(7, QHeaderView::Interactive);   // names whole; a long source is read on hover
     phases_->setColumnWidth(7, 128);
-    for (auto *t : {phases_, peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
+    // page Phases: the table, then Refine (Rietveld) and its result in words; the details only when asked for
+    auto *phasesPage = new QWidget(stack_);
+    auto *pv = new QVBoxLayout(phasesPage);
+    pv->setContentsMargins(0, 0, 0, 0);
+    pv->addWidget(phases_, 3);
+    auto *rrow2 = new QHBoxLayout;
+    refine_ = new QPushButton(QStringLiteral("Refine"), phasesPage);
+    refine_->setToolTip(QStringLiteral("Rietveld refinement of the ticked phases over the whole scan: amounts, cells and how well they describe it. "
+                                       "Tick a phase in the table to add it (e.g. a minor phase the search missed)"));
+    refine_->setEnabled(false);
+    rietAdvanced_ = new QPushButton(QStringLiteral("Advanced ▸"), phasesPage);
+    rietAdvanced_->setCheckable(true);
+    rietAdvanced_->setFlat(true);
+    rietAdvanced_->setToolTip(QStringLiteral("What was refined, step by step, and every parameter with its standard error"));
+    rietAdvanced_->setVisible(false);
+    rrow2->addWidget(refine_);
+    rrow2->addStretch(1);
+    rrow2->addWidget(rietAdvanced_);
+    pv->addLayout(rrow2);
+    rietText_ = new QTextBrowser(phasesPage);
+    rietText_->setVisible(false);
+    pv->addWidget(rietText_, 2);
+    rietDetails_ = new QTextBrowser(phasesPage);
+    rietDetails_->setVisible(false);
+    pv->addWidget(rietDetails_, 2);
+    connect(refine_, &QPushButton::clicked, this, &MainWindow::refine);
+    connect(rietAdvanced_, &QPushButton::toggled, this, [this](bool on) {
+        rietAdvanced_->setText(on ? QStringLiteral("Advanced ▾") : QStringLiteral("Advanced ▸"));
+        rietDetails_->setVisible(on);
+    });
+    stack_->addWidget(phasesPage);
+    for (auto *t : {peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
     split->addWidget(new WholeRows(stack_, split));
@@ -593,6 +627,8 @@ void MainWindow::analyse() {
         results_ << xrd::analyseScan(scans_[busyAt_ - 1], refs, o);
     }
     busy_ = false;
+    rietScan_ = -1, riet_ = xrd::Rietveld();   // a new analysis: an old refinement no longer belongs to it
+    if (rietText_) rietText_->setVisible(false), rietDetails_->setVisible(false), rietAdvanced_->setVisible(false);
     QApplication::restoreOverrideCursor();
     {
         const QSignalBlocker b(scan_);
@@ -714,6 +750,17 @@ void MainWindow::plotScan(const xrd::Result &r) {
     if (plotted_ != r.pt.scan.path) plot_->resetView();   // another scan: the whole of it; the same scan in another mode keeps the zoom
     plotted_ = r.pt.scan.path;
     plot_->setLabels(QStringLiteral("2θ (°), wavelength Kα1 %1 Å").arg(f(r.pt.l1, 5)), QStringLiteral("Intensity (counts, as in the file)"));
+    if (rietScan_ >= 0 && rietScan_ < results_.size() && &results_[rietScan_] == &r && riet_.ok) {   // the refinement: fit, and obs - calc below
+        Plot::Series fit, diff;
+        double lo = 0;
+        for (int i = 0; i < riet_.tth.size(); ++i) fit.pts << QPointF(riet_.tth[i], riet_.calc[i]);
+        for (int i = 0; i < riet_.tth.size(); ++i) lo = std::min(lo, riet_.obs[i] - riet_.calc[i]);
+        const double off = -0.08 * ymax + lo;   // the difference curve under the pattern
+        for (int i = 0; i < riet_.tth.size(); ++i) diff.pts << QPointF(riet_.tth[i], off + riet_.obs[i] - riet_.calc[i]);
+        fit.color = th.series(1), fit.line = true, fit.markers = false, fit.label = QStringLiteral("Refined fit");
+        diff.color = th.muted, diff.line = true, diff.markers = false, diff.label = QStringLiteral("Measured − fit");
+        ser << fit << diff;
+    }
     plot_->setSeries(ser);
 }
 
@@ -811,6 +858,7 @@ void MainWindow::showMode() {
 }
 
 void MainWindow::fillPhases(const xrd::Result &r) {
+    refine_->setEnabled(!rietBusy_ && !r.matches.isEmpty());
     phases_->setRowCount(r.matches.size());
     for (int c : {2, 3}) phases_->horizontalHeaderItem(c)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
     const QColor muted = Theme::current().muted;
@@ -836,6 +884,10 @@ void MainWindow::fillPhases(const xrd::Result &r) {
         setRow(phases_, i, {m.cell.name, verdict, amount, mol, QStringLiteral("%1 of %2").arg(m.found).arg(m.lines),
                             evidence, QString::asprintf("%+.2f", m.shift), m.cell.source},
                m.verdict == xrd::Match::Present ? QColor() : muted);
+        if (!m.cell.atoms.isEmpty()) {   // a structure: it can be refined; the phases found are ticked
+            phases_->item(i, 0)->setFlags(phases_->item(i, 0)->flags() | Qt::ItemIsUserCheckable);
+            phases_->item(i, 0)->setCheckState(m.verdict == xrd::Match::Present && m.twinOf.isEmpty() ? Qt::Checked : Qt::Unchecked);
+        }
         phases_->item(i, 0)->setToolTip(m.why + QStringLiteral("\nSource: ") + m.cell.source);
         phases_->item(i, 1)->setToolTip(m.why);
         phases_->item(i, 5)->setToolTip(tip);
@@ -1064,4 +1116,101 @@ void MainWindow::dropEvent(QDropEvent *e) {
     }
     if (!refs.isEmpty()) addReferences(refs);
     if (!scans.isEmpty()) openFiles(scans);
+}
+
+void MainWindow::refine() {
+    const int k = scan_->currentIndex();
+    if (rietBusy_ || k < 0 || k >= results_.size()) return;
+    const xrd::Result &r = results_[k];
+    QVector<xrd::Phase> ph;
+    double zero = 0;
+    for (int i = 0; i < r.matches.size() && i < phases_->rowCount(); ++i)
+        if (phases_->item(i, 0) && phases_->item(i, 0)->checkState() == Qt::Checked && !r.matches[i].cell.atoms.isEmpty()) {
+            ph << r.matches[i].cell;
+            if (r.matches[i].verdict == xrd::Match::Present) zero = r.matches[i].shift;
+        }
+    if (ph.isEmpty()) {
+        rietText_->setHtml(QStringLiteral("<p>Tick at least one phase with a crystal structure in the table.</p>"));
+        rietText_->setVisible(true);
+        return;
+    }
+    xrd::RietveldOptions o;
+    o.zero = zero;
+    rietBusy_ = true;
+    refine_->setEnabled(false);
+    refine_->setText(QStringLiteral("Refining…"));
+    auto res = std::make_shared<xrd::Rietveld>();
+    const xrd::Pattern pt = r.pt;
+    QThread *t = QThread::create([res, pt, ph, o] { *res = xrd::refineRietveld(pt, ph, o); });
+    connect(t, &QThread::finished, this, [this, res, k, t] {
+        t->deleteLater();
+        rietBusy_ = false;
+        refine_->setText(QStringLiteral("Refine"));
+        refine_->setEnabled(true);
+        if (k < results_.size()) riet_ = *res, rietScan_ = k;
+        showRefinement();
+        emit refined();
+    });
+    t->start();
+}
+
+void MainWindow::showRefinement() {
+    const xrd::Rietveld &R = riet_;
+    const auto num = [](double v, double e) {   // value ± error, both to the error's first significant digit (two when it starts with 1)
+        if (!std::isfinite(e) || e <= 0) return QLocale().toString(v, 'f', 2);
+        const int d = std::clamp(int(std::ceil(-std::log10(e))) + (e * std::pow(10, std::ceil(-std::log10(e))) < 2 ? 1 : 0), 0, 6);
+        return QStringLiteral("%1 ± %2").arg(QLocale().toString(v, 'f', d), QLocale().toString(e, 'f', d));
+    };
+    QString h;
+    if (!R.ok) h = QStringLiteral("<p><b>No refinement.</b> %1</p>").arg(R.error.toHtmlEscaped());
+    else {
+        // mol%: wt / formula-unit mass, the formula unit of the structure file
+        QVector<double> mol(R.phases.size(), NAN);
+        double msum = 0;
+        for (int i = 0; i < R.phases.size(); ++i) {
+            double fm = 0;
+            const auto at = xrd::formulaAtoms(R.phases[i].formula);
+            for (auto it = at.begin(); it != at.end(); ++it) fm += xrd::dispersion(it.key(), 1.540598).mass * it.value();   // NaN when not tabulated: no mol%
+            if (fm > 0 && std::isfinite(R.phases[i].wt)) mol[i] = R.phases[i].wt / fm, msum += mol[i];
+        }
+        h += QStringLiteral("<p><b>Rietveld refinement</b> (%1 of the phases refined, by weight)</p><table cellspacing='0' cellpadding='2'>"
+                            "<tr><td><b>Phase</b></td><td align='right'><b>wt%</b></td><td align='right'><b>mol%</b></td><td><b>Cell (Å)</b></td></tr>")
+                 .arg(QStringLiteral("%"));
+        for (int i = 0; i < R.phases.size(); ++i) {
+            const auto &p = R.phases[i];
+            QString cell = QStringLiteral("a %1").arg(num(p.a, p.sa));
+            if (std::abs(p.c - p.a) > 1e-6) cell += QStringLiteral(", c %1").arg(num(p.c, p.sc));
+            if (std::abs(p.b - p.a) > 1e-6) cell = QStringLiteral("a %1, b %2, c %3").arg(num(p.a, p.sa), num(p.b, p.sb), num(p.c, p.sc));
+            h += QStringLiteral("<tr><td>%1</td><td align='right'>%2</td><td align='right'>%3</td><td>%4</td></tr>")
+                     .arg(p.name.toHtmlEscaped(), num(p.wt, p.sWt), msum > 0 && std::isfinite(mol[i]) ? QLocale().toString(100 * mol[i] / msum, 'f', 1) : QStringLiteral("–"), cell);
+        }
+        h += QStringLiteral("</table>");
+        const QString fit = !R.converged ? QStringLiteral("The fit did not settle: treat the numbers as rough.")
+                          : R.gof < 1.5 ? QStringLiteral("The calculated pattern describes the scan well (differences close to the counting noise).")
+                          : R.gof < 2.5 ? QStringLiteral("The calculated pattern describes the scan, with small systematic differences (see the curve under the plot).")
+                                        : QStringLiteral("The calculated pattern misses part of the scan: look at the curve under the plot for a phase not included, texture or an amorphous hump.");
+        h += QStringLiteral("<p>%1 The ± covers counting statistics only; for weighed mixtures the real error of an amount is "
+                            "typically 0.5–1 wt% (grain size, microabsorption, structure files).</p>").arg(fit);
+        for (const auto &w : R.warnings)
+            h += QStringLiteral("<p style='color:#d4a72c'>%1%2 <i>What to do:</i> %3</p>")
+                     .arg(w.phase.isEmpty() ? QString() : w.phase.toHtmlEscaped() + QStringLiteral(": "), w.what.toHtmlEscaped(), w.todo.toHtmlEscaped());
+        for (const auto &sk : R.skipped) h += QStringLiteral("<p>Not refined: %1</p>").arg(sk.toHtmlEscaped());
+        h += QStringLiteral("<p style='color:%1'>Rwp %2 %, Rexp %3 %, GOF %4</p>").arg(Theme::current().muted.name())
+                 .arg(R.rwp, 0, 'f', 2).arg(R.rexp, 0, 'f', 2).arg(R.gof, 0, 'f', 2);
+    }
+    rietText_->setHtml(h);
+    rietText_->setVisible(true);
+    QString d = QStringLiteral("<p><b>Steps</b></p><ol>");
+    for (const auto &st : R.steps) d += QStringLiteral("<li>%1</li>").arg(st.toHtmlEscaped());
+    d += QStringLiteral("</ol><p><b>Parameters</b> (refined: value ± error; fixed: value)</p><table cellspacing='0' cellpadding='1'>");
+    for (const auto &p : R.params)
+        d += QStringLiteral("<tr><td>%1</td><td align='right'>%2</td><td>%3</td></tr>").arg(p.name.toHtmlEscaped(),
+                 p.refined ? num(p.value, p.esd) : QString::number(p.value, 'g', 6), p.atBound ? QStringLiteral("at its limit") : p.refined ? QString() : QStringLiteral("fixed"));
+    d += QStringLiteral("</table><p>Atomic positions, occupancies and B are those of the structure files (not refined). "
+                        "ESDs multiplied by %1 (Bérar &amp; Lelann).</p>").arg(R.esdFactor, 0, 'f', 2);
+    rietDetails_->setHtml(d);
+    rietAdvanced_->setVisible(R.ok);
+    rietDetails_->setVisible(R.ok && rietAdvanced_->isChecked());
+    const int k = scan_->currentIndex();
+    if (k == rietScan_ && k >= 0 && k < results_.size()) plotScan(results_[k]);
 }

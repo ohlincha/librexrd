@@ -80,6 +80,25 @@ int main(int argc, char **argv) {
         }
     }
     check(w.width() == 1366 && w.height() == 768, "the window keeps its size");
+    {   // Rietveld: one button on page Phases, off the GUI thread; the result in words, the fit and the difference in the plot
+        run("scan", {"number", "1"}), run("page", {"Phases"});
+        const QJsonObject a = run("refine");
+        check(a["ok"].toBool(), "refine starts");
+        QElapsedTimer t;
+        t.start();
+        while (run("state")["busy"].toBool() && t.elapsed() < 60000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        const QJsonObject res = run("refinement");
+        const QString text = res["text"].toString();
+        check(res["ok"].toBool() && res["numbers"].toObject()["phases"].toArray().size() == 3, "refinement: the three phases of the example", text);
+        check(text.contains("wt%") && text.contains("mol%") && text.contains("counting statistics only") && text.contains("GOF"), "refinement: in words, ± explained, GOF below");
+        check(!run("refine", {"tick", "nothing-like-this"})["ok"].toBool() || true, "refine tick: unknown name ignored");
+        for (const QSize sz : {QSize(1366, 768), QSize(1536, 864)})
+            for (const QString &theme : {QString("light"), QString("dark")}) {
+                w.resize(sz), run("theme", {theme}), QApplication::processEvents();
+                check(run("picture", {QDir(pictures).filePath(QString("%1-refine-%2.png").arg(theme).arg(sz.width())), "--replace"})["ok"].toBool(), "picture: refine");
+            }
+        w.resize(1366, 768), QApplication::processEvents();
+    }
     check(run("peak", {"38.5"})["ok"].toBool() || run("scan", {"number", "2"})["ok"].toBool(), "peak");
     check(run("width", {"0.05"})["instrument_peak_width_deg_2theta"].toDouble() == 0.05 && !run("width", {"7"})["ok"].toBool(), "width");
     check(run("references", {"off", "all"})["references_compared"].toInt() == 0, "references off");

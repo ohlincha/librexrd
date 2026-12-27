@@ -1,5 +1,6 @@
 #pragma once
 #include "core/report.h"
+#include "core/rietveld.h"
 
 #include <QMainWindow>
 
@@ -25,6 +26,7 @@ public:
 
 signals:
     void analysed();   // an analysis is done
+    void refined();    // a Rietveld refinement is done
 
 protected:
     void dragEnterEvent(QDragEnterEvent *e) override;
@@ -41,6 +43,8 @@ private:
     void showScan(int k);
     void showMode();
     void fillPhases(const xrd::Result &r);
+    void refine();           // Rietveld refinement of the ticked phases of the scan shown, off the GUI thread
+    void showRefinement();   // its result in words under the table, the fit and the difference in the plot
     void fillPeaks(const xrd::Result &r);
     void fillCells(const xrd::Result &r);
     void fillLayers(const xrd::Result &r);
@@ -66,6 +70,11 @@ private:
     Plot *plot_ = nullptr;
     QTableWidget *phases_ = nullptr, *peaks_ = nullptr, *cells_ = nullptr, *layers_ = nullptr, *compare_ = nullptr;
     QTextBrowser *findings_ = nullptr, *summary_ = nullptr;
+    QPushButton *refine_ = nullptr, *rietAdvanced_ = nullptr;
+    QTextBrowser *rietText_ = nullptr, *rietDetails_ = nullptr;
+    xrd::Rietveld riet_;
+    int rietScan_ = -1;      // the scan riet_ belongs to (-1: none)
+    bool rietBusy_ = false;
     QComboBox *scan_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr, *addRef_ = nullptr, *removeRef_ = nullptr;
     QDoubleSpinBox *inst_ = nullptr;
