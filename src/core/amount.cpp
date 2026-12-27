@@ -112,6 +112,45 @@ Vec fit(const QVector<Row> &rows, Vec s, int skip, Mat *normal, double *chi2) {
 
 QString num1(double v) { return v < 9.95 ? QString::number(v, 'f', 1) : QString::number(v, 'f', 0); }
 }  // namespace
+static double gGrain = 5;   // µm diameter: well-ground powder (micronised or careful hand grinding)
+void setGrainSize(double um) { gGrain = std::isfinite(um) && um > 0 ? um : 0; }
+double grainSize() { return gGrain; }
+double brindleyTau(double a) {   // volume mean of exp(−a·2t) over a sphere of radius 1 (t: depth along the beam): chords of length L
+    if (std::abs(a) < 1e-9) return 1;
+    constexpr int n = 400;
+    double s = 0, v = 0;   // v: the volume by the same sum, so that tau(0) is 1 exactly
+    for (int i = 0; i < n; ++i) {
+        const double u = (i + 0.5) / n, L = 2 * u;   // u = half the chord: r dr = −u du, smooth to the rim
+        s += u * (-std::expm1(-2 * a * L)) / (2 * a), v += u * L;
+    }
+    return s / v;
+}
+QVector<double> brindleyFactors(const QVector<double> &mu, const QVector<double> &rho, const QVector<double> &amount) {
+    const int n = int(mu.size());
+    QVector<double> t(n, 1);
+    if (gGrain <= 0 || n < 2) return t;
+    for (int i = 0; i < n; ++i) if (!std::isfinite(mu[i]) || !(rho.value(i) > 0) || !(amount.value(i) >= 0)) return t;
+    const double R = gGrain / 2 * 1e-4;   // cm
+    for (int it = 0; it < 20; ++it) {
+        double num = 0, den = 0;
+        for (int i = 0; i < n; ++i) { const double v = amount[i] / t[i] / rho[i]; num += v * mu[i], den += v; }
+        if (!(den > 0)) return QVector<double>(n, 1);
+        const double mean = num / den;
+        QVector<double> nt(n);
+        double change = 0;
+        for (int i = 0; i < n; ++i) nt[i] = brindleyTau((mu[i] - mean) * R), change = std::max(change, std::abs(nt[i] - t[i]));
+        t = nt;
+        if (change < 1e-7) break;
+    }
+    return t;
+}
+double linearAbsorption(const Phase &c, double wavelength) {
+    const CellContent cc = cellContent(c);
+    if (!cc.known || c.atoms.isEmpty() || !(cc.mass > 0)) return NAN;
+    double mu = 0;
+    for (auto e = cc.atoms.cbegin(); e != cc.atoms.cend(); ++e) { const Dispersion d = dispersion(e.key(), wavelength); mu += e.value() * d.mass * d.mu; }
+    return mu / cc.mass * density(c);
+}
 
 // How much stronger a line is when the crystals lie with `axis` (hkl of a plane) along the normal of the sample: March (1932)
 // and Dollase, J. Appl. Cryst. 19 (1986) 267; r < 1 plates, r > 1 needles, mean over the equivalent planes.
@@ -512,6 +551,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
     };
     for (int i = 0; i < n; ++i)   // one line: its amount is what that line says, not what the lines under others' leave
         if (n > 1 && out.phases[i].lines == 1 && alone[i] > 0) s = beside(i, alone[i]);
+    // microabsorption (Brindley) is not applied here: on the weighed round robin it makes this method worse (see docs/rietveld.md)
     Vec w(n);
     double sum = 0;
     for (double v : s) sum += v;

@@ -467,6 +467,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
 
     // phases, amounts (Hill & Howard: w ∝ S·ZM/V)
     std::vector<double> q(m.ph.size(), 0);
+    QVector<double> tau;
     double sumq = 0;
     for (size_t p = 0; p < m.ph.size(); ++p) {
         const PhaseModel &pm = m.ph[p];
@@ -493,6 +494,13 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
         sumq += q[p];
         res.phases << r;
     }
+    {   // microabsorption (Brindley): divide by tau, from µ of each phase and the mixture's µ
+        QVector<double> mu, rho, am;
+        for (size_t p = 0; p < m.ph.size(); ++p) mu << linearAbsorption(m.ph[p].ph, pt.l1), rho << m.ph[p].mass / res.phases[int(p)].volume * 1.66053907, am << q[p];
+        tau = brindleyFactors(mu, rho, am);
+        sumq = 0;
+        for (size_t p = 0; p < m.ph.size(); ++p) q[p] /= tau[int(p)], sumq += q[p], res.phases[int(p)].tau = tau[int(p)];
+    }
     if (std::isfinite(sumq) && sumq > 0)
         for (size_t p = 0; p < m.ph.size(); ++p) {
             RietveldPhase &r = res.phases[int(p)];
@@ -500,7 +508,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             double var = 0;
             std::vector<double> gr(m.ph.size());
             for (size_t j = 0; j < m.ph.size(); ++j) {
-                const double mj = m.ph[j].mass / res.phases[int(j)].volume;
+                const double mj = m.ph[j].mass / res.phases[int(j)].volume / tau.value(int(j), 1);
                 gr[j] = 100 * ((p == j ? mj * sumq : 0) - q[p] * mj) / (sumq * sumq);
             }
             for (size_t j = 0; j < m.ph.size(); ++j)
@@ -657,7 +665,7 @@ QString rietveldJson(const Rietveld &r) {
     QJsonArray ph;
     for (const RietveldPhase &p : r.phases)
         ph.append(QJsonObject{{QStringLiteral("name"), p.name}, {QStringLiteral("formula"), p.formula}, {QStringLiteral("source"), p.source},
-                              {QStringLiteral("wt"), p.wt}, {QStringLiteral("sWt"), p.sWt}, {QStringLiteral("a"), p.a}, {QStringLiteral("sa"), p.sa},
+                              {QStringLiteral("wt"), p.wt}, {QStringLiteral("sWt"), p.sWt}, {QStringLiteral("brindleyTau"), p.tau}, {QStringLiteral("a"), p.a}, {QStringLiteral("sa"), p.sa},
                               {QStringLiteral("b"), p.b}, {QStringLiteral("sb"), p.sb}, {QStringLiteral("c"), p.c}, {QStringLiteral("sc"), p.sc},
                               {QStringLiteral("alpha"), p.alpha}, {QStringLiteral("beta"), p.beta}, {QStringLiteral("gamma"), p.gamma},
                               {QStringLiteral("volume"), p.volume}, {QStringLiteral("sVolume"), p.sVolume}, {QStringLiteral("Y"), p.Y},

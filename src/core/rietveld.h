@@ -36,6 +36,7 @@ struct RietveldPhase {
     double Y = NAN, sY = NAN;                 // Lorentzian width term (°)
     double march = 1, sMarch = NAN;           // March–Dollase number (1: not refined)
     double cellMass = NAN;                    // g/mol of the cell content (ZM)
+    double tau = 1;                           // Brindley microabsorption factor the amount was divided by
     int lines = 0, own = 0;                   // lines in range (≥ 1 % of the strongest), and of those clear of other phases' lines
     bool dispersion = false;                  // f′, f″ of the tube used
 };

@@ -50,6 +50,15 @@ struct Amounts {
     static QString notSeen();         // what they leave out
 };
 // minSnr: the threshold of the peak search
+// Microabsorption (Brindley 1945, as used by Taylor, Powder Diffr. 6 (1991) 2): a grain of phase i absorbs more or less than
+// the mixture around it, and its lines change by tau_i = (1/V) ∫ exp(−(µ_i − µ̄) x) dV over the grain (x: path in the grain).
+// Rietveld amounts are divided by tau_i. Grain size: diameter in µm, 0 switches the correction off.
+void setGrainSize(double um);
+double grainSize();
+double brindleyTau(double dmuR);   // (µ_i − µ̄)·R, R the grain radius: a sphere, the path in and out at back reflection
+double linearAbsorption(const Phase &p, double wavelength);   // 1/cm; NaN when not known
+// tau of each phase from its µ (1/cm), density (g/cm³) and amount (any scale): µ̄ of the solid from the amounts after the correction
+QVector<double> brindleyFactors(const QVector<double> &mu, const QVector<double> &rho, const QVector<double> &amount);
 Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5, const QVector<SecondCell> &seconds = {});
 // how much stronger a line is when the crystals lie with the normal of the plane `axis` (hkl) along that of the flat sample
 double marchDollase(const Phase &p, const Reflection &line, const std::array<double, 3> &axis, double r);

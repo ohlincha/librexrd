@@ -1599,8 +1599,21 @@ void testRietveld() {
     }
 }
 
+static void testBrindley() {   // the microabsorption factor of a sphere, path in and out (Brindley 1945)
+    check(std::abs(xrd::brindleyTau(0) - 1) < 1e-12, "Brindley: no contrast, tau 1");
+    // small contrast: tau = 1 − a·<2t>, <2t> over a sphere of radius 1 = 3/2 (volume mean of the depth along the beam, doubled)
+    check(std::abs((1 - xrd::brindleyTau(1e-4)) / 1e-4 - 1.5) < 1e-2, "Brindley: slope 3/2 at small contrast", (1 - xrd::brindleyTau(1e-4)) / 1e-4, 1.5);
+    check(xrd::brindleyTau(0.3) < 1 && xrd::brindleyTau(-0.3) > 1, "Brindley: strong absorber weaker, weak absorber stronger");
+    xrd::setGrainSize(5);
+    const QVector<double> t = xrd::brindleyFactors({1000, 50}, {4.5, 2.6}, {50, 50});
+    check(t[0] < 1 && t[1] > 1 && t[0] / t[1] > 0.4 && t[0] / t[1] < 0.8, "Brindley: two phases of very different absorption, 5 µm", t[0], t[1]);
+    xrd::setGrainSize(0);
+    check(xrd::brindleyFactors({1000, 50}, {4.5, 2.6}, {50, 50})[0] == 1, "Brindley: grain 0 switches it off");
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
+    xrd::setGrainSize(0);   // calculated patterns have no microabsorption
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     const std::pair<const char *, void (*)()> parts[] = {
         {"testRietveld", testRietveld},
@@ -1629,6 +1642,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testScherrerInstrument", testScherrerInstrument},
         {"testColumnsReader", testColumnsReader},
         {"testCif", testCif},
+        {"testBrindley", testBrindley},
         {"testMatchAndRefine", testMatchAndRefine},
         {"testCards", testCards},
         {"testBasal", testBasal},

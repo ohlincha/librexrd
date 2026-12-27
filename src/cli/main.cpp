@@ -44,7 +44,8 @@ int main(int argc, char **argv) {
                     "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
                     "librexrd-cli --series [--library] [--cif FILE]... [--csv|--json] SCAN...  one row per scan: amounts, cells, unexplained share, what is new against the first\n"
                     "  --limits NAME,NAME...: with --report or --json, an answer for each of these phases: amount, or \"not found, < x wt%%\"\n"
-                    "librexrd-cli --rietveld [--json] [--library] [--cif FILE]... [--mono 2THETA] [--texture] SCAN...  Rietveld refinement of the phases found (or of all phases given with --cif): amounts, cells, fit\n"
+                    "librexrd-cli --rietveld [--json] [--library] [--cif FILE]... [--mono 2THETA] [--texture] [--grain UM] SCAN...  Rietveld refinement of the phases found (or of all phases given with --cif): amounts, cells, fit\n"
+                    "  --grain UM: grain diameter for the microabsorption correction of the amounts (Brindley; default 5, 0: off), with --rietveld\n"
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
@@ -67,6 +68,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--series")) series = true;
         else if (a[i] == QLatin1String("--rietveld")) rietveld = true;
         else if (a[i] == QLatin1String("--texture")) ropt.texture = true;
+        else if (a[i] == QLatin1String("--grain") && i + 1 < a.size()) xrd::setGrainSize(a[++i].toDouble());
         else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble();
         else if (a[i] == QLatin1String("--csv")) csv = true;
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
