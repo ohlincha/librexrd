@@ -271,6 +271,38 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         v = out;
     };
     merge(pt.peaks);
+    // weak peaks: their own width and shape are poorly defined (the fit drifts to a narrow Gaussian and the local background takes
+    // the tails), which made their areas too small. Their area is fitted again with the width and shape of the five nearest strong
+    // peaks (position, height and the local background free); width, shape and height as listed stay those of the free fit.
+    {
+        constexpr double kStrong = 15, kWeak = 10;
+        QVector<const Peak *> strong;
+        for (const Peak &p : pt.peaks) if (p.fitted && p.snr >= kStrong && std::isfinite(p.eta)) strong << &p;
+        if (strong.size() >= 5)
+            for (Peak &p : pt.peaks) {
+                if (!p.fitted || p.snr >= kWeak) continue;
+                QVector<const Peak *> near = strong;
+                std::partial_sort(near.begin(), near.begin() + 5, near.end(), [&](const Peak *a, const Peak *b) { return std::abs(a->tth - p.tth) < std::abs(b->tth - p.tth); });
+                double fw[5], et[5];
+                for (int j = 0; j < 5; ++j) fw[j] = near[j]->fwhm, et[j] = near[j]->eta;
+                std::sort(fw, fw + 5), std::sort(et, et + 5);
+                const double f = fw[2], e = et[2], half = o.fitWindow * f / 2, x0 = p.tth;
+                QVector<double> fx, fy, fwt;
+                for (int k = 0; k < n; ++k)
+                    if (std::abs(x[k] - x0) <= half) fx << x[k], fy << net[k], fwt << 1 / sqr(sigma(k));
+                if (fx.size() < 8) continue;
+                auto model = [&](double t, const std::array<double, 4> &q) {
+                    double v = q[1] * pseudoVoigt(t, q[0], f, e) + q[2] + q[3] * (t - x0);
+                    if (std::isfinite(pt.l2)) v += pt.ratio * q[1] * pseudoVoigt(t, kAlpha2Position(q[0], pt.l1, pt.l2), f, e);
+                    return v;
+                };
+                const double hmax = 10 * std::max(p.height, 1.0) + 10;
+                std::array<double, 4> q{x0, std::max(p.height, 1.0), 0, 0};
+                const std::array<double, 4> lo{x0 - f / 2, 0, -hmax, -hmax}, hi{x0 + f / 2, hmax, hmax, hmax};
+                if (fitLm<4>(fx, fy, fwt, q, model, lo, hi) && q[1] > 0)
+                    p.area = q[1] * f / 2 * (e * kPi + (1 - e) * std::sqrt(kPi / std::log(2.0)));
+            }
+    }
     // amorphous humps wider than the background window: the background itself bulges above a much wider one
     {
         const QVector<double> wide = snipBackground(y, std::max(4, int(points(4 * o.bgWindow))));

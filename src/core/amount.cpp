@@ -295,9 +295,22 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         }
         return best;
     };
+    // the peak width there: the median of the five peaks nearest in 2θ (lines broaden with angle, the Kα doublet splits; the
+    // median width of the whole scan made the limit at high angles too low, and a phase with many weak lines there too small)
+    QVector<std::pair<double, double>> fitted;
+    for (const Peak &p : pt.peaks) if (p.fitted && p.area > 0 && p.fwhm > 0) fitted.push_back({p.tth, p.fwhm});
+    const auto widthAt = [&](double t) {
+        if (fitted.size() < 5) return width;
+        QVector<std::pair<double, double>> near = fitted;
+        std::partial_sort(near.begin(), near.begin() + 5, near.end(), [&](const auto &a, const auto &b) { return std::abs(a.first - t) < std::abs(b.first - t); });
+        double w5[5];
+        for (int j = 0; j < 5; ++j) w5[j] = near[j].second;
+        std::sort(w5, w5 + 5);
+        return std::max(width, w5[2]);
+    };
     const auto limitAt = [&](double t) {   // area of the weakest peak the search finds there
         const double k2 = minSnr * minSnr, f2 = pt.noise2(t), B = std::max(1.0, pt.bg[at(t)] / f2);
-        return (k2 + std::sqrt(k2 * k2 + 4 * k2 * B)) / 2 * f2 * width * 1.3;
+        return (k2 + std::sqrt(k2 * k2 + 4 * k2 * B)) / 2 * f2 * widthAt(t) * 1.3;
     };
 
     QVector<int> found;
@@ -419,9 +432,11 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 if (r.tth < lo + width || r.tth > hi - width) continue;   // cut off by the end of the scan
                 if (const int g = groupAt(r.tth); g >= 0) v[g].c[i] += r.intensity;
             }
+        // a line without a peak may sit on the flank of another or under its Kα2 (corundum 300 under zincite 112's Kα2): the
+        // rise of the scan there counts in its limit, else such a line pulls its phase down
         for (int i = 0; i < n; ++i)
             for (const Reflection &r : unseen(all[i])) {
-                Row w{Vec(n, 0), limitAt(r.tth), 0, true};
+                Row w{Vec(n, 0), limitNear(r.tth), 0, true};
                 w.count = 0.5 * w.obs, w.c[i] = r.intensity;
                 v << w;
             }
