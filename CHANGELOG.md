@@ -1,6 +1,6 @@
 # Changes
 
-## 0.2.3 (26 December 2026)
+## 0.2.3 (27 December 2026)
 
 - **A second phase of the same structure type with another cell** (a solid solution in two compositions) is found from doubled or asymmetric lines, named with its
   cell, and given an amount of its own; when its share is not fixed, no amounts are given. Before, such a sample was called 100 % of the main phase. Not

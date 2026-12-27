@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.2.2](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): displaced samples are named correctly, cells carry an honest ±. [All versions](CHANGELOG.md)
+**Latest release: [0.2.3](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): variable divergence slit, a second phase of the same structure, safe upper limits. [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
