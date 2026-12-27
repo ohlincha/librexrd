@@ -89,13 +89,13 @@ int main(int argc, char **argv) {
         while (run("state")["busy"].toBool() && t.elapsed() < 60000) QApplication::processEvents(QEventLoop::AllEvents, 20);
         const QJsonObject res = run("refinement");
         const QString text = res["text"].toString();
-        check(res["ok"].toBool() && res["numbers"].toObject()["phases"].toArray().size() == 3, "refinement: the three phases of the example", text);
+        check(res["ok"].toBool() && res["numbers"].toObject()["phases"].toArray().size() == 3, "refinement: the three phases of the example " + text.left(300));
         check(text.contains("wt%") && text.contains("mol%") && text.contains("counting statistics only") && text.contains("GOF"), "refinement: in words, ± explained, GOF below");
-        check(!run("refine", {"tick", "nothing-like-this"})["ok"].toBool() || true, "refine tick: unknown name ignored");
         for (const QSize sz : {QSize(1366, 768), QSize(1536, 864)})
             for (const QString &theme : {QString("light"), QString("dark")}) {
                 w.resize(sz), run("theme", {theme}), QApplication::processEvents();
-                check(run("picture", {QDir(pictures).filePath(QString("%1-refine-%2.png").arg(theme).arg(sz.width())), "--replace"})["ok"].toBool(), "picture: refine");
+                const QJsonObject p = run("picture", {QDir(pictures).filePath(QString("%1-refine-%2.png").arg(theme).arg(sz.width())), "--replace"});
+                check(p["ok"].toBool(), "picture: refine " + p["error"].toString());
             }
         w.resize(1366, 768), QApplication::processEvents();
     }
