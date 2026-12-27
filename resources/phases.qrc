@@ -5,7 +5,7 @@
   <file alias="Anatase_9009086.cif">phases/Anatase_9009086.cif</file>
   <file alias="CeO2_9009008.cif">phases/CeO2_9009008.cif</file>
   <file alias="Copper_9008468.cif">phases/Copper_9008468.cif</file>
-  <file alias="Corundum_9008081.cif">phases/Corundum_9008081.cif</file>
+  <file alias="Corundum_1000032.cif">phases/Corundum_1000032.cif</file>
   <file alias="Cu2O_9007497.cif">phases/Cu2O_9007497.cif</file>
   <file alias="CuO_tenorite_9016105.cif">phases/CuO_tenorite_9016105.cif</file>
   <file alias="Graphite_2H_9011577.cif">phases/Graphite_2H_9011577.cif</file>
@@ -19,7 +19,7 @@
   <file alias="Quartz_1011172.cif">phases/Quartz_1011172.cif</file>
   <file alias="Rutile_9007432.cif">phases/Rutile_9007432.cif</file>
   <file alias="Silicon_4104917.cif">phases/Silicon_4104917.cif</file>
-  <file alias="ZnO_9008877.cif">phases/ZnO_9008877.cif</file>
+  <file alias="ZnO_2300450.cif">phases/ZnO_2300450.cif</file>
   <file alias="index.csv">phases/index.csv</file>
   <file alias="LiOH_9008958.cif">phases/LiOH_9008958.cif</file>
   <file alias="Hematite_2101167.cif">phases/Hematite_2101167.cif</file>
@@ -32,4 +32,6 @@
   <file alias="CaF2_2300449.cif">phases/CaF2_2300449.cif</file>
   <file alias="Na2CO3_9011304.cif">phases/Na2CO3_9011304.cif</file>
   <file alias="spacegroups.csv">spacegroups.csv</file>
+  <file alias="Brucite_9006330.cif">phases/Brucite_9006330.cif</file>
+  <file alias="Zircon_9005518.cif">phases/Zircon_9005518.cif</file>
 </qresource></RCC>

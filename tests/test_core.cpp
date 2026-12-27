@@ -658,10 +658,10 @@ void testSolidSolution() {
 
 void testOwnLibrary() {   // a folder with index.csv and CIFs, also with a solid solution
     QTemporaryDir d;
-    for (const auto &n : {"Corundum_9008081.cif", "Hematite_2101167.cif"}) QFile::copy(QStringLiteral(":/phases/") + n, d.filePath(n));
+    for (const auto &n : {"Corundum_1000032.cif", "Hematite_2101167.cif"}) QFile::copy(QStringLiteral(":/phases/") + n, d.filePath(n));
     QFile f(d.filePath("index.csv"));
     check(f.open(QIODevice::WriteOnly), "own library: index");
-    f.write("file,name,note\r\nCorundum_9008081.cif,My corundum\r\nHematite_2101167.cif,My hematite,air\r\nmissing.cif,Missing\r\nmix,Between,(AlFe)2O3,Fe,Corundum_9008081.cif,Hematite_2101167.cif\r\nmix,Bad,X,Fe,missing.cif,Hematite_2101167.cif\r\n");
+    f.write("file,name,note\r\nCorundum_1000032.cif,My corundum\r\nHematite_2101167.cif,My hematite,air\r\nmissing.cif,Missing\r\nmix,Between,(AlFe)2O3,Fe,Corundum_1000032.cif,Hematite_2101167.cif\r\nmix,Bad,X,Fe,missing.cif,Hematite_2101167.cif\r\n");
     f.close();
     const auto p = xrd::phasesIn(d.path());
     check(p.size() == 3 && p[0].name == "My corundum" && p[1].airSensitive && !p[0].airSensitive && p[2].name == "Between" && p[2].ends.size() == 2, "own library read; missing files left out", p.size(), 3);
@@ -990,10 +990,11 @@ void testAirSensitiveAndSameStructure() {
 void testAmounts() {
     using namespace xrd;
     QHash<QString, Phase> lib;
-    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "4104917", "9007432", "9009008", "2300449", "9003308", "1011172", "9009086", "9008460"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    for (const Phase &p : builtInPhases()) for (const char *id : {"1000032", "4104917", "9007432", "9009008", "2300449", "9003308", "1011172", "9009086", "9008460"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
     for (const Phase &p : builtInPhases()) if (p.name.contains("magnetite")) lib["magnetite"] = p;
-    const Phase &al = lib["9008081"], &si = lib["4104917"], &ru = lib["9007432"], &ce = lib["9009008"], &na = lib["9003308"];
-    check(std::abs(corundumRatio(si, 1.540598) / 4.7 - 1) < 0.05, "I/Ic silicon (published 4.7)", corundumRatio(si, 1.540598), 4.7);
+    const Phase &al = lib["1000032"], &si = lib["4104917"], &ru = lib["9007432"], &ce = lib["9009008"], &na = lib["9003308"];
+    // 4.46 calculated with the thermal parameters of both files (corundum B 0.15-0.2 Å², Si 0.71 Å²): the measured 4.7 within 6 %
+    check(std::abs(corundumRatio(si, 1.540598) / 4.7 - 1) < 0.06, "I/Ic silicon (published 4.7)", corundumRatio(si, 1.540598), 4.7);
     check(std::abs(corundumRatio(ru, 1.540598) / 3.4 - 1) < 0.12, "I/Ic rutile (published 3.4)", corundumRatio(ru, 1.540598), 3.4);
     check(std::abs(corundumRatio(ce, 1.540598) / 14.1 - 1) < 0.12, "I/Ic ceria (published 14.1)", corundumRatio(ce, 1.540598), 14.1);
     check(formulaAtoms("Ni(OH)2").value("H") == 2 && formulaAtoms(QString::fromUtf8("Al₂O₃")).value("O") == 3 && formulaAtoms("Al2 O3").value("Al") == 2 && formulaAtoms("sand").isEmpty(), "atoms in a formula");
@@ -1315,8 +1316,8 @@ void testPreferredOrientation() {
                                   "_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\nMg Mg 0 0 0\nO O 0.33333 0.66667 0.2216\nH H 0.33333 0.66667 0.43\n"), &br, &error) && br.size() == 1, "brucite read");
     if (br.isEmpty()) return;
     QHash<QString, Phase> lib;
-    for (const Phase &p : builtInPhases()) for (const char *id : {"9008081", "9007432", "9009008", "2101167", "1010990"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
-    const Phase &al = lib["9008081"], &ru = lib["9007432"], &ce = lib["9009008"], &he = lib["2101167"], &lif = lib["1010990"];
+    for (const Phase &p : builtInPhases()) for (const char *id : {"1000032", "9007432", "9009008", "2101167", "1010990"}) if (p.source.contains(QLatin1String(id))) lib[QLatin1String(id)] = p;
+    const Phase &al = lib["1000032"], &ru = lib["9007432"], &ce = lib["9009008"], &he = lib["2101167"], &lif = lib["1010990"];
     // the function: plane on the axis r^-3, plane across it r^1.5, equivalents averaged, mean over all directions 1
     const auto line = [](int h, int k, int l) { Reflection r{}; r.h = h, r.k = k, r.l = l; return r; };
     for (double r : {0.4, 0.7, 1.0, 1.8}) {
@@ -1498,7 +1499,7 @@ xrd::Scan rietScan(const RietCase &c) {
 xrd::Phase moved(xrd::Phase p, double fa, double fc) { p.a *= fa, p.b *= fa, p.c *= fc; return p; }
 
 void testRietveld() {
-    const xrd::Phase cor = rietPhase("Corundum_9008081.cif"), flu = rietPhase("CaF2_2300449.cif"), si = rietPhase("Silicon_4104917.cif");
+    const xrd::Phase cor = rietPhase("Corundum_1000032.cif"), flu = rietPhase("CaF2_2300449.cif"), si = rietPhase("Silicon_4104917.cif");
     check(!cor.atoms.isEmpty() && !flu.atoms.isEmpty() && !si.atoms.isEmpty(), "rietveld: phases read");
     for (auto [el, z] : {std::pair{"O", 8}, std::pair{"Si", 14}, std::pair{"Fe", 26}, std::pair{"Zn", 30}, std::pair{"Ba", 56}})   // f0(0) = Z (Waasmaier-Kirfel)
         check(std::abs(xrd::f0(QLatin1String(el), 0) - z) < 0.02, "rietveld: f0(0) = Z", xrd::f0(QLatin1String(el), 0), z);

@@ -318,6 +318,50 @@ bool parseCif(const QString &text, QVector<Phase> *phases, QString *error) {
                 mult << (times >= 1 && times <= 192 ? int(times) : 0);
             }
         }
+        // atoms without an isotropic value: U_eq (or B_eq) from the anisotropic loop, U_eq = 1/3 sum_ij U_ij a*_i a*_j a_i.a_j
+        // (Fischer & Tillmanns, Acta Cryst. C44 (1988) 775-776); many entries give only the anisotropic values
+        for (const auto &L : b.loops) {
+            const QStringList &h = L.first;
+            const int al = h.indexOf(QLatin1String("_atom_site_aniso_label"));
+            if (al < 0) continue;
+            bool isB = false;
+            int u[3][3];
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    const int lo = std::min(i, j) + 1, hi = std::max(i, j) + 1;
+                    u[i][j] = h.indexOf(QStringLiteral("_atom_site_aniso_u_%1%2").arg(lo).arg(hi));
+                    if (u[i][j] < 0) {
+                        u[i][j] = h.indexOf(QStringLiteral("_atom_site_aniso_b_%1%2").arg(lo).arg(hi));
+                        if (u[i][j] >= 0) isB = true;
+                    }
+                }
+            if (u[0][0] < 0 || u[1][1] < 0 || u[2][2] < 0) continue;
+            const double d2r = kPi / 180, ca = std::cos(p.alpha * d2r), cb = std::cos(p.beta * d2r), cg = std::cos(p.gamma * d2r);
+            const double G[3][3] = {{p.a * p.a, p.a * p.b * cg, p.a * p.c * cb}, {p.a * p.b * cg, p.b * p.b, p.b * p.c * ca},
+                                    {p.a * p.c * cb, p.b * p.c * ca, p.c * p.c}};
+            const double det = G[0][0] * (G[1][1] * G[2][2] - G[1][2] * G[2][1]) - G[0][1] * (G[1][0] * G[2][2] - G[1][2] * G[2][0]) +
+                               G[0][2] * (G[1][0] * G[2][1] - G[1][1] * G[2][0]);
+            if (!(det > 0)) continue;
+            double rs[3];   // reciprocal lengths a*, b*, c*: sqrt of the diagonal of G^-1
+            rs[0] = std::sqrt((G[1][1] * G[2][2] - G[1][2] * G[2][1]) / det), rs[1] = std::sqrt((G[0][0] * G[2][2] - G[0][2] * G[2][0]) / det),
+            rs[2] = std::sqrt((G[0][0] * G[1][1] - G[0][1] * G[1][0]) / det);
+            for (const auto &r : L.second) {
+                const QString label = str(r[al]);
+                double ueq = 0;
+                bool ok = true;
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j) {
+                        const double v = u[i][j] >= 0 ? num(r[u[i][j]]) : 0;   // a missing off-diagonal term counts as 0
+                        if (!std::isfinite(v)) { ok = false; continue; }
+                        ueq += v * rs[i] * rs[j] * G[i][j] / 3;
+                    }
+                if (!ok || !(ueq > 0)) continue;
+                const double B = isB ? ueq : 8 * kPi * kPi * ueq;
+                if (B > 20) continue;
+                for (auto &a : p.atoms)
+                    if (!a.adp && a.label == label) a.B = B, a.adp = true;
+            }
+        }
         // without atoms there are no intensities and no absences; without operators only P1 is complete
         if (p.atoms.isEmpty()) {
             if (error) *error = QStringLiteral("%1: no atom sites (for a list of lines use a reference card)").arg(b.name);

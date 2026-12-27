@@ -41,7 +41,7 @@ double strongest(const QVector<Reflection> &v) {
 
 double corundumPerGram(double lambda) {   // R-3c, a 4.759, c 12.991 Å (the built-in structure)
     static const Phase al2o3 = [] {
-        for (const Phase &p : builtInPhases()) if (p.source.contains(QLatin1String("9008081"))) return p;
+        for (const Phase &p : builtInPhases()) if (p.source.contains(QLatin1String("1000032"))) return p;
         return Phase();
     }();
     return strongest(absolutePattern(al2o3, lambda, 120)) / density(al2o3);
