@@ -160,7 +160,8 @@ QString amountsHtml(const xrd::Amounts &q) {   // how much of each phase and ele
     h += QStringLiteral("<p style='margin:4px 0 4px 0'><b>Elements (at.%)</b><br>%1</p><p style='margin:0 0 6px 0'>%2</p>").arg(e.join(QStringLiteral(" · ")), q.statement());
     return h;
 }
-// mol% of the refined phases (formula units of the structure files); NaN where a mass is not tabulated
+// mol% of the refined phases (formula units of the structure files; without a formula, the cell content as the unit). All
+// NaN when a phase with an amount has no mass at all: a percentage of the others alone would be wrong for them too.
 QVector<double> rietMol(const xrd::Rietveld &R) {
     QVector<double> mol(R.phases.size(), NAN);
     double msum = 0;
@@ -168,9 +169,12 @@ QVector<double> rietMol(const xrd::Rietveld &R) {
         double fm = 0;
         const auto at = xrd::formulaAtoms(R.phases[i].formula);
         for (auto it = at.begin(); it != at.end(); ++it) fm += xrd::dispersion(it.key(), 1.540598).mass * it.value();
-        if (fm > 0 && std::isfinite(R.phases[i].wt)) mol[i] = R.phases[i].wt / fm, msum += mol[i];
+        if (!(fm > 0)) fm = R.phases[i].cellMass;   // ZM of the structure: one cell as the formula unit
+        if (!std::isfinite(R.phases[i].wt)) return QVector<double>(R.phases.size(), NAN);
+        if (!(fm > 0)) { if (R.phases[i].wt > 0) return QVector<double>(R.phases.size(), NAN); continue; }
+        mol[i] = R.phases[i].wt / fm, msum += mol[i];
     }
-    for (double &m : mol) m = msum > 0 ? 100 * m / msum : NAN;
+    for (double &m : mol) m = msum > 0 && std::isfinite(m) ? 100 * m / msum : NAN;
     return mol;
 }
 QString rietAmountsHtml(const xrd::Rietveld &R) {   // the Summary after a refinement: the refined amounts, the realistic ±
@@ -651,6 +655,7 @@ void MainWindow::analyse() {
     }
     busy_ = false;
     rietScan_ = -1, riet_ = xrd::Rietveld();   // a new analysis: an old refinement no longer belongs to it
+    ++rietGen_;                                // nor does one still running
     if (rietTabs_) rietText_->clear(), rietDetails_->clear(), rietTabs_->setTabEnabled(1, false), rietTabs_->setTabEnabled(2, false), rietTabs_->setCurrentIndex(0);
     QApplication::restoreOverrideCursor();
     {
@@ -1172,13 +1177,17 @@ void MainWindow::refine() {
     refine_->setText(QStringLiteral("Refining…"));
     auto res = std::make_shared<xrd::Rietveld>();
     const xrd::Pattern pt = r.pt;
+    const quint64 gen = rietGen_;
+    const QString path = paths_.value(k);
     QThread *t = QThread::create([res, pt, ph, others, o] { *res = xrd::refineRietveld(pt, ph, o); xrd::rietveldMissing(res.get(), pt, others, o.monochromator); });
-    connect(t, &QThread::finished, this, [this, res, k, t] {
+    connect(t, &QThread::finished, this, [this, res, k, t, gen, path] {
         t->deleteLater();
         rietBusy_ = false;
         refine_->setText(QStringLiteral("Refine ticked phases"));
         refine_->setEnabled(true);
-        if (k < results_.size()) riet_ = *res, rietScan_ = k;
+        // only into the analysis and scan it was started on: a new analysis, or another scan at this place, drops it
+        if (gen != rietGen_ || k >= results_.size() || paths_.value(k) != path) return;
+        riet_ = *res, rietScan_ = k;
         showRefinement();
         emit refined();
     });
@@ -1188,7 +1197,9 @@ void MainWindow::refine() {
 void MainWindow::showRefinement() {
     const xrd::Rietveld &R = riet_;
     const auto num = [](double v, double e) {   // value ± error, both to the error's first significant digit (two when it starts with 1)
-        if (!std::isfinite(e) || e <= 0) return QLocale().toString(v, 'f', 2);
+        if (!std::isfinite(v)) return QStringLiteral("n/a");
+        if (!std::isfinite(e)) return QLocale().toString(v, 'f', 2) + QStringLiteral(" (no ±)");   // no uncertainty available
+        if (e <= 0) return QLocale().toString(v, 'f', 2);
         const int d = std::clamp(int(std::ceil(-std::log10(e))) + (e * std::pow(10, std::ceil(-std::log10(e))) < 2 ? 1 : 0), 0, 6);
         return QStringLiteral("%1 ± %2").arg(QLocale().toString(v, 'f', d), QLocale().toString(e, 'f', d));
     };
@@ -1223,7 +1234,8 @@ void MainWindow::showRefinement() {
     if (R.ok) {
         d += QStringLiteral("<p><b>Amounts</b> wt% ± realistic (± counting statistics alone): ");
         QStringList a;
-        for (const auto &p : R.phases) a << QStringLiteral("%1 %2 (± %3)").arg(p.name.toHtmlEscaped()).arg(p.wt, 0, 'f', 2).arg(p.sWt, 0, 'f', 2);
+        for (const auto &p : R.phases) a << QStringLiteral("%1 %2 (± %3)").arg(p.name.toHtmlEscaped(), std::isfinite(p.wt) ? QString::number(p.wt, 'f', 2) : QStringLiteral("n/a"),
+                                                                    std::isfinite(p.sWt) ? QString::number(p.sWt, 'f', 2) : QStringLiteral("n/a"));
         d += a.join(QStringLiteral("; ")) + QStringLiteral(". Realistic = √(statistical² + %1²).</p>").arg(xrd::kAmountFloor, 0, 'f', 1);
     }
     d += QStringLiteral("<p><b>Steps</b></p><ol>");

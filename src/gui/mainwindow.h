@@ -78,6 +78,7 @@ private:
     xrd::Rietveld riet_;
     int rietScan_ = -1;      // the scan riet_ belongs to (-1: none)
     bool rietBusy_ = false;
+    quint64 rietGen_ = 0;      // counts analyses: a refinement started under another one is dropped
     QComboBox *scan_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr, *addRef_ = nullptr, *removeRef_ = nullptr;
     QDoubleSpinBox *inst_ = nullptr;
