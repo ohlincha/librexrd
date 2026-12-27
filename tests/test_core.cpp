@@ -1549,6 +1549,22 @@ void testRietveld() {
     {   // variable slit: the scan is converted and refined as a fixed slit
         amounts({{cor, flu}, {40, 60}, prof, true, 20000, 9}, {cor, flu}, "rietveld variable slit: amounts");
     }
+    {   // texture: corundum plates (001, r = 0.8) refined with March-Dollase; without it the amount is off
+        xrd::RietveldProfile q = prof;
+        q.march = {0.8, 1}, q.axis = {{0, 0, 1}, {0, 0, 1}};
+        const RietCase c{{cor, flu}, {50, 50}, q, false, 20000, 11};
+        const xrd::Pattern pt = xrd::analyse(rietScan(c));
+        xrd::RietveldOptions o;
+        o.texture = true;
+        const xrd::Rietveld r = xrd::refineRietveld(pt, {cor, flu}, o), plain = xrd::refineRietveld(pt, {cor, flu});
+        check(r.ok && r.converged && r.phases.size() == 2, "rietveld texture: converged");
+        if (r.phases.size() == 2 && plain.phases.size() == 2) {
+            check(std::abs(r.phases[0].march - 0.8) < 3 * r.phases[0].sMarch + 0.01, "rietveld texture: r", r.phases[0].march, 0.8);
+            check(std::abs(r.phases[0].wt - 50) < 3 * r.phases[0].sWt + 0.3, "rietveld texture: amount", r.phases[0].wt, 50);
+            check(std::abs(plain.phases[0].wt - 50) > std::abs(r.phases[0].wt - 50), "rietveld texture: better than without", plain.phases[0].wt, r.phases[0].wt);
+            check(r.rwp < plain.rwp, "rietveld texture: Rwp lower", r.rwp, plain.rwp);
+        }
+    }
     {   // a phase absent from the scan is said to be unseen
         const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan({{cor}, {1}, prof})), {cor, flu});
         bool said = false;
