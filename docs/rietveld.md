@@ -84,9 +84,11 @@ texture, no-adp, no-dispersion, correlated, at-limit, misfit, not-refined.
 - a structure without B or U values: "B = 0.5 Å² was assumed" (the amount may be off by a few % of its value);
 - a phase not ticked whose lines stand in the difference curve: "tick it in Phases found and refine again";
 - detection: an amount not above 3 statistical σ: "not detected; take it as less than ..." (not-detected, with `limitWt` =
-  amount + 2 × the ± shown); detected, but not above 2 × the ± shown: "seen, but its amount is uncertain" (uncertain-amount);
-- mol% in the window: from the formula, or the cell content of the structure when there is no formula; withheld for all phases
-  when a phase with an amount has neither;
+  amount + 2 × the ± shown); detected, but not above 2 × the ± shown: "detected; its amount is uncertain (x ± y wt%)", to be
+  reported as detected with that amount and ±, not as "less than" (uncertain-amount);
+- mol% in the window: from the formula or, without one, from the formula unit of the atom list (the cell content divided by the
+  greatest common divisor of its atom counts); withheld for all phases when a phase with an amount has neither (one cell is
+  never used as the unit beside formula units);
 - a correlation above 0.9 between parameters of two phases (lines on top of each other): both amounts named;
 - a phase with fewer than three lines of its own (not under another phase's lines);
 - GOF above 2 with a stretch of the scan the fit misses: where (2θ) and what it may be (a phase not included,

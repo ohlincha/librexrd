@@ -804,8 +804,8 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
                 res.warnings.push_back({r.name, QStringLiteral("%1 is not detected by the refinement: %2 wt%, within 3 statistical σ (%3) of none.").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.sWt, 0, 'f', 2),
                                         QStringLiteral("Take it as less than %1 wt%, or refine without it.").arg(limit, 0, 'f', 1), QStringLiteral("not-detected"), limit});
             else if (!(r.wt > 2 * r.uWt))
-                res.warnings.push_back({r.name, QStringLiteral("%1 is seen, but its amount is uncertain (%2 ± %3 wt%).").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.uWt, 0, 'f', 2),
-                                        QStringLiteral("Give it as less than %1 wt%.").arg(limit, 0, 'f', 1), QStringLiteral("uncertain-amount"), limit});
+                res.warnings.push_back({r.name, QStringLiteral("%1 is detected; its amount is uncertain (%2 ± %3 wt%).").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.uWt, 0, 'f', 2),
+                                        QStringLiteral("Report it as detected, amount %1 ± %2 wt%.").arg(r.wt, 0, 'f', 1).arg(r.uWt, 0, 'f', 1), QStringLiteral("uncertain-amount"), limit});
         }
         if (r.own < 3)
             res.warnings.push_back({r.name, QStringLiteral("%1 has %2 line(s) clear of the other phases' lines.").arg(r.name).arg(r.own),
