@@ -87,6 +87,7 @@ int main(int argc, char **argv) {
     if (report && !json && !series) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);
     // refinement: phases named with --cif (and no --library) are all refined; otherwise the search picks from the library.
     // Decided once, here, so that every scan is treated the same.
+    xrd::dropBuiltInRepeats(&phases);   // a CIF given that repeats a built-in phase: listed once, as the file given
     const bool givenCifs = rietveld && !phases.isEmpty() && !library;
     if (rietveld && phases.isEmpty()) phases = xrd::builtInPhases();
     QVector<xrd::Rietveld> rietResults;

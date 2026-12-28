@@ -1077,9 +1077,37 @@ QVector<Phase> phasesIn(const QString &folder) {
 
 QString ownPhaseFolder() { return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/LibreXRD/phases"); }
 
+bool sameCrystal(const Phase &a, const Phase &b) {
+    if (a.atoms.isEmpty() || b.atoms.isEmpty() || !a.ends.isEmpty() || !b.ends.isEmpty()) return false;
+    if (a.system != b.system || a.ops.size() != b.ops.size()) return false;
+    for (auto [x, y] : {std::pair{a.a, b.a}, std::pair{a.b, b.b}, std::pair{a.c, b.c}})
+        if (!(std::abs(x / y - 1) < 0.01)) return false;
+    for (auto [x, y] : {std::pair{a.alpha, b.alpha}, std::pair{a.beta, b.beta}, std::pair{a.gamma, b.gamma}})
+        if (!(std::abs(x - y) < 1)) return false;
+    QSet<QString> ea, eb;
+    for (const Atom &t : a.atoms) ea << t.element;
+    for (const Atom &t : b.atoms) eb << t.element;
+    return ea == eb;
+}
+
+void dropBuiltInRepeats(QVector<Phase> *phases) {
+    QVector<Phase> out;
+    for (const Phase &p : *phases) {
+        bool repeated = false;
+        if (p.builtIn)
+            for (const Phase &q : *phases) if (!q.builtIn && sameCrystal(p, q)) { repeated = true; break; }
+        if (!repeated) out << p;
+    }
+    *phases = out;
+}
+
 QVector<Phase> builtInPhases() {
     initPhaseResources();
-    return phasesIn(QStringLiteral(":/phases")) + phasesIn(ownPhaseFolder());
+    QVector<Phase> v = phasesIn(QStringLiteral(":/phases"));
+    for (Phase &p : v) p.builtIn = true;
+    v += phasesIn(ownPhaseFolder());
+    dropBuiltInRepeats(&v);
+    return v;
 }
 
 static CellFit refineLines(const Pattern &pt, const Phase &p, const Match &m, const QSet<int> &exclude, bool displaced);

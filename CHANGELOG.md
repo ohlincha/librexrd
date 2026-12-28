@@ -12,6 +12,8 @@
 - Rietveld: when zero error and sample displacement mirror each other (correlation above 0.95 and one at its limit, or both
   large and opposite), the displacement is held at 0 and the warning `zero-displacement` says so. The two always correlate
   strongly, so the correlation alone is not the test.
+- A phase that is both built in and in your own folder (or given with `--cif`) is listed once, as your file (same crystal
+  system and symmetry, cell within 1 %, same elements).
 
 ## 0.3.1 (28 December 2026)
 

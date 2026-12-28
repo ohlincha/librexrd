@@ -1711,12 +1711,34 @@ static void testBrindley() {   // the microabsorption factor of a sphere, path i
     check(xrd::brindleyFactors({1000, 50}, {4.5, 2.6}, {50, 50})[0] == 1, "Brindley: grain 0 switches it off");
 }
 
+static void testRepeatedPhase() {   // a CIF that repeats a built-in structure is listed once, as the user's file
+    QVector<xrd::Phase> v = xrd::builtInPhases();
+    const int before = int(v.size());
+    int cu = 0;
+    for (const auto &p : v) cu += p.formula == QLatin1String("Cu") && !p.atoms.isEmpty();
+    QString e;
+    xrd::readCif(QStringLiteral(PHASES_DIR "/Copper_4105681.cif"), &v, &e);
+    xrd::readCif(QStringLiteral(PHASES_DIR "/Nickel_4320486.cif"), &v, &e);
+    v.last().name = QStringLiteral("my nickel");
+    xrd::dropBuiltInRepeats(&v);
+    int cuAfter = 0, ni = 0, own = 0;
+    for (const auto &p : v) {
+        if (p.formula == QLatin1String("Cu") && !p.atoms.isEmpty()) ++cuAfter, own += !p.builtIn;
+        if (p.formula == QLatin1String("Ni")) ++ni, own += p.name == QLatin1String("my nickel");
+    }
+    check(cu == 1 && cuAfter == 1 && ni == 1 && own == 2, "repeated phase: once, the user's file kept", cuAfter, 1);
+    check(int(v.size()) == before, "repeated phase: nothing else removed", v.size(), before);
+    xrd::Phase al = rietPhase("Aluminium_9008460.cif"), cuP = rietPhase("Copper_4105681.cif"), ni2 = rietPhase("Nickel_4320486.cif");
+    check(!xrd::sameCrystal(al, cuP) && !xrd::sameCrystal(cuP, ni2) && xrd::sameCrystal(cuP, cuP), "repeated phase: Al, Cu, Ni told apart");
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     xrd::setGrainSize(0);   // calculated patterns have no microabsorption
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     const std::pair<const char *, void (*)()> parts[] = {
         {"testRietveld", testRietveld},
+        {"testRepeatedPhase", testRepeatedPhase},
         {"testSecondCell", testSecondCell},
         {"testRoomLimits", testRoomLimits},
         {"testSlitFromFiles", testSlitFromFiles},

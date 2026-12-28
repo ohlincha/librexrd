@@ -30,6 +30,7 @@ struct Phase {
     QString mixElement;             // the element whose amount changes between them
     double iic = NAN;               // a card's I/Ic (strongest line against corundum's, 1:1 by weight); NaN: the card gives none
     bool cellRefined = false;        // a card's cell refined on a scan: its lines move with it
+    bool builtIn = false;            // shipped with the program (resources/phases)
     double volume() const;
     double d(int h, int k, int l) const;
 };
@@ -48,6 +49,11 @@ bool validCell(const Phase &p);   // lengths, angles and metric make a real cell
 QVector<Phase> phasesIn(const QString &folder);
 Phase solidSolution(const Phase &without, const Phase &with, const QString &element, const QString &name, const QString &formula);
 QString ownPhaseFolder();         // LibreXRD/phases in the user's data folder
+// the same structure: same crystal system and number of symmetry operations, cell lengths within 1 %, angles within 1°, the
+// same elements (structures only; cards and solid solutions never)
+bool sameCrystal(const Phase &a, const Phase &b);
+// removes each built-in phase that a phase not built in (the user's folder, a CIF given) repeats: the user's file is kept
+void dropBuiltInRepeats(QVector<Phase> *phases);
 QVector<Phase> builtInPhases();   // the COD structures shipped with the program (resources/phases), then the user's own
 QVector<Reflection> powderPattern(const Phase &p, double lambda, double tthMax, double tthMin = 0);
 // the same lines on an absolute scale: |F|² × multiplicity × LP / V² (e²/Å⁶), with the dispersion corrections of the
