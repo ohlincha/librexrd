@@ -17,6 +17,26 @@ namespace xrd {
 namespace {
 constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 
+// area of the unit pseudo-Voigt (width 1) cut at ±r with the cosine taper over 0.7 r .. r (the asymmetry term is odd in dx and
+// leaves it unchanged): the profile is divided by it, so that a Lorentzian line (long tails cut) keeps its whole intensity as
+// a Gaussian one does. The Gaussian part is complete at r ≥ 6 (e^-48 beyond 0.7 r); the Lorentzian part: atan up to 0.7 r,
+// Simpson over the taper.
+double taperedArea(double eta, double r) {
+    if (!(eta > 0)) return 1;
+    auto lor = [](double u) { return 2 / (kPi * (1 + 4 * u * u)); };
+    const double a = 0.7 * r, b = r;
+    const int n = 16;
+    double t = 0;
+    for (int i = 0; i <= n; ++i) {
+        const double u = a + (b - a) * i / n, ur = u / r;
+        const double f = lor(u) * 0.5 * (1 + std::cos(kPi * (ur - 0.7) / 0.3));
+        t += f * (i == 0 || i == n ? 1 : i % 2 ? 4 : 2);
+    }
+    t *= (b - a) / (3 * n);
+    const double L = 2 / kPi * std::atan(2 * a) + 2 * t;
+    return eta * L + (1 - eta);
+}
+
 using Vec = std::vector<double>;
 using Mat = std::vector<Vec>;
 
@@ -162,8 +182,8 @@ struct Model {
                     const double hl = std::max(v[X] * t + Y / std::cos(th), 0.0);
                     const double H = std::pow(std::pow(hg, 5) + 2.69269 * std::pow(hg, 4) * hl + 2.42843 * std::pow(hg, 3) * hl * hl + 4.47163 * hg2 * std::pow(hl, 3) + 0.07842 * hg * std::pow(hl, 4) + std::pow(hl, 5), 0.2);
                     const double q = hl / H, eta = std::clamp(1.36603 * q - 0.47719 * q * q + 0.11116 * q * q * q, 0.0, 1.0);
-                    const double I = w * m.f2[li] / v2 * lp(th) * T;
                     const double reach = H * (6 + 40 * eta);
+                    const double I = w * m.f2[li] / v2 * lp(th) * T / taperedArea(eta, 6 + 40 * eta);
                     if (pos + reach < xlo || pos - reach > xhi) continue;
                     const int i0 = int(std::lower_bound(x.begin(), x.end(), pos - reach) - x.begin());
                     const double cg = 2 * std::sqrt(std::log(2) / kPi) / H, kg = 4 * std::log(2) / (H * H), cl = 2 / (kPi * H), kl = 4 / (H * H);

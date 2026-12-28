@@ -1620,6 +1620,16 @@ void testRietveld() {
             check(std::isfinite(s0) && std::isfinite(s1) && s0 > 1e-4 && s1 > 1e-4 && std::abs(s0 - s1) < 0.02 * std::max(s0, s1), "rietveld: absent phase, both ESDs equal and above 0", s0, s1);
         }
     }
+    {   // a Lorentzian line (tails cut at its reach, tapered) has the same area as a Gaussian one: the profile is renormalised
+        QVector<double> tth;
+        for (double t = 20; t <= 62.0001; t += 0.002) tth << t;
+        xrd::RietveldProfile g, l;
+        g.W = 0.01, l.W = 1e-6, l.Y = {0.08};
+        const QVector<double> pg = xrd::rietveldPattern({si}, {1}, g, tth, 1.540598, 0, 0), pl = xrd::rietveldPattern({si}, {1}, l, tth, 1.540598, 0, 0);
+        double ag = 0, al = 0;
+        for (int i = 0; i < tth.size(); ++i) ag += pg.value(i), al += pl.value(i);
+        check(ag > 0 && std::abs(al / ag - 1) < 0.003, "rietveld: Lorentzian and Gaussian lines of equal area", al / ag, 1);
+    }
     {   // the same structure twice under two names: their amounts are not determined; no ± is claimed
         xrd::Phase twin = cor;
         twin.name = cor.name + QStringLiteral(" (copy)");
