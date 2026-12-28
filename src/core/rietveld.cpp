@@ -277,34 +277,48 @@ double chiSquare(const Vec &y, const Vec &w, const Vec &c) {
 // normal matrix and gradient at v
 void normal(const Model &m, const Vec &v, const Vec &y, const Vec &w, const std::vector<int> &act, Mat *A, Vec *g, Vec *calc) {
     Mat unit;
-    m.eval(v, calc, &unit);
     const int n = int(y.size()), k = int(act.size());
     Mat J(k, Vec(n, 0));
     std::vector<int> numeric;
     for (int a = 0; a < k; ++a) {
         const Par &p = m.par[act[a]];
-        if (p.kind == Scale) J[a] = unit[p.phase];
-        else if (p.kind == Bg) J[a] = m.cheb[p.index];
-        else numeric.push_back(a);
+        if (p.kind != Scale && p.kind != Bg) numeric.push_back(a);
     }
-    // finite differences, one parameter per thread at a time: each column is computed exactly as one after the other would be
+    // the pattern at v and at v ± h for each finite difference, evaluated in parallel threads (task 0: at v, 2j+1 and 2j+2: the
+    // j-th parameter + and −); every column comes out exactly as evaluated one after the other
+    const int nTasks = 1 + 2 * int(numeric.size());
+    std::vector<Vec> c(nTasks);
+    std::vector<char> ok(nTasks, 0);
+    std::vector<double> step(numeric.size());
+    for (size_t j = 0; j < numeric.size(); ++j) step[j] = 1e-4 * std::max(std::abs(v[act[numeric[j]]]), m.par[act[numeric[j]]].typ);
     std::atomic<int> next{0};
     auto work = [&] {
-        for (int j; (j = next++) < int(numeric.size());) {
-            const int a = numeric[j];
-            const Par &p = m.par[act[a]];
-            const double h = 1e-4 * std::max(std::abs(v[act[a]]), p.typ);
-            Vec vp = v, vm = v, cp, cm;
-            vp[act[a]] += h, vm[act[a]] -= h;
-            const bool okp = m.eval(vp, &cp, nullptr, true), okm = m.eval(vm, &cm, nullptr, true);   // one-sided at the edge of real cells
-            for (int i = 0; i < n; ++i) J[a][i] = okp && okm ? (cp[i] - cm[i]) / (2 * h) : okp ? (cp[i] - (*calc)[i]) / h : okm ? ((*calc)[i] - cm[i]) / h : 0;
+        for (int t; (t = next++) < nTasks;) {
+            if (t == 0) { ok[0] = m.eval(v, &c[0], &unit, true); continue; }
+            const int j = (t - 1) / 2;
+            Vec vt = v;
+            vt[act[numeric[j]]] += t % 2 ? step[j] : -step[j];
+            ok[t] = m.eval(vt, &c[t], nullptr, true);
         }
     };
-    const int nt = std::clamp(int(std::thread::hardware_concurrency()), 1, std::max(1, int(numeric.size())));
+    const int nt = std::clamp(int(std::thread::hardware_concurrency()), 1, nTasks);
     std::vector<std::thread> pool;
     for (int t = 1; t < nt; ++t) pool.emplace_back(work);
     work();
     for (auto &t : pool) t.join();
+    *calc = std::move(c[0]);
+    for (int a = 0; a < k; ++a) {
+        const Par &p = m.par[act[a]];
+        if (p.kind == Scale) J[a] = unit[p.phase];
+        else if (p.kind == Bg) J[a] = m.cheb[p.index];
+    }
+    for (size_t j = 0; j < numeric.size(); ++j) {   // one-sided at the edge of real cells
+        const int a = numeric[j];
+        const double h = step[j];
+        const Vec &cp = c[2 * j + 1], &cm = c[2 * j + 2];
+        const bool okp = ok[2 * j + 1], okm = ok[2 * j + 2];
+        for (int i = 0; i < n; ++i) J[a][i] = okp && okm ? (cp[i] - cm[i]) / (2 * h) : okp ? (cp[i] - (*calc)[i]) / h : okm ? ((*calc)[i] - cm[i]) / h : 0;
+    }
     A->assign(k, Vec(k, 0)), g->assign(k, 0);
     for (int i = 0; i < n; ++i) {
         const double r = w[i] * (y[i] - (*calc)[i]);
