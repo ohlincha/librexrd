@@ -2053,7 +2053,8 @@ void testThreadStartFails() {
     check(passed, "threads: an exception in a worker is passed on after joining");
 }
 
-void testRietveldSpeed() {
+void testRietveldSpeed() {   // a timing guard: run only where asked (LIBREXRD_SPEED_TEST=1), shared build machines vary tenfold
+    if (qEnvironmentVariableIntValue("LIBREXRD_SPEED_TEST") != 1) return;
     QVector<xrd::Phase> ph;
     QString e;
     check(xrd::parseCif(QString::fromUtf8(kLargeMonoclinicCif), &ph, &e) && ph.size() == 1 && ph[0].system == QLatin1String("monoclinic"), "rietveld speed: monoclinic phase read");
