@@ -322,7 +322,8 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
                 if (const double c = chi2(two, q); c < c2) c2 = c, best = q;
             }
             bool repeats = false;   // a line of the split on a peak already found
-            for (const Peak *q : others) for (int j : {0, 2}) repeats |= std::abs(best[j] - q->tth) < 0.5 * std::max(f, q->fwhm);
+            for (const Peak &q : wide)   // every peak already found, also one whose own fit failed
+                if (&q != &p) for (int j : {0, 2}) repeats |= std::abs(best[j] - q.tth) < 0.5 * std::max(f, q.fwhm > 0 ? q.fwhm : f);
             if (!(c2 < 0.8 * c1 && c1 - c2 > 25) || std::abs(best[2] - best[0]) < 0.5 * f || repeats) { out << p; continue; }
             QVector<Peak> parts;   // both lines must stand on their own, or the peak stays as it was
             for (int j : {0, 2}) {

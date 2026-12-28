@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.2 (28 December 2026)
 
 - Rietveld: a fit that has stopped improving is now called settled. The test was an absolute drop of χ² by 0.05, which scans
   with thousands of points almost never met, so most real refinements said "did not settle" although the values no longer
@@ -31,6 +31,8 @@
 - A phase that is both built in and in your own folder (or given with `--cif`) is listed once, as your file (same crystal
   system and symmetry, cell within 1 %, the same atoms per cell and the same calculated lines; a structure with vacancies or
   moved atoms is kept beside the built-in one).
+- `--library` given twice loads the library once.
+- Known limits are listed in `docs/rietveld.md`.
 
 ## 0.3.1 (28 December 2026)
 

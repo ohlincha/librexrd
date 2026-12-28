@@ -148,6 +148,14 @@ its remaining error (rms 0.92 wt%) has another cause.
   its symmetry-equivalent set left out, and so a slightly low multiplicity.
 - Speed of the clear-line count: lines are compared within the widest line of all phases, so a mixture of one very broad phase
   and a phase with tens of thousands of lines is slow to count.
+- Texture and amounts: amounts are withheld beside a foil recognised by its line positions, or when a March–Dollase parameter
+  ends at its limit. A strongly textured phase whose parameter stays just inside the limit still gets an amount, although the
+  phase search would withhold it (share changed more than threefold by the correction); a foil with one family far too strong
+  is not passed on as a foil. Treat amounts with a texture warning as rough.
+- Foil by line positions: a four-line foil whose lines lie on three or more levels of strength (for example 1, 15, 100, 100)
+  is not recognised; it stays "possible".
+- A built-in phase and your own file of the same structure are listed once only when their calculated lines agree line by
+  line; two lines at the same d, or a weak line just above the cut in one and just below in the other, keep both listed.
 
 ## Structures
 

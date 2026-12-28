@@ -1111,6 +1111,13 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
                                              .arg(r.rwp, 0, 'f', 1).arg(rt.rwp, 0, 'f', 1)
                                              .arg(rt.converged ? QStringLiteral("its parameters depend on each other") : QStringLiteral("did not settle")),
                               QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("texture")});
+        bool limit = false;   // the retry found the texture beyond the model: the amounts without texture are not reliable either
+        for (const auto &w : rt.warnings) limit = limit || w.id == QLatin1String("texture-limit");
+        if (limit && r.phases.size() > 1) {
+            for (RietveldPhase &ph : r.phases) ph.wt = ph.sWt = ph.uWt = NAN;
+            r.warnings.push_back({QString(), QStringLiteral("No amounts: with preferred orientation the texture reaches the limit of the model, so the amounts without it are not reliable."),
+                                  QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("texture-limit")});
+        }
         return r;
     }
     rt.warnings.prepend({QString(), QStringLiteral("Refined with preferred orientation (March–Dollase), because without it the fit was poor (Rwp %1 % → %2 %). "
