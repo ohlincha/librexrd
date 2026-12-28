@@ -543,7 +543,6 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
                                   : QStringLiteral(", not settled (all %1 iterations used)").arg(o.maxIterations);
         if (fit.solveFailures) how += QStringLiteral(", %1 step(s) could not be solved").arg(fit.solveFailures);
         if (fit.singular) how += QStringLiteral(", parameters depend on each other");
-        if (qEnvironmentVariableIsSet("LIBREXRD_RIET_DEBUG")) how += QStringLiteral(" [predicted %1, s2 %2, solve failures %3]").arg(fit.predicted).arg(fit.chi2 / std::max<double>(1, double(y.size()) - fit.active.size())).arg(fit.solveFailures);
         res.steps << QStringLiteral("%1: Rwp %2 %, %3 iterations%4").arg(what).arg(100 * std::sqrt(fit.chi2 / swy), 0, 'f', 2).arg(fit.iterations).arg(how);
     };
     // a step that does not settle is said so in its line; the next one starts from where it ended. The result counts as

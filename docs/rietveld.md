@@ -18,6 +18,11 @@ y_calc(2θ) = background(2θ) + Σ_phases S_p Σ_hkl I_hkl · LP(θ) · T_hkl ·
 - I_hkl = m |F|² / V²: multiplicity, structure factor from the sites of the CIF (all operators, occupancies,
   isotropic B: exp(−B s²), s = sin θ/λ), Waasmaier–Kirfel f₀ plus the dispersion f′, f″ of the tube where tabulated.
 - LP = (1 + cos²2θ cos²2θ_M) / (sin²θ cos θ (1 + cos²2θ_M)); 2θ_M the monochromator angle when known (else 0).
+- Reflections: every h k l that can reach the range (profile tails and the allowed cell change included), grouped by symmetry
+  orbit (the phase's operators and Friedel mates; reflections that only happen to share d and |F|, such as 333 and 511 of an fcc
+  metal, stay apart, so texture treats each family right). m|F|² is calculated again from f(s), f′, f″ and exp(−B s²) whenever
+  the cell changes; the sums over the atoms are kept. After the refinement the list is checked against the refined cells and,
+  if a reflection is missing, made again and the last step repeated. Profile tails are taken smoothly to 0 at their reach.
 - Kα₁ and Kα₂ positions from the wavelengths, R = I(Kα₂)/I(Kα₁) from the file (0.5 by default).
 - Peak positions: 2θ from the cell, plus zero error Z and sample displacement D·cos θ (degrees, as in the cell refinement).
 - Φ: pseudo-Voigt of unit area, Thompson–Cox–Hastings widths: H_G² = U tan²θ + V tan θ + W, H_L = X tan θ + Y_p / cos θ
@@ -32,14 +37,25 @@ y_calc(2θ) = background(2θ) + Σ_phases S_p Σ_hkl I_hkl · LP(θ) · T_hkl ·
 
 Levenberg–Marquardt on χ² = Σ w (y − y_calc)², w = 1 / variance (1/y for counts). Scales and background terms have
 analytic derivatives; the others are by central differences. Every parameter has bounds (cell ±3 %, zero ±0.5°,
-widths ≥ 0, scale ≥ 0); a step that leaves them is cut back.
+widths ≥ 0, scale ≥ 0); a step that leaves them is cut back. A trial cell that is not a real one (metric not positive
+definite) is rejected; derivatives are one-sided at that edge.
+
+Converged: the undamped Gauss–Newton step from the end would lower χ² by less than 0.05 · χ²/(N − P), i.e. every parameter is
+within about 0.2 of its ESD of the minimum (parameters at a bound, pushed out, and parameters the scan says nothing about left
+out). A step that ends without it is said so in its line (all iterations used, or no step lowered χ², and steps whose equations
+could not be solved); the next step starts from there, and the result counts as settled only when the last step settled.
+
+Singular normal matrix (parameters depending on each other, e.g. the same structure under two names): found by a rank-revealing
+pass; no ESDs are given (n/a, null in the JSON), the amounts of the phases concerned are not given, and a warning names them.
+A parameter with no information at all (the cell of a phase whose scale went to 0) is left out of the covariance: its ESD is n/a,
+the others are not affected.
 
 Rwp = √(χ² / Σ w y²), Rexp = √((N − P) / Σ w y²), GOF = Rwp / Rexp.
 ESD = √(C_jj · χ²/(N − P)), C the inverse of the normal matrix at the end. Successive residuals are correlated in
 a powder pattern, so these ESDs are too small (Bérar & Lelann, J. Appl. Cryst. 24 (1991) 1–5): they are multiplied
 by √((1 + ρ)/(1 − ρ)), ρ the lag-one correlation of the weighted residuals (a Durbin–Watson style correction).
 
-## Order of refinement (each step only when the previous one converged)
+## Order of refinement
 
 1. scales and background (and the zero error when one phase is clear);
 2. + cells, zero error and sample displacement;
@@ -53,17 +69,24 @@ Hill & Howard (J. Appl. Cryst. 20 (1987) 467–474): with S_p scaling m|F|²/V²
 w_p = S_p (ZM)_p / V_p / Σ S_i (ZM)_i / V_i  ((ZM) the mass of the cell content), divided by the Brindley factor (below). The
 amounts are of the crystalline phases refined.
 
-Uncertainty: the statistical ESD (from the covariance of the scales and cell volumes, propagated, times the correction for
+Uncertainty: the statistical ESD (the whole amount calculation, Brindley factors included, differentiated against every free scale
+and cell value and propagated with the full covariance, times the correction for
 correlated residuals above) is far smaller than the real error on weighed mixtures. The ± shown is √(ESD² + 0.5²) wt%: 0.5 wt% for
 grain size, microabsorption, structure files and weighing, from the weighed round-robin mixtures. The statistical ESD alone is kept
 in the JSON and in brackets in the text. Not covered: a phase not refined, strong texture, amorphous material.
 
 ## When the result is not reliable (it says so, with what to do)
 
-- not converged, or a step stopped early: "the fit did not settle";
+Every warning has a stable id (JSON `id`) for programs: not-settled, singular, not-detected, uncertain-amount, few-own-lines,
+texture, no-adp, no-dispersion, correlated, at-limit, misfit, not-refined.
+
+- the last step did not converge: "the fit did not settle" (not-settled); parameters depend on each other (singular);
 - a structure without B or U values: "B = 0.5 Å² was assumed" (the amount may be off by a few % of its value);
 - a phase not ticked whose lines stand in the difference curve: "tick it in Phases found and refine again";
-- a phase whose scale goes to 0 or whose amount is below 2 σ: "not seen by the refinement; less than ...";
+- detection: an amount not above 3 statistical σ: "not detected; take it as less than ..." (not-detected, with `limitWt` =
+  amount + 2 × the ± shown); detected, but not above 2 × the ± shown: "seen, but its amount is uncertain" (uncertain-amount);
+- mol% in the window: from the formula, or the cell content of the structure when there is no formula; withheld for all phases
+  when a phase with an amount has neither;
 - a correlation above 0.9 between parameters of two phases (lines on top of each other): both amounts named;
 - a phase with fewer than three lines of its own (not under another phase's lines);
 - GOF above 2 with a stretch of the scan the fit misses: where (2θ) and what it may be (a phase not included,

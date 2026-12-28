@@ -62,9 +62,9 @@ stand in the difference curve is named: tick it and refine again. ± (1 σ) is t
 residuals) together with 0.5 wt% for grain size, microabsorption, structure files and weighing; a phase not refined, strong texture and
 amorphous material are not in it. Every phase needs a CIF with atoms; reference cards cannot be refined.
 
-On the weighed mixtures 1a–1h of the IUCr CPD round robin (24 amounts), with the built-in structures: rms error 0.54 wt% (largest
+On the weighed mixtures 1a–1h of the IUCr CPD round robin (24 amounts), with the built-in structures: rms error 0.53 wt% (largest
 1.28) for the refinement, 0.92 wt% (largest 1.99) for the peak-area amounts, against 1.09 wt% for the peak-area amounts of 0.2.3.
-With the structures supplied with the round robin the refinement gives 0.44 wt%. Details: `docs/rietveld.md`.
+With the structures supplied with the round robin the refinement gives 0.45 wt%. Details: `docs/rietveld.md`.
 
     librexrd-cli --rietveld [--library] [--cif FILE]... [--grain UM] [--json] SCAN
 
