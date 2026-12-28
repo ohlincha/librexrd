@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.3.0](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): Rietveld refinement with one button, better built-in structures, more accurate peak-area amounts. [All versions](CHANGELOG.md)
+**Latest release: [0.3.1](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): Rietveld refinement with one button (0.3.0); built-in β-Ni(OH)₂ replaced. [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 

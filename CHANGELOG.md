@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.1 (28 December 2026)
 
 - Built-in β-Ni(OH)₂ now from COD 9011314 (Ramesh et al. 2006); the former entry was a copy from a licensed database.
 
