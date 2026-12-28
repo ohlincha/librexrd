@@ -301,6 +301,12 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
                 if (k2) v += pt.ratio * h * pseudoVoigt(t, kAlpha2Position(at, pt.l1, pt.l2), fwhm, eta);
                 return v;
             };
+            // the peaks already found nearby are taken off first, in both models: neither line of a split may be one of them again
+            QVector<const Peak *> others;
+            for (const Peak &q : wide)
+                if (&q != &p && q.fitted && std::isfinite(q.eta) && std::abs(q.tth - x0) < half + 3 * q.fwhm) others << &q;
+            for (int i = 0; i < fx.size(); ++i)
+                for (const Peak *q : others) fy[i] -= line(fx[i], q->tth, q->height, q->fwhm, q->eta);
             auto one = [&](double t, const std::array<double, 6> &q) { return line(t, q[0], q[1], q[2], q[3]) + q[4] + q[5] * (t - x0); };
             auto two = [&](double t, const std::array<double, 6> &q) { return line(t, q[0], q[1], f, e) + line(t, q[2], q[3], f, e) + q[4] + q[5] * (t - x0); };
             auto chi2 = [&](auto model, const auto &q) { double c = 0; for (int i = 0; i < fx.size(); ++i) c += fwt[i] * sqr(fy[i] - model(fx[i], q)); return c; };
@@ -315,7 +321,9 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
                 if (!fitLm<6>(fx, fy, fwt, q, two, {x0 - p.fwhm, 0, x0 - p.fwhm, 0, -hmax, -hmax}, {x0 + p.fwhm, hmax, x0 + p.fwhm, hmax, hmax, hmax})) continue;
                 if (const double c = chi2(two, q); c < c2) c2 = c, best = q;
             }
-            if (!(c2 < 0.8 * c1 && c1 - c2 > 25) || std::abs(best[2] - best[0]) < 0.5 * f) { out << p; continue; }
+            bool repeats = false;   // a line of the split on a peak already found
+            for (const Peak *q : others) for (int j : {0, 2}) repeats |= std::abs(best[j] - q->tth) < 0.5 * std::max(f, q->fwhm);
+            if (!(c2 < 0.8 * c1 && c1 - c2 > 25) || std::abs(best[2] - best[0]) < 0.5 * f || repeats) { out << p; continue; }
             for (int j : {0, 2}) {
                 Peak s = p;
                 s.tth = best[j], s.height = best[j + 1], s.fwhm = f, s.eta = e, s.sigmaTth = NAN;

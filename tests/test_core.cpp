@@ -100,6 +100,29 @@ void testWeakAndBroad() {
     check(hump, "amorphous hump at 22° reported as broad");
 }
 
+void testSplitNotTwice() {   // a wide peak beside a narrow one already found: a split must not count the narrow one again
+    const double a = 5.431020;   // Si lines as the narrow neighbours
+    QVector<Refl> refl;
+    for (auto [h, k, l, I] : {std::tuple{1, 1, 1, 10000.0}, {2, 2, 0, 6000.0}, {3, 1, 1, 3500.0}, {4, 0, 0, 900.0}, {3, 3, 1, 1300.0}, {4, 2, 2, 1700.0}})
+        refl << Refl{a / std::sqrt(double(h * h + k * k + l * l)), I};
+    for (unsigned seed : {1u, 2u, 3u}) {
+        xrd::Scan s = synthetic(refl, 50, 0.6, seed);
+        std::mt19937 rng(seed + 100);
+        for (int i = 0; i < s.tth.size(); ++i) {   // a broad line at 40.00° (FWHM 0.30°) and a narrow one at 40.55°, Kα1 + Kα2
+            double y = 0;
+            for (auto [t1, h, w] : {std::tuple{40.0, 3000.0, 0.30}, {40.55, 2500.0, 0.12}})
+                y += h * xrd::pseudoVoigt(s.tth[i], t1, w, 0.5) + 0.5 * h * xrd::pseudoVoigt(s.tth[i], xrd::kAlpha2Position(t1, 1.540598, 1.544426), w, 0.5);
+            s.counts[i] += xrd::countsOf(y, rng);
+        }
+        const xrd::Pattern pt = xrd::analyse(s);
+        int atNarrow = 0, near = 0;
+        for (const auto &p : pt.peaks) atNarrow += std::abs(p.tth - 40.55) < 0.07, near += std::abs(p.tth - 40.2) < 0.45;
+        check(atNarrow == 1, "split peak: the narrow neighbour once", atNarrow, 1);
+        if (atNarrow != 1 || near < 2) for (const auto &p : pt.peaks) if (std::abs(p.tth - 40.1) < 1) std::printf("  peak %.3f fwhm %.3f snr %.0f\n", p.tth, p.fwhm, p.snr);
+        check(near >= 2 && near <= 3, "split peak: the wide line kept or split, beside its neighbour", near, 2);
+    }
+}
+
 void testScaledValues() {
     // the same scan with its values divided (a refinement's export, normalised data): the same peaks as from the counts
     const xrd::Scan raw = synthetic({{4.0, 60}, {3.4, 9000}, {3.0, 250}, {2.5, 5000}, {2.2, 160}, {1.9, 900}, {1.6, 120}}, 40, 0.5, 11);
@@ -1832,6 +1855,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testMinorRepairs", testMinorRepairs},
         {"testNotIdentified", testNotIdentified},
         {"testWeakAndBroad", testWeakAndBroad},
+        {"testSplitNotTwice", testSplitNotTwice},
         {"testScaledValues", testScaledValues},
         {"testFilesBesideScans", testFilesBesideScans},
         {"testSpaceGroupByName", testSpaceGroupByName},
