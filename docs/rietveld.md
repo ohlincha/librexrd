@@ -22,7 +22,8 @@ y_calc(2θ) = background(2θ) + Σ_phases S_p Σ_hkl I_hkl · LP(θ) · T_hkl ·
   orbit (the phase's operators and Friedel mates; reflections that only happen to share d and |F|, such as 333 and 511 of an fcc
   metal, stay apart, so texture treats each family right). m|F|² is calculated again from f(s), f′, f″ and exp(−B s²) whenever
   the cell changes; the sums over the atoms are kept. After the refinement the list is checked against the refined cells and,
-  if a reflection is missing, made again and the last step repeated. Profile tails are taken smoothly to 0 at their reach.
+  if a reflection is missing, made again and the last step repeated. Profile tails are taken smoothly to 0 at their reach, and the
+  cut profile is scaled back to unit area (a Lorentzian line keeps its whole intensity, as a Gaussian one does).
 - Kα₁ and Kα₂ positions from the wavelengths, R = I(Kα₂)/I(Kα₁) from the file (0.5 by default).
 - Peak positions: 2θ from the cell, plus zero error Z and sample displacement D·cos θ (degrees, as in the cell refinement).
 - Φ: pseudo-Voigt of unit area, Thompson–Cox–Hastings widths: H_G² = U tan²θ + V tan θ + W, H_L = X tan θ + Y_p / cos θ
@@ -40,15 +41,21 @@ analytic derivatives; the others are by central differences. Every parameter has
 widths ≥ 0, scale ≥ 0); a step that leaves them is cut back. A trial cell that is not a real one (metric not positive
 definite) is rejected; derivatives are one-sided at that edge.
 
-Converged: the undamped Gauss–Newton step from the end would lower χ² by less than 0.05 · χ²/(N − P), i.e. every parameter is
-within about 0.2 of its ESD of the minimum (parameters at a bound, pushed out, and parameters the scan says nothing about left
-out). A step that ends without it is said so in its line (all iterations used, or no step lowered χ², and steps whose equations
+Converged: the undamped Gauss–Newton step from the end would lower χ² by at most 0.05 (weights 1/σ², so χ² rises by 1 for a
+parameter one counting-statistics ESD off), i.e. every parameter is within about 0.2 of that ESD of the minimum (parameters at a
+bound, pushed out, and parameters the scan says nothing about left out). It is not scaled by the misfit (χ²/(N − P)): a poor
+fit does not stop sooner. An exact fit (χ² = 0) counts as converged; a step in which no parameter changes the pattern refines
+nothing and is said so, not called converged. A step that ends without it is said so in its line (all iterations used, or no step lowered χ², and steps whose equations
 could not be solved); the next step starts from there, and the result counts as settled only when the last step settled.
 
 Singular normal matrix (parameters depending on each other, e.g. the same structure under two names): found by a rank-revealing
-pass; no ESDs are given (n/a, null in the JSON), the amounts of the phases concerned are not given, and a warning names them.
+pass; no ESDs are given (n/a, null in the JSON), no amount is given with ±, the amounts of the phases concerned and of every
+phase whose amount depends on their scales or cells (through the sum, all of them in a mixture) are not given, and a warning
+names them (or says that the covariance could not be calculated when no dependence is found).
 A parameter with no information at all (the cell of a phase whose scale went to 0) is left out of the covariance: its ESD is n/a,
-the others are not affected.
+and so is every quantity that depends on it (a derivative of exactly 0 does not count). The amounts' ESDs are propagated by
+finite differences; a scale's step is taken relative to the scale that would give its phase the whole mixture, so a phase at
+scale 0 and the phases beside it get proper ESDs.
 
 Rwp = √(χ² / Σ w y²), Rexp = √((N − P) / Σ w y²), GOF = Rwp / Rexp.
 ESD = √(C_jj · χ²/(N − P)), C the inverse of the normal matrix at the end. Successive residuals are correlated in
@@ -125,6 +132,19 @@ grinding); `--grain UM` changes it, 0 switches it off. The factor of each phase 
 Weighed round-robin sample 1 (corundum, fluorite, zincite; Madsen et al. 2001), built-in structures, rms error of 24 amounts:
 Rietveld 0.71 wt% without, 0.54 wt% with the correction (5 µm). The peak-area method does not apply it: there it raised the error;
 its remaining error (rms 0.92 wt%) has another cause.
+
+## Known limits
+
+- Microabsorption in the amounts' ESDs: the absorption coefficient of each phase is taken at the starting cell, so how a
+  change of cell volume changes it is left out of the ESD. This matters only for phases of very different absorption whose
+  cells are poorly determined.
+- Reflections near the end of the list: reflections that start beyond the reach of the wavelength and come into range only
+  when the cell grows are added in the final pass, not during the first refinement; and a very broad Lorentzian line more than
+  6° beyond the range is left out although its tail reaches in.
+- Multiplicity at the edge of the list: a reflection whose 1/d lies within rounding of the limit of the list can have part of
+  its symmetry-equivalent set left out, and so a slightly low multiplicity.
+- Speed of the clear-line count: lines are compared within the widest line of all phases, so a mixture of one very broad phase
+  and a phase with tens of thousands of lines is slow to count.
 
 ## Structures
 
