@@ -561,6 +561,8 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                              + (std::isfinite(q.absentAt) ? QStringLiteral("; strongest line absent at %1°").arg(f(q.absentAt, 2)) : QString())
                              + (m.verdict == Match::Possible && std::isfinite(q.ifPresent) ? QStringLiteral("; if present, about %1 wt% (from its lines found; not confirmed)").arg(f(q.ifPresent, 1))
                                 : m.verdict == Match::Possible && q.clash ? QStringLiteral("; its lines found would give more than its missing lines allow: they do not fit together") : QString());
+                if (!r.amounts.shown() && !r.amounts.limitsBasis.isEmpty() && (std::isfinite(q.below) || std::isfinite(q.ifPresent) || q.clash))
+                    q.text += QStringLiteral(" (%1)").arg(r.amounts.limitsBasis);   // the assumption these numbers rest on
                 r.asked << q;
             }
         }

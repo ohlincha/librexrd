@@ -448,7 +448,9 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 const auto clear = unseen(v);
                 double gone = NAN, high = 0;
                 for (const Reflection &r : clear) if (r.intensity > high && r.intensity > 0.3 * top) high = r.intensity, gone = r.tth;
-                QMap<int, double> on;   // its calculated intensity on each group of peaks
+                QMap<int, double> on;   // its calculated intensity on each group of peaks (as it is, without texture)
+                for (const Reflection &r : v)
+                    if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) on[g] += r.intensity;
                 double x = hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 0;
                 // as it is, and with a moderate plate or needle along each direction (as beside phases found): the highest
                 for (int k = 0; k <= 2 * 6 && std::isfinite(x); ++k) {
@@ -460,7 +462,6 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     QMap<int, double> onK;
                     for (const Reflection &r : v)
                         if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) onK[g] += r.intensity * md(r);
-                    if (!k) on = onK;
                     // at the most it may have, it takes its share of the peaks where it has lines: the rest is the other phase's
                     double taken = 0;
                     if (std::isfinite(least)) for (auto g = onK.cbegin(); g != onK.cend(); ++g) taken += std::min(groups[g.key()].area, least * g.value());
@@ -475,7 +476,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     const double others = (total - mine) / whole;
                     if (S > 0 && others > 0) {   // more than the limit: the lines found and those missing contradict each other
                         const double y = 100 * S / (S + others);
-                        if (x < 50 && y > x) lim.clash = true;
+                        if (y > x) lim.clash = true;   // x is infinite when no missing line limits it
                         else lim.ifPresent = y;
                     }
                 }
@@ -955,7 +956,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     if (!(y <= x)) x = y, absent = gone;
                 }
                 out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), absent,
-                                      std::isfinite(maybe) && !(x < 50 && maybe > x) ? maybe : NAN, std::isfinite(maybe) && x < 50 && maybe > x});
+                                      std::isfinite(maybe) && !(maybe > x) ? maybe : NAN, std::isfinite(maybe) && maybe > x});
                 if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
                     const double y = out.limits.last().ifPresent;
                     check(QStringLiteral("%1 is possible: %2%3.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown"),

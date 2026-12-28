@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.3 (28 December 2026)
 
 - A possible phase whose lines found would give more than its missing lines allow no longer shows the limit as its amount
   "if present": the report says that the lines found and those missing do not fit together.

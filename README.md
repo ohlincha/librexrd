@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.3.2](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): Rietveld refinements settle, minor phases beside strong lines found, texture and foils handled (Rietveld 0.3.0). [All versions](CHANGELOG.md)
+**Latest release: [0.3.3](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): phases judged on their strongest lines, limits when nothing is found, "if present, about x wt%", faster Rietveld (Rietveld 0.3.0). [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 
