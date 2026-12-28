@@ -17,6 +17,7 @@
 #include "core/scan.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QSet>
 #include <QTemporaryDir>
@@ -1944,12 +1945,84 @@ void testMinorBesideStrong() {   // a few wt% of two phases beside a strong main
         }
 }
 
+// speed: one monoclinic phase of a large cell (C2/m, 44 atoms in the cell, a few hundred line groups) on a scan of about 2300
+// points, broad lines: the refinement must take seconds, not minutes (a Release build; finite differences run in threads)
+const char *kLargeMonoclinicCif = R"(data_mono
+_chemical_formula_sum 'Ca4 Ti2 Si2 O14'
+_cell_length_a 10.20
+_cell_length_b 3.60
+_cell_length_c 15.30
+_cell_angle_alpha 90
+_cell_angle_beta 108.0
+_cell_angle_gamma 90
+_symmetry_space_group_name_H-M 'C 1 2/m 1'
+loop_
+_symmetry_equiv_pos_as_xyz
+x,y,z
+-x,y,-z
+-x,-y,-z
+x,-y,z
+x+1/2,y+1/2,z
+-x+1/2,y+1/2,-z
+-x+1/2,-y+1/2,-z
+x+1/2,-y+1/2,z
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_U_iso_or_equiv
+Ca1 Ca 0.112 0 0.083 0.010
+Ca2 Ca 0.367 0 0.271 0.010
+Ti1 Ti 0.641 0 0.152 0.008
+Si1 Si 0.853 0 0.398 0.008
+O1 O 0.031 0 0.217 0.012
+O2 O 0.274 0 0.119 0.012
+O3 O 0.508 0 0.336 0.012
+O4 O 0.719 0 0.042 0.012
+O5 O 0.936 0 0.288 0.012
+O6 O 0.187 0 0.452 0.012
+O7 O 0.442 0 0.019 0.012
+)";
+void testRietveldSpeed() {
+    QVector<xrd::Phase> ph;
+    QString e;
+    check(xrd::parseCif(QString::fromUtf8(kLargeMonoclinicCif), &ph, &e) && ph.size() == 1 && ph[0].system == QLatin1String("monoclinic"), "rietveld speed: monoclinic phase read");
+    if (ph.size() != 1) return;
+    xrd::Phase truth = ph[0];
+    truth.a *= 1.006, truth.c *= 0.995, truth.beta += 0.3;
+    QVector<double> tth;
+    for (double t = 5; t <= 80.0001; t += 0.0326) tth << t;
+    xrd::RietveldProfile prof;
+    prof.zero = 0.02, prof.U = 0.01, prof.W = 0.01, prof.X = 0.05, prof.Y = {0.4}, prof.march = {0.7};   // textured: the refinement is done again with texture
+    const QVector<double> y = xrd::rietveldPattern({truth}, {1}, prof, tth, 1.540598, 1.544426, 0.5);
+    const double top = *std::max_element(y.begin(), y.end());
+    std::mt19937 rng(3);
+    xrd::Scan s;
+    s.name = QStringLiteral("mono"), s.lambda1 = 1.540598, s.lambda2 = 1.544426, s.ratio = 0.5;
+    for (int i = 0; i < tth.size(); ++i) s.tth << tth[i], s.counts << xrd::countsOf(30000 * y[i] / top + 300, rng);
+    QElapsedTimer t;
+    t.start();
+    const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(s), {ph[0]});
+    const double sec = t.elapsed() / 1000.0;
+#ifdef NDEBUG
+    const double limit = 15;
+#else
+    const double limit = 120;   // a Debug build
+#endif
+    check(r.ok && r.phases.size() == 1, "rietveld speed: refined");
+    if (qEnvironmentVariableIsSet("LIBREXRD_RIET_VERBOSE")) std::printf("%s", qPrintable(xrd::rietveldText(r)));
+    check(sec < limit, "rietveld speed: a large monoclinic cell refines in seconds (s)", sec, limit);
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     xrd::setGrainSize(0);   // calculated patterns have no microabsorption
     QStandardPaths::setTestModeEnabled(true);   // not the library of whoever runs this
     const std::pair<const char *, void (*)()> parts[] = {
         {"testRietveld", testRietveld},
+        {"testRietveldSpeed", testRietveldSpeed},
         {"testRepeatedPhase", testRepeatedPhase},
         {"testRietveldWithheld", testRietveldWithheld},
         {"testRietveldCellFromFile", testRietveldCellFromFile},
