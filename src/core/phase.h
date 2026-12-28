@@ -102,7 +102,7 @@ struct Match {
     bool ruledOut = false;      // a solid solution or its end member, when the other is the answer: not judged again
     double x = NAN;             // solid solution: the share of the second end member, from the cell volume (volume linear in x)
     QString textured;           // cubic: the one line family (h00, hh0 or hhh) scaled apart, e.g. "220 4.8× stronger"
-    int texFamily = 0;          // that family (1 h00, 2 hh0, 3 hhh), 0 when none was needed
+    int texFamily = 0;          // that family (1 h00, 2 hh0, 3 hhh; 4: several, identified by positions alone), 0 when none was needed
     double texScale = 1;        // its observed/calculated intensity relative to the other lines
     double texBase = NAN;       // observed area / calculated intensity on the other lines (texture only)
     QSet<int> texPeaks;         // the measured peaks of that family

@@ -803,6 +803,14 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                 m.consistent = plainConsistent;
                 m.texFamily = 0, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear(), m.textured.clear();
             }
+            // a rolled foil shows two or more families many times too strong (Al: 220 and 311 a hundred times 111 and 200), which no
+            // single family's scale describes. Its lines are then identified by their positions alone: four or more, every line in
+            // range but one weak one found, by chance less than once in 10⁴. The intensities are not those of a powder.
+            if (!m.texFamily && !presentWith && m.found >= 4 && m.found >= m.lines - 1 && m.chance < 1e-4 && m.score >= 0.8) {
+                m.texFamily = 4, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear();
+                m.consistent = m.peaksHit;
+                m.textured = QStringLiteral("line intensities far from a powder's");
+            }
         }
     }
     const bool fits = m.peaksHit > 0 && m.consistent >= 0.6 * m.peaksHit;
@@ -812,7 +820,9 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit))) {
         m.verdict = Match::Present;
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
-        if (!m.textured.isEmpty())
+        if (m.texFamily == 4)
+            m.why += QStringLiteral("; identified by the positions of its lines: their intensities are far from a powder's, as in a rolled foil or sheet");
+        else if (!m.textured.isEmpty())
             m.why += QStringLiteral("; textured: %1 than in a powder, consistent with preferred orientation as in a rolled foil or sheet").arg(m.textured);
     } else if (m.found >= 3 && m.peaksHit >= 3 && !fits && m.chance < 0.05 && m.score < 0.7) {
         m.verdict = Match::Absent;
@@ -2027,6 +2037,7 @@ QVector<int> explainedBy(const Pattern &pt, const Match &m, const QSet<int> &sha
         (basal.value(it.key()) ? r1 : r0) << v;
     }
     QVector<int> out;
+    if (m.texFamily == 4) return calc.keys().toVector();   // identified by positions: its intensities predict nothing
     if (all.isEmpty()) return out;
     double s0 = m.texFamily && m.texBase > 0 ? m.texBase : median(r0.isEmpty() && r1.isEmpty() ? all : r0.isEmpty() ? r1 : r0);
     const double s1 = r1.isEmpty() ? s0 : median(r1);

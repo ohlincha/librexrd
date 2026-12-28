@@ -679,6 +679,11 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
     };
 
     // what speaks against a number
+    for (int i : found)   // a foil or sheet, recognised by its line positions only: its line intensities give no amount
+        if (ms[i].texFamily == 4)
+            stop(QStringLiteral("%1: its line intensities are far from a powder's (a rolled foil or sheet); recognised by the positions of its lines. "
+                                "No amount can be had from them, nor for the other phases beside it.").arg(ms[i].cell.name),
+                 QStringLiteral("Measure the material without its foil, or as a powder."), QStringLiteral("foil or sheet"), ms[i].cell.name);
     const double elsewhere = out.unexplained - out.tooStrong;
     const auto pc = [](double v) { return QString::number(100 * v, 'f', 0); };
     const QString there = QStringLiteral("%1 % of the peak intensity lies where the phases found have no line.").arg(pc(elsewhere));
