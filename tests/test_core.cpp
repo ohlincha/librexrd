@@ -559,6 +559,31 @@ void testCubicFoilTexture() {   // rolled Cu foil: 220 far too strong; one cubic
     check(!m.isEmpty() && m[0].textured.startsWith(QLatin1String("220")), "textured Cu foil: 220 named as the textured family");
 }
 
+void testAlFoilFourLines() {   // a rolled Al foil with only 111, 200, 220 and 311 in range: 220 and 311 a hundred times too strong
+    const double a = 4.0495;
+    QVector<xrd::Phase> al;
+    for (const auto &p : xrd::builtInPhases()) if (p.formula == QLatin1String("Al") && !p.atoms.isEmpty()) al << p;
+    if (al.isEmpty()) { check(false, "Al foil: Al in the library"); return; }
+    const QVector<double> calc = [&] {   // the calculated intensities of the four lines
+        QVector<double> v(4, 0);
+        const QVector<int> q{3, 4, 8, 11};
+        for (const auto &r : xrd::powderPattern(al[0], 1.540598, 80))
+            for (int k = 0; k < 4; ++k) if (r.h * r.h + r.k * r.k + r.l * r.l == q[k]) v[k] = r.intensity;
+        return v;
+    }();
+    auto scan = [&](const QVector<double> &ratio) {
+        const QVector<int> q{3, 4, 8, 11};
+        QVector<Refl> refl;
+        for (int k = 0; k < 4; ++k) refl << Refl{a / std::sqrt(double(q[k])), 10 * calc[k] * ratio[k]};
+        return xrd::analyse(synthetic(refl, 60, 0.5, 4, 200, 0, 0.02, 80));
+    };
+    const auto m = xrd::matchPhases(scan({1, 1, 100, 100}), al);
+    check(!m.isEmpty() && m[0].verdict == xrd::Match::Present && m[0].texFamily == 4, "Al foil, four lines (two of them 100x): Present by positions",
+          m.value(0).verdict, xrd::Match::Present);
+    const auto one = xrd::matchPhases(scan({1, 1, 1, 100}), al);
+    check(!one.isEmpty() && one[0].texFamily != 4, "four lines, a single one 100x: not a foil by positions");
+}
+
 void testCubicTextureNegatives() {   // review: no rescue from one wild line, nor from a family whose orders disagree
     const double a = 3.6149;
     auto cuPhase = [] {
@@ -1874,6 +1899,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testInflateShortTail", testInflateShortTail},
         {"testCubicFoilTexture", testCubicFoilTexture},
         {"testCubicTextureNegatives", testCubicTextureNegatives},
+        {"testAlFoilFourLines", testAlFoilFourLines},
         {"testCod", testCod},
         {"testHall", testHall},
     };
