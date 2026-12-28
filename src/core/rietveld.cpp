@@ -328,7 +328,9 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
         const int dof = std::max(1, int(y.size()) - k);
         const double t = std::max({kSettle, 0.1 * f.chi2 / dof, 1e-9 * f.chi2});
         const size_t h = f.history.size();
-        const bool crawl = (h >= 3 && f.history[h - 3] - f.chi2 < t) || (f.exhausted && f.predicted <= 10 * t);
+        // stalled steps alone are no convergence: the undamped step must also promise little (heavy damping of correlated
+        // parameters can stall a fit far from its minimum; that is reported as not settled)
+        const bool crawl = ((h >= 3 && f.history[h - 3] - f.chi2 < t) || f.exhausted) && f.predicted <= 10 * t;
         return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && (f.predicted <= std::max(kSettle, 1e-9 * f.chi2) || (h >= 3 && (f.predicted <= t || crawl))));
     };
     static const bool trace = qEnvironmentVariableIsSet("LIBREXRD_RIETVELD_TRACE");

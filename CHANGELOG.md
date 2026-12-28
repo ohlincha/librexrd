@@ -5,7 +5,8 @@
 - Rietveld: a fit that has stopped improving is now called settled. The test was an absolute drop of χ² by 0.05, which scans
   with thousands of points almost never met, so most real refinements said "did not settle" although the values no longer
   changed. It is now relative to the misfit per point (χ²/(N − P)), with the old value as a floor, and a fit whose χ² no longer
-  falls over three iterations counts as settled. The refined values are the same.
+  falls over three iterations counts as settled when the undamped step also promises little (within ten times that). The
+  refined values are the same.
 - Rietveld: a cell may move 1.5 % from its structure file (was 3 %; angles 1.5°); `--cell-range PCT` allows up to 3 %. A main
   phase (a quarter or more of the weight) held at that limit is allowed 3 % by itself. A cell held at its limit is warned of
   (`cell-limit`): cells of minor phases no longer drift into impossible values on the lines of other phases.
