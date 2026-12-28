@@ -63,7 +63,7 @@ struct Rietveld {
     int points = 0, parameters = 0;
     QVector<RietveldParam> params; // every parameter at the end
     QStringList steps;             // one line per step: what was refined, Rwp, converged or not
-    // id (stable, for programs): not-settled, singular, not-detected (amount not above 2 statistical σ; limit: the upper limit,
+    // id (stable, for programs): not-settled, singular, not-detected (amount not above 3 statistical σ; limit: the upper limit,
     // wt%), uncertain-amount (seen, but not above 2 × the ± shown), few-own-lines, texture, no-adp, no-dispersion, correlated,
     // at-limit, misfit, not-refined (rietveldMissing)
     struct Warning { QString phase, what, todo, id; double limit = NAN; };

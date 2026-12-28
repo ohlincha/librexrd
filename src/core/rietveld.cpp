@@ -283,6 +283,8 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
             const Par &p = m.par[f.active[a]];
             const double val = v[f.active[a]], tol = 1e-9 * std::max(1.0, std::abs(val));
             if ((val - p.lo < tol && g[a] < 0) || (p.hi - val < tol && g[a] > 0)) continue;   // at a bound, pushed out
+            const double size = std::abs(val) + p.typ;
+            if (!(A[a][a] * size * size > 1e-12)) continue;   // the scan says nothing about it (a phase at scale 0)
             free.push_back(a);
         }
         Mat Af(free.size(), Vec(free.size()));
@@ -322,17 +324,25 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
     settled();
     // covariance (unscaled) from the normal matrix at the end, normalised for conditioning; a rank-revealing pass names the
     // parameters that depend on each other when it is singular
-    Mat An(k, Vec(k, 0)), inv;
-    for (int a = 0; a < k; ++a) for (int b = 0; b < k; ++b) An[a][b] = A[a][b] / std::sqrt(std::max(A[a][a] * A[b][b], 1e-300));
+    // A parameter the scan says nothing about (no curvature: the cell or width of a phase whose scale is 0) is left out: its
+    // ESD is NaN, the others' are not affected
+    std::vector<int> inf;   // informative: determined to better than 10⁶ × its size (unscaled conditional σ)
+    for (int a = 0; a < k; ++a) {
+        const double size = std::abs(v[f.active[a]]) + m.par[f.active[a]].typ;
+        if (A[a][a] * size * size > 1e-12) inf.push_back(a);
+    }
+    const int ki = int(inf.size());
+    Mat An(ki, Vec(ki, 0)), inv;
+    for (int a = 0; a < ki; ++a) for (int b = 0; b < ki; ++b) An[a][b] = A[inf[a]][inf[b]] / std::sqrt(A[inf[a]][inf[a]] * A[inf[b]][inf[b]]);
     std::vector<std::vector<int>> with;
     const std::vector<int> dep = dependentColumns(An, &with);
     if (!dep.empty() || !invert(An, &inv)) {
         f.singular = true;
-        for (const auto &w2 : with) for (int a : w2) if (std::find(f.dependent.begin(), f.dependent.end(), f.active[a]) == f.dependent.end()) f.dependent.push_back(f.active[a]);
+        for (const auto &w2 : with) for (int a : w2) if (std::find(f.dependent.begin(), f.dependent.end(), f.active[inf[a]]) == f.dependent.end()) f.dependent.push_back(f.active[inf[a]]);
         return f;
     }
-    f.cov.assign(k, Vec(k, 0));
-    for (int a = 0; a < k; ++a) for (int b = 0; b < k; ++b) f.cov[a][b] = inv[a][b] / std::sqrt(std::max(A[a][a] * A[b][b], 1e-300));
+    f.cov.assign(k, Vec(k, NAN));
+    for (int a = 0; a < ki; ++a) for (int b = 0; b < ki; ++b) f.cov[inf[a]][inf[b]] = inv[a][b] / std::sqrt(A[inf[a]][inf[a]] * A[inf[b]][inf[b]]);
     return f;
 }
 
@@ -603,8 +613,15 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     const double s2 = fit.chi2 / std::max(1, N - P) * res.esdFactor * res.esdFactor;
     std::vector<int> pos(m.par.size(), -1);
     for (int a = 0; a < P; ++a) pos[fit.active[a]] = a;
-    auto esd = [&](int i) { return i >= 0 && pos[i] >= 0 && !fit.cov.empty() ? std::sqrt(std::max(0.0, fit.cov[pos[i]][pos[i]] * s2)) : NAN; };
-    auto cov = [&](int i, int j) { return i < 0 || j < 0 || pos[i] < 0 || pos[j] < 0 ? 0.0 : !fit.cov.empty() ? fit.cov[pos[i]][pos[j]] * s2 : NAN; };
+    auto esd = [&](int i) { return i >= 0 && pos[i] >= 0 && !fit.cov.empty() && std::isfinite(fit.cov[pos[i]][pos[i]]) ? std::sqrt(std::max(0.0, fit.cov[pos[i]][pos[i]] * s2)) : NAN; };
+    // covariance for propagation: fixed parameters 0; a parameter the scan says nothing about counts as fixed (its own ESD is
+    // NaN); singular fit: NaN, nothing can be propagated
+    auto cov = [&](int i, int j) {
+        if (i < 0 || j < 0 || pos[i] < 0 || pos[j] < 0) return 0.0;
+        if (fit.cov.empty()) return double(NAN);
+        const double c = fit.cov[pos[i]][pos[j]];
+        return std::isfinite(c) ? c * s2 : 0.0;
+    };
     for (int i = 0; i < int(m.par.size()); ++i) {
         const Par &p = m.par[i];
         const bool atB = p.on && (std::abs(v[i] - p.lo) < 1e-9 * std::max(1.0, std::abs(p.lo)) || std::abs(v[i] - p.hi) < 1e-9 * std::max(1.0, std::abs(p.hi)));
@@ -687,7 +704,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             r.wt = wt0[p], r.tau = tau.value(int(p), 1);
             double var = 0;
             for (size_t a = 0; a < js.size(); ++a)
-                for (size_t b = 0; b < js.size(); ++b) var += J[a][p] * J[b][p] * cov(js[a], js[b]);
+                for (size_t b = 0; b < js.size(); ++b) if (J[a][p] != 0 && J[b][p] != 0) var += J[a][p] * J[b][p] * cov(js[a], js[b]);
             r.sWt = std::isfinite(var) ? std::sqrt(std::max(0.0, var)) : NAN;
             r.uWt = m.ph.size() > 1 ? std::hypot(r.sWt, kAmountFloor) : r.sWt;   // NaN stays NaN: no ± claimed
             if (res.dependent.contains(r.name)) r.wt = NAN;   // the split between phases the fit cannot tell apart is arbitrary
@@ -737,11 +754,11 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     // warnings
     for (int i = 0; i < res.phases.size(); ++i) {
         const RietveldPhase &r = res.phases[i];
-        // detection: the amount against its statistical σ (is the phase there at all?); the amount: against the ± shown
+        // detection: the amount against 3 statistical σ (is the phase there at all?); the amount: against 2 × the ± shown
         if (res.phases.size() > 1 && std::isfinite(r.wt) && std::isfinite(r.sWt)) {
             const double limit = std::max(r.wt, 0.0) + 2 * r.uWt;
-            if (!(r.wt > 2 * r.sWt))
-                res.warnings.push_back({r.name, QStringLiteral("%1 is not detected by the refinement: %2 wt%, within 2 statistical σ (%3) of none.").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.sWt, 0, 'f', 2),
+            if (!(r.wt > 3 * r.sWt))
+                res.warnings.push_back({r.name, QStringLiteral("%1 is not detected by the refinement: %2 wt%, within 3 statistical σ (%3) of none.").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.sWt, 0, 'f', 2),
                                         QStringLiteral("Take it as less than %1 wt%, or refine without it.").arg(limit, 0, 'f', 1), QStringLiteral("not-detected"), limit});
             else if (!(r.wt > 2 * r.uWt))
                 res.warnings.push_back({r.name, QStringLiteral("%1 is seen, but its amount is uncertain (%2 ± %3 wt%).").arg(r.name).arg(r.wt, 0, 'f', 2).arg(r.uWt, 0, 'f', 2),

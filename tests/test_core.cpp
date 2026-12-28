@@ -1064,7 +1064,10 @@ void testAmounts() {
     check(ex.amounts.shown() && ex.amounts.phases.size() == 3, "example: three phases with amounts", ex.amounts.phases.size(), 3);
     for (const PhaseAmount &a : ex.amounts.phases) {
         const double w = a.name.startsWith(QString::fromUtf8("α-Al₂O₃")) ? 80 : a.name.startsWith(QString::fromUtf8("SiO₂")) ? 14 : 6;
-        // 1.5 σ: with the quartz of COD 9012600 (thermal parameters, accurate positions) the peak-area amount is 11.7 ± 2.3 against 14
+        // 1.5 σ, not 1: with the quartz of COD 9012600 (thermal parameters, accurate positions) the peak-area amount is 11.7 ± 2.3
+        // against 14. Not a fault found: the quartz lines used scatter by 22 % in their amount (overlap with corundum lines and
+        // weak lines near the detection limit), and the ± already contains that scatter; the Rietveld refinement of the same scan
+        // gives 14.3. One result 1.0 σ off is expected now and then; the bias is bounded by the < 6 wt% ± check below.
         check(std::abs(a.wt - w) <= 1.5 * a.sWt && a.sWt < 6, "example: wt% within its uncertainty", a.wt, w);
         QString why;
         check(ex.amounts.cell(a.match, &why) == Amounts::number(a.wt, a.sWt) && !why.isEmpty(), "example: the cell of the table");
@@ -1086,6 +1089,11 @@ void testAmounts() {
     check(few.amounts.verdict == Amounts::Report && f1.lines == 1, "one usable line: the amounts are still given", f1.lines, 1);
     check(std::abs(f1.wt - rw) < 2 * f1.sWt && f1.sWt >= 0.39 * f1.wt, "one usable line: ± at least 40 % of the amount", f1.sWt, 0.4 * f1.wt);
     check(few.amounts.cell(f1.match, &why).endsWith("(1 line)") && few.amounts.statement().contains("at least 40 %"), "one usable line: marked and explained");
+    {   // the earlier case, rutile at 2 wt%: amounts given, within 2 σ
+        const Result two = analyseScan(mix({{qz, 98}, {ru, 2}}), {qz, ru});
+        const PhaseAmount f2 = of(two, ru);
+        check(two.amounts.verdict == Amounts::Report && f2.lines >= 1 && std::abs(f2.wt - 2) < 2 * f2.sWt, "rutile 2 wt% beside quartz: amount within 2 sigma", f2.wt, 2);
+    }
     const Result more = analyseScan(mix({{ce, 93}, {an, 7}}), {ce, an});
     check(of(more, an).lines == 1 && more.amounts.verdict == Amounts::Check && more.amounts.reasons.value(0).what.contains("could be up to"), "one usable line, perhaps above 10 wt%: check first", of(more, an).wt, 7);
     // look-alikes: also for a single phase, and with the same elements in other proportions
@@ -1596,9 +1604,41 @@ void testRietveld() {
     }
     {   // a phase absent from the scan is said to be unseen
         const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan({{cor}, {1}, prof})), {cor, flu});
-        bool said = false;
-        for (const auto &w : r.warnings) said |= w.phase == flu.name;
-        check(r.ok && said, "rietveld: an absent phase is named");
+        const xrd::Rietveld::Warning *said = nullptr;
+        for (const auto &w : r.warnings) if (w.id == QLatin1String("not-detected") && w.phase == flu.name) said = &w;
+        double wt = NAN;
+        for (const auto &p : r.phases) if (p.name == flu.name) wt = p.wt;
+        check(r.ok && said, "rietveld: an absent phase is named (not-detected)");
+        if (!said && qEnvironmentVariableIsSet("LIBREXRD_RIET_DEBUG")) std::printf("%s", qPrintable(xrd::rietveldText(r)));
+        check(std::abs(wt) < 0.5, "rietveld: absent phase near 0 wt%", wt, 0);
+        check(said && std::isfinite(said->limit) && said->limit > 0 && said->limit < 3, "rietveld: absent phase, a finite upper limit", said ? said->limit : NAN, 3);
+    }
+    {   // the same structure twice under two names: their amounts are not determined; no ± is claimed
+        xrd::Phase twin = cor;
+        twin.name = cor.name + QStringLiteral(" (copy)");
+        const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan({{cor, flu}, {70, 30}, prof})), {cor, twin, flu});
+        bool named = false;
+        for (const auto &w : r.warnings) named |= w.id == QLatin1String("singular") && w.what.contains(cor.name) && w.what.contains(twin.name);
+        check(r.ok && r.singular && named, "rietveld singular: dependent phases named");
+        for (const auto &p : r.phases) check(!std::isfinite(p.sWt) && !std::isfinite(p.uWt), "rietveld singular: no ESDs", p.sWt, NAN);
+        for (const auto &p : r.phases) if (p.name != flu.name) check(!std::isfinite(p.wt), "rietveld singular: split not given", p.wt, NAN);
+        for (const auto &w : r.warnings) check(w.id != QLatin1String("not-detected") && w.id != QLatin1String("uncertain-amount"), "rietveld singular: no detection claims");
+    }
+    {   // reflections by symmetry orbit: in fcc Ni, 333 and 511 share d and |F| but are not equivalent (texture tells them apart)
+        const xrd::Phase ni = rietPhase("Nickel_4320486.cif");
+        const xrd::StructureTerms t = xrd::structureTerms(ni, 0.709319, 0.1, 1.6);   // Mo Kα: 333 lies beyond the reach of Cu
+        int n27 = 0, m27 = 0;
+        for (const auto &g : t.groups) if (g.h * g.h + g.k * g.k + g.l * g.l == 27) ++n27, m27 += g.mult;
+        check(!ni.atoms.isEmpty() && n27 == 2 && m27 == 32, "rietveld: 333 and 511 apart (orbits)", n27, 2);
+        // |F|² follows s: Si 111 at the cell matches structureLines, and falls at a larger s (f and Debye-Waller)
+        bool d = false;
+        const auto lines = xrd::structureLines(si, 1.540598, 40, 20, &d);
+        const xrd::StructureTerms ts = xrd::structureTerms(si, 1.540598, 0.2, 0.7);
+        if (!lines.isEmpty() && !ts.groups.isEmpty()) {
+            const double s0 = 1 / (2 * lines[0].d);
+            check(std::abs(ts.f2(0, s0) - lines[0].intensity) < 1e-6 * lines[0].intensity && ts.groups[0].mult == 8, "rietveld: orbit |F|^2 = structureLines", ts.f2(0, s0), lines[0].intensity);
+            check(ts.f2(0, 1.03 * s0) < ts.f2(0, s0), "rietveld: |F|^2 recalculated at a new s", ts.f2(0, 1.03 * s0), ts.f2(0, s0));
+        }
     }
 }
 
