@@ -193,12 +193,15 @@ struct Model {
     }
 };
 
-// converged: the Gauss-Newton step from the end would lower χ² by less than kSettle × χ²/(N − P), i.e. every parameter is
-// within about 0.2 of its ESD of the minimum (√0.05; parameters at a bound, pushed outwards, left out)
+// converged: the Gauss-Newton step from the end would lower χ² by at most kSettle (the weights are 1/σ², so χ² rises by 1
+// for a parameter 1 counting-statistics ESD off), i.e. every parameter is within about 0.2 of its ESD of the minimum (√0.05;
+// parameters at a bound, pushed outwards, left out). Not scaled by χ²/(N − P): a bad fit must not stop sooner. A floor of
+// 1e-9 χ² allows for rounding in the finite-difference derivatives.
 constexpr double kSettle = 0.05;
 struct Fit {
     bool converged = false, singular = false;
     bool exhausted = false;         // the last iteration found no step that lowers χ² (14 tries)
+    bool nothing = false;           // no parameter changes the calculated pattern: nothing was refined (not "converged")
     int solveFailures = 0;          // damped normal equations that could not be solved
     double chi2 = NAN, predicted = NAN;   // predicted: the χ² drop of the full step from the end
     int iterations = 0;
@@ -279,20 +282,23 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
     // the convergence test: the undamped (Gauss-Newton) step from v, over the parameters free to move
     auto settled = [&] {
         std::vector<int> free;
+        int informative = 0;
         for (int a = 0; a < k; ++a) {
             const Par &p = m.par[f.active[a]];
             const double val = v[f.active[a]], tol = 1e-9 * std::max(1.0, std::abs(val));
-            if ((val - p.lo < tol && g[a] < 0) || (p.hi - val < tol && g[a] > 0)) continue;   // at a bound, pushed out
             const double size = std::abs(val) + p.typ;
             if (!(A[a][a] * size * size > 1e-12)) continue;   // the scan says nothing about it (a phase at scale 0)
+            ++informative;
+            if ((val - p.lo < tol && g[a] < 0) || (p.hi - val < tol && g[a] > 0)) continue;   // at a bound, pushed out
             free.push_back(a);
         }
+        f.nothing = informative == 0;
+        if (f.nothing) { f.predicted = NAN; return f.converged = false; }
         Mat Af(free.size(), Vec(free.size()));
         Vec gf(free.size()), d;
         for (size_t a = 0; a < free.size(); ++a) { gf[a] = g[free[a]]; for (size_t b = 0; b < free.size(); ++b) Af[a][b] = A[free[a]][free[b]] + (a == b ? 1e-12 * A[free[a]][free[a]] : 0); }
         f.predicted = free.empty() ? 0 : solveLinear(Af, gf, &d) ? std::inner_product(gf.begin(), gf.end(), d.begin(), 0.0) : NAN;
-        const double s2 = f.chi2 / std::max<double>(1, double(y.size()) - k);
-        return f.converged = std::isfinite(f.predicted) && f.predicted < kSettle * s2;
+        return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && f.predicted <= std::max(kSettle, 1e-9 * f.chi2));
     };
     for (f.iterations = 0; f.iterations < maxIt; ++f.iterations) {
         normal(m, v, y, w, f.active, &A, &g, &calc);
@@ -539,7 +545,8 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     auto runStep = [&](const QString &what) {
         fit = marquardt(m, v, y, w, o.maxIterations);
         QString how;
-        if (!fit.converged) how = fit.exhausted ? QStringLiteral(", not settled (no step lowered the misfit, but the fit is not at its minimum)")
+        if (fit.nothing) how = QStringLiteral(", nothing refined (no parameter changes the calculated pattern)");
+        else if (!fit.converged) how = fit.exhausted ? QStringLiteral(", not settled (no step lowered the misfit, but the fit is not at its minimum)")
                                   : QStringLiteral(", not settled (all %1 iterations used)").arg(o.maxIterations);
         if (fit.solveFailures) how += QStringLiteral(", %1 step(s) could not be solved").arg(fit.solveFailures);
         if (fit.singular) how += QStringLiteral(", parameters depend on each other");
