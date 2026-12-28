@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- A phase with many weak calculated lines whose strongest lines are all found, every strong line among them, stayed
+  "possible" (for example 6 of 47 lines on a broad hump), because the weak lines it cannot show counted against it. It is
+  now also judged on its strongest lines alone, down to the weakest line it needs, and the report says so.
+
 ## 0.3.2 (28 December 2026)
 
 - Rietveld: a fit that has stopped improving is now called settled. The test was an absolute drop of χ² by 0.05, which scans

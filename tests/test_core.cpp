@@ -934,6 +934,47 @@ void testMinorRepairs() {   // calculated cards beside hematite: position (°), 
     }
 }
 
+// a card with six strong lines and many weak ones: the strong lines on a broad hump, the weak ones lost in its noise
+static xrd::Phase strongFewCard(QVector<Refl> *scanLines, double scale) {
+    auto dOf = [](double tth) { return 1.540598 / 2 / std::sin(tth / 2 * kDeg); };
+    xrd::Phase p;
+    p.name = p.source = "Card", p.a = 10.1, p.b = 3.6, p.c = 15.4, p.beta = 109, p.system = "monoclinic";
+    const double strong[][2] = {{15.4, 100}, {25.1, 80}, {28.9, 65}, {32.3, 55}, {41.5, 45}, {48.2, 40}};
+    for (const auto &l : strong) {
+        xrd::Reflection q;
+        q.d = dOf(l[0]), q.intensity = l[1], q.h = 1 + int(p.sticks.size()), q.k = q.l = 1;
+        p.sticks << q;
+        if (scanLines) *scanLines << Refl{q.d, scale * l[1]};
+    }
+    for (int i = 0; i < 41; ++i) {   // weak lines, 3 to 7 % of the strongest, between the strong ones
+        double t = 11.3 + 1.63 * i;
+        for (const auto &l : strong) if (std::abs(t - l[0]) < 0.6) t += 0.8;
+        xrd::Reflection q;
+        q.d = dOf(t), q.intensity = 3 + (i * 7 % 5), q.h = 1 + int(p.sticks.size()), q.k = 2, q.l = 1;
+        p.sticks << q;
+    }
+    return p;
+}
+
+static void testStrongLinesOnHump() {   // the strongest lines all found, every strong line found: counted on the strong lines
+    for (unsigned seed = 1; seed <= 4; ++seed) {
+        QVector<Refl> refl;
+        const xrd::Phase card = strongFewCard(&refl, 9);
+        xrd::Scan s = synthetic(refl, 30, 0.5, seed, 300, 0, 0.02, 80, 10);
+        std::mt19937 rng(seed + 100);
+        for (int i = 0; i < s.tth.size(); ++i) s.counts[i] += xrd::countsOf(2500 * std::exp(-0.5 * std::pow((s.tth[i] - 26) / 6, 2)), rng);
+        const auto ms = xrd::matchPhases(xrd::analyse(s), {card});
+        const xrd::Match m = ms.value(0);
+        if (m.verdict != xrd::Match::Present) std::printf("  %s\n", qPrintable(m.why));
+        check(m.verdict == xrd::Match::Present, "the six strongest lines on a hump, weak lines unseen: present", m.found, m.chance);
+        // the same scan without the strongest line: one strong line missing, not present
+        QVector<Refl> five = refl.mid(1);
+        xrd::Scan s5 = synthetic(five, 30, 0.5, seed, 300, 0, 0.02, 80, 10);
+        for (int i = 0; i < s5.tth.size(); ++i) s5.counts[i] += xrd::countsOf(2500 * std::exp(-0.5 * std::pow((s5.tth[i] - 26) / 6, 2)), rng);
+        check(xrd::matchPhases(xrd::analyse(s5), {card}).value(0).verdict != xrd::Match::Present, "the strongest line missing: not present");
+    }
+}
+
 void testNotIdentified() {
     xrd::Phase fe;
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
@@ -1901,6 +1942,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testColumnsReader", testColumnsReader},
         {"testCif", testCif},
         {"testBrindley", testBrindley},
+        {"testStrongLinesOnHump", testStrongLinesOnHump},
         {"testMatchAndRefine", testMatchAndRefine},
         {"testCards", testCards},
         {"testBasal", testBasal},

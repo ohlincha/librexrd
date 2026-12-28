@@ -93,6 +93,7 @@ struct Match {
     int peaksHit = 0;           // measured peaks its expected lines fall on
     int consistent = 0;         // of those, the most whose observed/calculated intensity agree within 4×
     Phase cell;                 // the phase with the cell the match used (refined when the lines allowed it)
+    int strongLines = 0;        // > 0: the lines found are its strongest (this many, all strong ones in range), judged on them alone
     QStringList missingStrong;  // strong calculated lines (≥ 30 %) without a measured peak, as "hkl 2θ"
     QString why;                // the verdict in words
     QString twinOf;             // a stronger match that accounts for the same peaks

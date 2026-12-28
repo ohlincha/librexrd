@@ -830,6 +830,8 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
         && (m.chance < 1e-3 || (m.chance < 1e-2 && m.score >= 0.8 && m.consistent >= 0.8 * m.peaksHit))) {
         m.verdict = Match::Present;
         m.why = QStringLiteral("%1 of %2 lines found").arg(m.found).arg(m.lines) + missing;
+        if (m.strongLines > 0)
+            m.why += QStringLiteral(", judged on its %1 strongest: the weaker lines may be too weak to be seen").arg(m.strongLines);
         if (m.texFamily == 4)
             m.why += QStringLiteral("; identified by the positions of its lines: their intensities are far from a powder's, as in a rolled foil or sheet");
         else if (!m.textured.isEmpty())
@@ -890,6 +892,7 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
         }
         double top = 0;
         for (const Line &L : lines) top = std::max(top, L.I);
+        QVector<std::tuple<double, bool, double>> counted;   // the lines counted: intensity, found, chance to meet a peak
         for (const Line &L : lines) {
             if (L.I < 0.02 * top) continue;   // too weak to be expected
             total += L.I;
@@ -899,6 +902,7 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
             }
             ++m.lines;
             pSum += cov.at(L.tol);
+            counted.push_back({L.I, L.peak >= 0, cov.at(L.tol)});
             if (L.peak >= 0) got += L.I, ++m.found, hit[L.peak] = true;
             else if (L.I >= 0.3 * top) m.missingStrong << QStringLiteral("%1 at %2°").arg(L.hkl).arg(L.tth, 0, 'f', 2);
         }
@@ -907,6 +911,21 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
         m.cover = m.lines ? pSum / m.lines : 0;
         // parameters fitted to these peaks buy their matches: each takes one line off the test
         m.chance = binomTail(std::max(0, m.lines - refined), m.found - refined, m.cover);
+        // the lines found are its strongest ones and every strong line is found: the weaker lines may be lost in the noise
+        // (a broad hump, a phase with many weak lines). Then it is judged on its lines down to the weakest it needs: the
+        // strongest k lines in range, of which five or more are found, with the k that makes chance least likely
+        m.strongLines = 0;
+        if (m.found >= 5 && m.found < m.lines && m.missingStrong.isEmpty()) {
+            std::stable_sort(counted.begin(), counted.end(), [](const auto &a, const auto &b) { return std::get<0>(a) > std::get<0>(b); });
+            double c = 0, iAll = 0, iGot = 0;
+            for (int k = 1, f = 0; k < counted.size(); ++k) {
+                const auto &[I, found, p] = counted[k - 1];
+                c += p, iAll += I, f += found, iGot += found ? I : 0;
+                if (f < 5 || !found) continue;   // a cut just below a line found
+                const double ch = binomTail(std::max(0, k - refined), f - refined, c / k);
+                if (ch < m.chance) m.strongLines = k, m.chance = ch, m.score = iGot / iAll;
+            }
+        }
         auto key = [](const Match &x) { return std::make_tuple(-std::log10(std::max(x.chance, 1e-300)), x.score, -std::abs(x.shift)); };
         if (best.score < 0 || key(m) > key(best)) best = m;
     }
