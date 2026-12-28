@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A possible phase whose lines found would give more than its missing lines allow no longer shows the limit as its amount
+  "if present": the report says that the lines found and those missing do not fit together.
 - When none of the references is found, the upper limit of a reference no longer gives the phase not in the library the peak
   area that the reference itself may have under its own lines (the limit was a little too low), and it allows for moderate
   texture as the limits beside phases found do.

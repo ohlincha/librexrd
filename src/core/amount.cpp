@@ -473,7 +473,11 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     double mine = 0;
                     for (auto g = on.cbegin(); g != on.cend(); ++g) mine += std::min(groups[g.key()].area, S * g.value());
                     const double others = (total - mine) / whole;
-                    if (S > 0 && others > 0) lim.ifPresent = std::min(100 * S / (S + others), x);
+                    if (S > 0 && others > 0) {   // more than the limit: the lines found and those missing contradict each other
+                        const double y = 100 * S / (S + others);
+                        if (x < 50 && y > x) lim.clash = true;
+                        else lim.ifPresent = y;
+                    }
                 }
                 out.limits.push_back(lim);
             }
@@ -951,11 +955,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     if (!(y <= x)) x = y, absent = gone;
                 }
                 out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), absent,
-                                      std::isfinite(maybe) ? std::min(maybe, x < 50 ? x : 100.0) : NAN});
+                                      std::isfinite(maybe) && !(x < 50 && maybe > x) ? maybe : NAN, std::isfinite(maybe) && x < 50 && maybe > x});
                 if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
                     const double y = out.limits.last().ifPresent;
                     check(QStringLiteral("%1 is possible: %2%3.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown"),
-                                                                    std::isfinite(y) ? QStringLiteral("; if present, about %1 wt% from its lines found").arg(num1(y)) : QString()),
+                                                                    std::isfinite(y) ? QStringLiteral("; if present, about %1 wt% from its lines found").arg(num1(y))
+                                                                    : out.limits.last().clash ? QStringLiteral("; its lines found would give more than its missing lines allow: they do not fit together") : QString()),
                           QStringLiteral("Count longer to decide."));
                     out.verdict = Amounts::Check;
                 }

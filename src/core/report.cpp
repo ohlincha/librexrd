@@ -553,13 +553,14 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
                 Result::Asked q{m.cell.name, {}, m.verdict, NAN, NAN, NAN, NAN, true};
                 for (const PhaseAmount &a : r.amounts.phases)   // with a second cell of it: both
                     if (a.match == i || a.secondOf == i) q.wt = std::isfinite(q.wt) ? q.wt + a.wt : a.wt, q.sWt = std::isfinite(q.sWt) ? std::hypot(q.sWt, a.sWt) : a.sWt;
-                for (const PhaseLimit &a : r.amounts.limits) if (a.match == i) q.below = a.wt, q.absentAt = a.absentAt, q.ifPresent = a.ifPresent;
+                for (const PhaseLimit &a : r.amounts.limits) if (a.match == i) q.below = a.wt, q.absentAt = a.absentAt, q.ifPresent = a.ifPresent, q.clash = a.clash;
                 const bool hid = !m.twinOf.isEmpty();
                 q.text = m.verdict == Match::Present && !hid ? QStringLiteral("present, %1").arg(std::isfinite(q.wt) ? Amounts::number(q.wt, q.sWt) + QStringLiteral(" wt%") : QStringLiteral("no amount"))
                        : (m.verdict == Match::Possible ? QStringLiteral("not decided") : QStringLiteral("not found"))
                              + (std::isfinite(q.below) ? QStringLiteral(", < %1 wt% (for lines at most twice as wide as those found, moderate texture)").arg(f(q.below, 1)) : !r.amounts.shown() ? QStringLiteral(", no limit because no amounts can be given") : QStringLiteral(", no limit: its lines lie under those of others"))
                              + (std::isfinite(q.absentAt) ? QStringLiteral("; strongest line absent at %1°").arg(f(q.absentAt, 2)) : QString())
-                             + (m.verdict == Match::Possible && std::isfinite(q.ifPresent) ? QStringLiteral("; if present, about %1 wt% (from its lines found; not confirmed)").arg(f(q.ifPresent, 1)) : QString());
+                             + (m.verdict == Match::Possible && std::isfinite(q.ifPresent) ? QStringLiteral("; if present, about %1 wt% (from its lines found; not confirmed)").arg(f(q.ifPresent, 1))
+                                : m.verdict == Match::Possible && q.clash ? QStringLiteral("; its lines found would give more than its missing lines allow: they do not fit together") : QString());
                 r.asked << q;
             }
         }
@@ -592,7 +593,7 @@ QJsonObject amountsObject(const Result &r) {
         ph << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"cod_id", a.cod}, {"wt_percent", num(a.wt)}, {"wt_percent_sigma", num(a.sWt)}, {"mol_percent", num(a.mol)}, {"mol_percent_sigma", num(a.sMol)}, {"formula_unit_g_per_mol", num(a.unitMass)}, {"lines_used", a.lines}, {"cell_angstrom", cellOf(a)}, {"second_cell_of", a.secondOf >= 0 ? QJsonValue(r.matches[a.secondOf].cell.name) : QJsonValue()},
                           {"line_scatter_percent", num(100 * a.scatter)}, {"absorption_per_cm", num(a.absorption)}, {"or_phase", QJsonArray::fromStringList(a.orElse)}};
     for (const ElementAmount &a : q.elements) el << QJsonObject{{"element", a.element}, {"at_percent", num(a.at)}, {"at_percent_sigma", num(a.sAt)}};
-    for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"strongest_line_absent_at_deg", num(a.absentAt)}, {"possible", a.possible}, {"if_present_wt_percent", num(a.ifPresent)}};
+    for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"strongest_line_absent_at_deg", num(a.absentAt)}, {"possible", a.possible}, {"if_present_wt_percent", num(a.ifPresent)}, {"found_and_missing_lines_disagree", a.clash}};
     for (const Amounts::Reason &x : q.reasons) why << QJsonObject{{"text", x.what}, {"what_to_do", x.todo}, {"no_numbers", x.stops}};
     return {{"scan", r.pt.scan.name}, {"divergence_slit", QJsonObject{{"mode", r.pt.scan.slit == Scan::SlitVariable ? "variable" : r.pt.scan.slit == Scan::SlitFixed ? "fixed" : "not stated"},
                 {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"limits_basis", q.limitsBasis.isEmpty() ? QJsonValue() : QJsonValue(q.limitsBasis)}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
@@ -695,7 +696,8 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             const Amounts &q = r.amounts;
             const auto pm = Amounts::number;
             const auto ifPresent = [](const PhaseLimit &a) {   // a possible phase: conditional, never an amount
-                return std::isfinite(a.ifPresent) ? QStringLiteral(" (if present, about %1 wt% from its lines found; not confirmed)").arg(f(a.ifPresent, 1)) : QString();
+                return std::isfinite(a.ifPresent) ? QStringLiteral(" (if present, about %1 wt% from its lines found; not confirmed)").arg(f(a.ifPresent, 1))
+                       : a.clash ? QStringLiteral(" (its lines found would give more than its missing lines allow: they do not fit together)") : QString();
             };
             t += QStringLiteral("  Amounts: %1\n").arg(q.verdictText());
             for (const Amounts::Reason &x : q.reasons) t += QStringLiteral("    %1 %2\n").arg(x.what, x.todo);

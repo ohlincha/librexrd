@@ -35,7 +35,7 @@ struct Result {
     QVector<CellFit> cells;    // per match (ok only for those found and refined)
     QVector<PhaseSize> sizes;  // per match
     QVector<SecondCell> seconds;   // a second phase of the same structure type beside one found (suspected or found)
-    struct Asked { QString name, text; Match::Verdict verdict = Match::Absent; double wt = NAN, sWt = NAN, below = NAN, absentAt = NAN; bool known = false; double ifPresent = NAN; };
+    struct Asked { QString name, text; Match::Verdict verdict = Match::Absent; double wt = NAN, sWt = NAN, below = NAN, absentAt = NAN; bool known = false; double ifPresent = NAN; bool clash = false; };
     QVector<Asked> asked;      // the answers to Options::ask
     QVector<Basal> basal;
     QVector<int> unexplained, stronger;
