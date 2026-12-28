@@ -512,7 +512,7 @@ QVector<double> rietveldPattern(const QVector<Phase> &phases, const QVector<doub
     return QVector<double>(total.begin(), total.end());
 }
 
-Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o) {
+static Rietveld refineOnce(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o) {
     Rietveld res;
     const Scan &sc = pt.scan;
     const double lo = std::isfinite(o.tthMin) ? o.tthMin : sc.tth.value(0), hi = std::isfinite(o.tthMax) ? o.tthMax : sc.tth.value(sc.tth.size() - 1);
@@ -1071,6 +1071,22 @@ QString rietveldJson(const QVector<Rietveld> &rs, const QStringList &scans) {
     }
     return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("program"), QStringLiteral("LibreXRD " LIBREXRD_VERSION)}, {QStringLiteral("content"), QStringLiteral("Rietveld refinement")},
                                                        {QStringLiteral("format"), 1}, {QStringLiteral("scans"), a}}).toJson(QJsonDocument::Indented));
+}
+
+// A poor fit without texture: refined again with preferred orientation, kept when it describes the scan clearly better.
+// Foils and plates lying flat (graphite) have line intensities far from a powder's; without texture the amounts follow
+// whichever lines happen to be strong, and disagree with the phase search, which corrects for texture.
+Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o) {
+    Rietveld r = refineOnce(pt, phases, o);
+    if (o.texture || !r.ok || !(r.gof > 3)) return r;
+    RietveldOptions t = o;
+    t.texture = true;
+    Rietveld rt = refineOnce(pt, phases, t);
+    if (!rt.ok || !(rt.rwp < 0.85 * r.rwp)) return r;
+    rt.warnings.prepend({QString(), QStringLiteral("Refined with preferred orientation (March–Dollase), because without it the fit was poor (Rwp %1 % → %2 %). "
+                                                   "The amounts depend on the texture model more than their ± says.").arg(r.rwp, 0, 'f', 1).arg(rt.rwp, 0, 'f', 1),
+                         QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("texture")});
+    return rt;
 }
 
 }  // namespace xrd

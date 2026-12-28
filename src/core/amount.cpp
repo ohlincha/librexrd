@@ -529,6 +529,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         rows = rowsOf(lines), s = fit(rows, start(rows), -1, &normal, &chi2);
         a.texture = QStringLiteral("%1%2%3").arg(best->axis[0]).arg(best->axis[1]).arg(best->axis[2]), a.march = best->r;
         a.moved = std::max({0.5 * std::abs(std::log(best->share / before)), std::log(high / best->share), std::log(best->share / low)});
+        a.textureFactor = best->share / before, a.marchEdge = best->r < 0.21 || best->r > 3.1;
     }
     for (PhaseAmount &a : out.phases) if (a.texture == QLatin1String("-")) a.texture.clear();
 
@@ -710,10 +711,17 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             stop(QStringLiteral("%1: its own lines are far stronger than an amount that fits them all gives.").arg(a.name), grind, QStringLiteral("line intensities"), a.name);
         else if (a.poor()) {   // a small phase must not cost the amounts of the others
             const QString what = QStringLiteral("%1: %2; it could be up to %3 wt%.").arg(a.name, a.lines > 1 ? unlike : a.lines ? QStringLiteral("only one usable line") : QStringLiteral("no line of its own")).arg(most, 0, 'f', 0);
-            const QString todo = a.lines > 1 ? grind : QStringLiteral("Measure a wider range, or count longer.");
+            // a Rietveld refinement fits the whole profile, the overlapped lines too: there its amount is determined
+            const QString todo = a.lines > 1 ? grind : QStringLiteral("Refine by Rietveld with its structure (it uses the overlapped lines too), or measure a wider range and count longer.");
             if (most > kPoorStop) stop(what, todo, a.lines > 1 ? QStringLiteral("line intensities") : a.lines ? QStringLiteral("1 line only") : QStringLiteral("no line of its own"), a.name);
             else if (most > kPoorCheck) check(what, todo);
         }
+        else if (!a.texture.isEmpty() && (a.marchEdge || a.textureFactor > 3 || a.textureFactor < 1.0 / 3))   // the amount is the texture model's, not the scan's
+            stop(QStringLiteral("%1: so strongly textured (March–Dollase, direction %2, r = %3%4) that its share changes by a factor of %5 with the correction. "
+                                "Its amount is not reliable, from peak areas or from a Rietveld refinement: a foil or plates lying flat are no powder.")
+                     .arg(a.name, a.texture).arg(a.march, 0, 'f', 2).arg(a.marchEdge ? QStringLiteral(", at the end of the range tried") : QString())
+                     .arg(std::max(a.textureFactor, 1 / a.textureFactor), 0, 'f', 1),
+                 QStringLiteral("Grind (or scrape a coating off its foil), load as a loose powder, measure again."), QStringLiteral("texture"), a.name);
         else if (!a.texture.isEmpty()) check(QStringLiteral("%1: corrected for preferred orientation (March–Dollase, direction %2, r = %3); the ± includes half of the change, and other directions that fit as well.").arg(a.name, a.texture).arg(a.march, 0, 'f', 2), grind);
         else if (a.scatter > 0.4 && w[i] > 0.1) check(QStringLiteral("%1: %2.").arg(a.name, unlike), grind);
         else if (a.lines == 2 && a.scatter > 0.2 && most > kPoorCheck) check(QStringLiteral("%1: only two usable lines.").arg(a.name), QStringLiteral("Measure a wider range."));

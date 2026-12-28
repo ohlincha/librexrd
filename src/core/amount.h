@@ -14,7 +14,9 @@ struct PhaseAmount {
     int lines = 0;               // peaks that are mostly this phase's and strong enough to judge it by
     double scatter = NAN;        // relative scatter of observed / calculated intensity between them
     QString texture;             // the direction (hkl) of the preferred orientation taken into account, else empty
-    double march = 1, moved = 0;   // its March–Dollase number; relative error of the share from it: half of the change, or the difference to other directions that fit as well
+    double march = 1, moved = 0;
+    double textureFactor = 1;      // its share after the texture correction / before it
+    bool marchEdge = false;        // the March–Dollase number found is at the end of the range tried: the texture is beyond the correction   // its March–Dollase number; relative error of the share from it: half of the change, or the difference to other directions that fit as well
     double absorption = NAN;     // linear absorption coefficient, 1/cm
     QStringList orElse;          // phases with nearly the same lines: the amount is that of one of them
     bool orDiffers = false;      // and with one of them the amounts or the elements would be others
