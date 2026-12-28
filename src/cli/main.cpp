@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
         else if (a[i] == QLatin1String("--variable-slit")) variable = true;
-        else if (a[i] == QLatin1String("--library")) phases += xrd::builtInPhases(), library = true;
+        else if (a[i] == QLatin1String("--library")) { if (!library) phases += xrd::builtInPhases(); library = true; }   // given twice: loaded once
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
         else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
             QString e;
