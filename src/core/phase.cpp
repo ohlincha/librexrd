@@ -913,17 +913,27 @@ Match matchOne(const Pattern &pt, const QVector<Reflection> &refl, int ip, doubl
         m.chance = binomTail(std::max(0, m.lines - refined), m.found - refined, m.cover);
         // the lines found are its strongest ones and every strong line is found: the weaker lines may be lost in the noise
         // (a broad hump, a phase with many weak lines). Then it is judged on its lines down to the weakest it needs: the
-        // strongest k lines in range, of which five or more are found, with the k that makes chance least likely
+        // strongest k lines in range, every one of them found (five or more), cut only between lines of clearly different
+        // intensity (a tie is never split), with the longest such k. The k is chosen from the scan, so the chance is
+        // multiplied by the number of cuts there were to choose from.
         m.strongLines = 0;
         if (m.found >= 5 && m.found < m.lines && m.missingStrong.isEmpty()) {
             std::stable_sort(counted.begin(), counted.end(), [](const auto &a, const auto &b) { return std::get<0>(a) > std::get<0>(b); });
-            double c = 0, iAll = 0, iGot = 0;
-            for (int k = 1, f = 0; k < counted.size(); ++k) {
+            auto cutAfter = [&](int k) { return k == counted.size() || std::get<0>(counted[k]) < std::get<0>(counted[k - 1]) * (1 - 1e-3); };
+            int cuts = 0;
+            for (int k = 5; k < counted.size(); ++k) cuts += cutAfter(k);
+            double c = 0, bestC = 0;
+            int bestK = 0;
+            for (int k = 1; k < counted.size(); ++k) {
                 const auto &[I, found, p] = counted[k - 1];
-                c += p, iAll += I, f += found, iGot += found ? I : 0;
-                if (f < 5 || !found) continue;   // a cut just below a line found
-                const double ch = binomTail(std::max(0, k - refined), f - refined, c / k);
-                if (ch < m.chance) m.strongLines = k, m.chance = ch, m.score = iGot / iAll;
+                if (!found) break;   // every line down to the cut found
+                (void)I;
+                c += p;
+                if (k >= 5 && cutAfter(k)) bestK = k, bestC = c;
+            }
+            if (bestK > 0) {
+                const double ch = std::min(1.0, binomTail(std::max(0, bestK - refined), bestK - refined, bestC / bestK) * std::max(1, cuts));
+                if (ch < m.chance) m.strongLines = bestK, m.chance = ch, m.score = 1;
             }
         }
         auto key = [](const Match &x) { return std::make_tuple(-std::log10(std::max(x.chance, 1e-300)), x.score, -std::abs(x.shift)); };

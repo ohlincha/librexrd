@@ -978,6 +978,40 @@ static void testStrongLinesOnHump() {   // the strongest lines all found, every 
     }
 }
 
+// a card of given lines (2θ, I); the scan has only those marked seen, on a hump; the verdict of the card
+static xrd::Match strongCutVerdict(const QVector<std::array<double, 3>> &lines, unsigned seed) {
+    auto dOf = [](double tth) { return 1.540598 / 2 / std::sin(tth / 2 * kDeg); };
+    xrd::Phase p;
+    p.name = p.source = "Card", p.a = 10.1, p.b = 3.6, p.c = 15.4, p.beta = 109, p.system = "monoclinic";
+    QVector<Refl> refl;
+    for (const auto &l : lines) {
+        xrd::Reflection q;
+        q.d = dOf(l[0]), q.intensity = l[1], q.h = 1 + int(p.sticks.size()), q.k = q.l = 1;
+        p.sticks << q;
+        if (l[2] > 0) refl << Refl{q.d, 9 * l[1]};
+    }
+    xrd::Scan s = synthetic(refl, 30, 0.5, seed, 300, 0, 0.02, 80, 10);
+    std::mt19937 rng(seed + 100);
+    for (int i = 0; i < s.tth.size(); ++i) s.counts[i] += xrd::countsOf(2500 * std::exp(-0.5 * std::pow((s.tth[i] - 26) / 6, 2)), rng);
+    return xrd::matchPhases(xrd::analyse(s), {p}).value(0);
+}
+
+static void testStrongCutAllFound() {   // the lines it is judged on must all be found, and a tie is never split
+    auto clear = [](double t, const QVector<std::array<double, 3>> &v) { for (int j = 0; j < v.size(); ++j) if (std::abs(t - v[j][0]) < 0.6) t += 0.8, j = -1; return t; };
+    for (unsigned seed = 1; seed <= 3; ++seed) {
+        // 100 80 60 40 29 25 found except the 29 (below the strong-line limit), many weaker lines missing
+        QVector<std::array<double, 3>> a = {{15.4, 100, 1}, {25.1, 80, 1}, {28.9, 60, 1}, {32.3, 40, 1}, {41.5, 29, 0}, {48.2, 25, 1}};
+        for (int i = 0; i < 30; ++i) a.push_back({clear(12.1 + 2.07 * i + (i % 3) * 0.31, a), 10, 0});
+        const xrd::Match ma = strongCutVerdict(a, seed);
+        check(ma.verdict != xrd::Match::Present, "a line among the strongest missing: not judged on the strongest alone", ma.strongLines, ma.chance);
+        // four strong lines and twenty of equal intensity 20, only the first of those found
+        QVector<std::array<double, 3>> b = {{15.4, 100, 1}, {25.1, 80, 1}, {28.9, 65, 1}, {32.3, 55, 1}};
+        for (int i = 0; i < 20; ++i) b.push_back({clear(12.3 + 2.93 * i + (i % 2) * 0.27, b), 20, i == 0 ? 1.0 : 0.0});
+        const xrd::Match mb = strongCutVerdict(b, seed);
+        check(mb.verdict != xrd::Match::Present, "one of twenty equal lines found: the tie not split", mb.strongLines, mb.chance);
+    }
+}
+
 static void testNothingFoundLimits() {   // no reference present: limits all the same, and the peaks are said to be of another phase
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
     QVector<xrd::Phase> refs;
@@ -2040,6 +2074,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testRietveld", testRietveld},
         {"testRietveldSpeed", testRietveldSpeed},
         {"testThreadStartFails", testThreadStartFails},
+        {"testStrongCutAllFound", testStrongCutAllFound},
         {"testRepeatedPhase", testRepeatedPhase},
         {"testRietveldWithheld", testRietveldWithheld},
         {"testRietveldCellFromFile", testRietveldCellFromFile},

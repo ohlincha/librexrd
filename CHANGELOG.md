@@ -5,8 +5,9 @@
 - Rietveld refinement several times faster on large cells with broad lines (a minute became a few seconds): the derivatives
   and the damped tries run in parallel threads, with the same results.
 - A phase with many weak calculated lines whose strongest lines are all found, every strong line among them, stayed
-  "possible" (for example 6 of 47 lines on a broad hump), because the weak lines it cannot show counted against it. It is
-  now also judged on its strongest lines alone, down to the weakest line it needs, and the report says so.
+  "possible" (for example on a broad hump), because the weak lines it cannot show counted against it. It is now also judged
+  on its strongest lines alone, down to the weakest line it needs, and the report says so. Every one of those lines must be
+  found, lines of equal intensity are taken together, and the chance is corrected for the choice of cut.
 - When none of the references is found, the report says plainly that the peaks belong to a phase not in the library, and
   still gives upper limits for the references: measured against the peaks taken as a phase that scatters as strongly per
   gram as each reference, which the report and the JSON (`limits_basis`) state.
