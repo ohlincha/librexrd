@@ -428,6 +428,9 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         std::sort(v.begin(), v.end());
         return v.size() % 2 ? v[v.size() / 2] : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2;
     };
+    // texture the limits allow for: plates and needles along the usual directions, moderate March–Dollase numbers
+    static const std::array<double, 3> kTexAxes[] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 1}, {1, 1, 1}};
+    static const double kTexRs[] = {0.5, 2.0};
     if (!n) {
         // nothing found: the peaks belong to a phase not in the library, of unknown weight. The most of each reference its clear
         // lines leave room for (the third smallest over them, as beside phases found), against the peaks taken as a phase
@@ -443,21 +446,27 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     whole += r.intensity, hidden += groupAt(r.tth) >= 0 ? r.intensity : 0;
                 }
                 const auto clear = unseen(v);
-                Vec most;
                 double gone = NAN, high = 0;
-                for (const Reflection &r : clear) {
-                    most << limitNear(r.tth) / r.intensity;
-                    if (r.intensity > high && r.intensity > 0.3 * top) high = r.intensity, gone = r.tth;
-                }
-                std::sort(most.begin(), most.end());
-                const double least = most.isEmpty() || hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
+                for (const Reflection &r : clear) if (r.intensity > high && r.intensity > 0.3 * top) high = r.intensity, gone = r.tth;
                 QMap<int, double> on;   // its calculated intensity on each group of peaks
-                for (const Reflection &r : v)
-                    if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) on[g] += r.intensity;
-                // at the most it may have, it takes its share of the peaks where it has lines: the rest is the other phase's
-                double taken = 0;
-                if (std::isfinite(least)) for (auto g = on.cbegin(); g != on.cend(); ++g) taken += std::min(groups[g.key()].area, least * g.value());
-                const double rest = (total - taken) / whole, x = std::isfinite(least) ? 100 * least / (std::max(rest, 0.0) + least) : INFINITY;
+                double x = hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 0;
+                // as it is, and with a moderate plate or needle along each direction (as beside phases found): the highest
+                for (int k = 0; k <= 2 * 6 && std::isfinite(x); ++k) {
+                    const auto md = [&](const Reflection &r) { return k ? marchDollase(m.cell, r, kTexAxes[(k - 1) / 2], kTexRs[(k - 1) % 2]) : 1.0; };
+                    Vec most;
+                    for (const Reflection &r : clear) most << limitNear(r.tth) / (r.intensity * md(r));
+                    std::sort(most.begin(), most.end());
+                    const double least = most.isEmpty() ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
+                    QMap<int, double> onK;
+                    for (const Reflection &r : v)
+                        if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) onK[g] += r.intensity * md(r);
+                    if (!k) on = onK;
+                    // at the most it may have, it takes its share of the peaks where it has lines: the rest is the other phase's
+                    double taken = 0;
+                    if (std::isfinite(least)) for (auto g = onK.cbegin(); g != onK.cend(); ++g) taken += std::min(groups[g.key()].area, least * g.value());
+                    const double rest = (total - taken) / whole;
+                    x = std::max(x, std::isfinite(least) ? 100 * least / (std::max(rest, 0.0) + least) : INFINITY);
+                }
                 PhaseLimit lim{m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), gone};
                 if (pass == 0) {   // if it is there: its scale from its peaks, the other peaks a phase that scatters as strongly per gram
                     const double S = ifThere(on, [&](int g) { return groups[g].area; }, [](int) { return true; });
