@@ -1615,6 +1615,8 @@ void testRietveld() {
         // two phases: w_cor = 100 − w_flu, so both have the same statistical ESD, finite and above 0 (also with the scale at 0)
         if (r.phases.size() == 2) {
             const double s0 = r.phases[0].sWt, s1 = r.phases[1].sWt;
+            // formula unit from the atom list (for mol% without a formula): Al12O18 / 6 = Al2O3, Ca4F8 / 4 = CaF2
+            check(std::abs(r.phases[0].unitMass - 101.96) < 0.05 && std::abs(r.phases[1].unitMass - 78.07) < 0.05, "rietveld: formula unit from the atoms", r.phases[0].unitMass, r.phases[1].unitMass);
             check(std::isfinite(s0) && std::isfinite(s1) && s0 > 1e-4 && s1 > 1e-4 && std::abs(s0 - s1) < 0.02 * std::max(s0, s1), "rietveld: absent phase, both ESDs equal and above 0", s0, s1);
         }
     }

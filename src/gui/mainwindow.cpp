@@ -160,8 +160,9 @@ QString amountsHtml(const xrd::Amounts &q) {   // how much of each phase and ele
     h += QStringLiteral("<p style='margin:4px 0 4px 0'><b>Elements (at.%)</b><br>%1</p><p style='margin:0 0 6px 0'>%2</p>").arg(e.join(QStringLiteral(" · ")), q.statement());
     return h;
 }
-// mol% of the refined phases (formula units of the structure files; without a formula, the cell content as the unit). All
-// NaN when a phase with an amount has no mass at all: a percentage of the others alone would be wrong for them too.
+// mol% of the refined phases (formula units of the structure files; without a formula, the unit from the atom list: the
+// cell content divided by the gcd of its atom counts). All NaN when a phase with an amount has no formula unit: a percentage
+// of the others alone would be wrong for them too, and one cell as the unit would mix cells with formula units.
 QVector<double> rietMol(const xrd::Rietveld &R) {
     QVector<double> mol(R.phases.size(), NAN);
     double msum = 0;
@@ -169,7 +170,7 @@ QVector<double> rietMol(const xrd::Rietveld &R) {
         double fm = 0;
         const auto at = xrd::formulaAtoms(R.phases[i].formula);
         for (auto it = at.begin(); it != at.end(); ++it) fm += xrd::dispersion(it.key(), 1.540598).mass * it.value();
-        if (!(fm > 0)) fm = R.phases[i].cellMass;   // ZM of the structure: one cell as the formula unit
+        if (!(fm > 0)) fm = R.phases[i].unitMass;
         if (!std::isfinite(R.phases[i].wt)) return QVector<double>(R.phases.size(), NAN);
         if (!(fm > 0)) { if (R.phases[i].wt > 0) return QVector<double>(R.phases.size(), NAN); continue; }
         mol[i] = R.phases[i].wt / fm, msum += mol[i];

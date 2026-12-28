@@ -646,6 +646,17 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
         const PhaseModel &pm = m.ph[p];
         RietveldPhase r;
         r.name = pm.ph.name, r.formula = pm.ph.formula, r.source = pm.ph.source, r.dispersion = pm.disp, r.cellMass = pm.mass;
+        {   // formula unit from the atoms: counts per cell (multiplicity × occupancy), whole numbers, divided by their gcd
+            const CellContent cc = cellContent(pm.ph);
+            long g = 0;
+            bool whole = !cc.atoms.isEmpty() && std::isfinite(cc.mass);
+            for (auto it = cc.atoms.cbegin(); it != cc.atoms.cend() && whole; ++it) {
+                const long n = std::lround(it.value());
+                whole = n > 0 && std::abs(it.value() - double(n)) < 0.02 * std::max(1.0, it.value());
+                g = std::gcd(g, n);
+            }
+            if (whole && g > 0) r.unitMass = cc.mass / double(g);
+        }
         double c[6];
         m.cellOf(int(p), v, c);
         r.a = c[0], r.b = c[1], r.c = c[2], r.alpha = c[3], r.beta = c[4], r.gamma = c[5];
