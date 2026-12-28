@@ -1106,7 +1106,23 @@ bool sameCrystal(const Phase &a, const Phase &b) {
     QSet<QString> ea, eb;
     for (const Atom &t : a.atoms) ea << t.element;
     for (const Atom &t : b.atoms) eb << t.element;
-    return ea == eb;
+    if (ea != eb) return false;
+    // the same content per cell (occupancies, vacancies) and the same calculated lines (positions of the atoms; independent
+    // of the origin chosen): anything else may be a different structure, and both are kept
+    const CellContent ca = cellContent(a), cb = cellContent(b);
+    for (auto i = ca.atoms.cbegin(); i != ca.atoms.cend(); ++i)
+        if (!(std::abs(i.value() - cb.atoms.value(i.key())) <= 0.02 * std::max(i.value(), 1.0))) return false;
+    auto lines = [](const Phase &p) {
+        QVector<Reflection> v;
+        for (const Reflection &r : powderPattern(p, 1.540598, 100)) if (r.intensity >= 3) v << r;
+        std::sort(v.begin(), v.end(), [](const Reflection &x, const Reflection &y) { return x.d > y.d; });
+        return v;
+    };
+    const QVector<Reflection> la = lines(a), lb = lines(b);
+    if (la.size() != lb.size()) return false;
+    for (int i = 0; i < la.size(); ++i)
+        if (!(std::abs(la[i].d / lb[i].d - 1) < 0.015 && std::abs(la[i].intensity - lb[i].intensity) <= 4)) return false;
+    return true;
 }
 
 void dropBuiltInRepeats(QVector<Phase> *phases) {

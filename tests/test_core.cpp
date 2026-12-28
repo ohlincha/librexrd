@@ -1730,6 +1730,11 @@ static void testRepeatedPhase() {   // a CIF that repeats a built-in structure i
     check(int(v.size()) == before, "repeated phase: nothing else removed", v.size(), before);
     xrd::Phase al = rietPhase("Aluminium_9008460.cif"), cuP = rietPhase("Copper_4105681.cif"), ni2 = rietPhase("Nickel_4320486.cif");
     check(!xrd::sameCrystal(al, cuP) && !xrd::sameCrystal(cuP, ni2) && xrd::sameCrystal(cuP, cuP), "repeated phase: Al, Cu, Ni told apart");
+    xrd::Phase zno = rietPhase("ZnO_2300450.cif"), znoVac = zno, qz = rietPhase("Quartz_9012600.cif"), qzMoved = qz;
+    for (auto &t : znoVac.atoms) if (t.element == QLatin1String("Zn")) t.occ = 0.8;
+    for (auto &t : qzMoved.atoms) if (t.element == QLatin1String("O")) t.x += 0.05;
+    check(xrd::sameCrystal(zno, zno) && !xrd::sameCrystal(zno, znoVac), "repeated phase: vacancies make another structure");
+    check(xrd::sameCrystal(qz, qz) && !xrd::sameCrystal(qz, qzMoved), "repeated phase: moved atoms make another structure");
 }
 
 void testMinorBesideStrong() {   // a few wt% of two phases beside a strong main phase: all three found, with amounts

@@ -50,7 +50,8 @@ QVector<Phase> phasesIn(const QString &folder);
 Phase solidSolution(const Phase &without, const Phase &with, const QString &element, const QString &name, const QString &formula);
 QString ownPhaseFolder();         // LibreXRD/phases in the user's data folder
 // the same structure: same crystal system and number of symmetry operations, cell lengths within 1 %, angles within 1°, the
-// same elements (structures only; cards and solid solutions never)
+// same atoms per cell (within 2 %) and the same calculated lines (intensities within 4 %) (structures only; cards and
+// solid solutions never)
 bool sameCrystal(const Phase &a, const Phase &b);
 // removes each built-in phase that a phase not built in (the user's folder, a CIF given) repeats: the user's file is kept
 void dropBuiltInRepeats(QVector<Phase> *phases);
