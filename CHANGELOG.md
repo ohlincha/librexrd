@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.0 (28 December 2026)
 
 - **Rietveld refinement.** In the window: page Phases, **Refine ticked phases** (top right, with the run controls) refines the ticked
   phases over the whole scan; tabs Refinement (wt% and mol% with ±, cells, the fit in one sentence, warnings) and Refinement details
