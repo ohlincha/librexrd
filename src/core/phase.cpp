@@ -806,7 +806,16 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
             // a rolled foil shows two or more families many times too strong (Al: 220 and 311 a hundred times 111 and 200), which no
             // single family's scale describes. Its lines are then identified by their positions alone: four or more, every line in
             // range but one weak one found, by chance less than once in 10⁴. The intensities are not those of a powder.
-            if (!m.texFamily && !presentWith && m.found >= 4 && m.found >= m.lines - 1 && m.chance < 1e-4 && m.score >= 0.8) {
+            int farStrong = 0;   // lines more than ten times above the median line: a foil has two or more, a single wild line is not a foil
+            {
+                QVector<double> all = g0 + g1;
+                if (!all.isEmpty()) {
+                    std::sort(all.begin(), all.end());
+                    const double med = all[all.size() / 2];
+                    for (double v : all) farStrong += v - med > std::log(10.0);
+                }
+            }
+            if (!m.texFamily && !presentWith && farStrong >= 2 && m.found >= 4 && m.found >= m.lines - 1 && m.chance < 1e-4 && m.score >= 0.8) {
                 m.texFamily = 4, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear();
                 m.consistent = m.peaksHit;
                 m.textured = QStringLiteral("line intensities far from a powder's");
