@@ -191,7 +191,9 @@ struct Model {
                     const double pa = v[P] / t;
                     for (int i = i0; i < n && x[i] <= pos + reach; ++i) {
                         const double dx = x[i] - pos;
-                        double f = eta * cl / (1 + kl * dx * dx) + (1 - eta) * cg * std::exp(-kg * dx * dx);
+                        // exp(-z) is exactly 0 in double for z > 745.2: skipped there (most of a broad line's Lorentzian tail), same result
+                        const double z = kg * dx * dx;
+                        double f = eta * cl / (1 + kl * dx * dx) + (1 - eta) * cg * (z < 746 ? std::exp(-z) : 0.0);
                         if (pa != 0) f *= std::clamp(1 - pa * (dx > 0 ? 1 : dx < 0 ? -1 : 0) * dx * dx, 0.0, 2.0);
                         const double ur = std::abs(dx) / reach;   // tails taken smoothly to 0 at the reach: no step in χ² when H changes
                         if (ur > 0.7) f *= 0.5 * (1 + std::cos(kPi * (ur - 0.7) / 0.3));
