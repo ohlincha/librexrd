@@ -704,10 +704,10 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             if (!q.shown() && !q.limitsBasis.isEmpty()) {   // nothing found: the limits all the same
                 QStringList l;
                 for (const PhaseLimit &a : q.limits) if (std::isfinite(a.wt) && !a.possible) l << QStringLiteral("%1 < %2").arg(a.name, f(a.wt, 1));
-                t += QStringLiteral("    Not found, upper limits in wt%, %1: %2\n").arg(q.limitsBasis, l.join(QStringLiteral(", ")));
+                if (!l.isEmpty()) t += QStringLiteral("    Not found, upper limits in wt%, %1: %2\n").arg(q.limitsBasis, l.join(QStringLiteral(", ")));
                 l.clear();
                 for (const PhaseLimit &a : q.limits) if (a.possible) l << (std::isfinite(a.wt) ? QStringLiteral("%1 below %2 wt%").arg(a.name, f(a.wt, 1)) : QStringLiteral("%1, amount unknown").arg(a.name)) + ifPresent(a);
-                if (!l.isEmpty()) t += QStringLiteral("    Not decided: %1\n").arg(l.join(QStringLiteral(", ")));
+                if (!l.isEmpty()) t += QStringLiteral("    Not decided, %1: %2\n").arg(q.limitsBasis, l.join(QStringLiteral(", ")));
             }
             if (q.shown()) {
                 t += QStringLiteral("    %1\n").arg(q.statement());

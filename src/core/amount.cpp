@@ -481,7 +481,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 }
                 out.limits.push_back(lim);
             }
-        if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt); }))
+        if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt) || std::isfinite(l.ifPresent) || l.clash; }))
             out.limitsBasis = QStringLiteral("beside the phase not in the library that gives the peaks, taken to scatter X-rays as strongly per gram as each reference "
                                              "(it may differ a few times)");
         return out;
@@ -987,7 +987,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                   : pt.scan.slit == Scan::SlitFixed ? QStringLiteral("Fixed divergence slit, as the file says")
                   : QStringLiteral("Fixed divergence slit assumed; intensities of a scan with an automatic slit must be converted first"));
     out.notes << QStringLiteral("Occupancies and displacement factors as in the structure files, not refined");
-    if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt); }))
+    if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt) || std::isfinite(l.ifPresent) || l.clash; }))
         out.notes << QStringLiteral("Upper limits of phases not found: for lines at most twice as wide as those of the phases found and moderate texture (March–Dollase r 0.5 to 2); a phase of very small crystallites or strong texture may be more");
     return out;
 }
