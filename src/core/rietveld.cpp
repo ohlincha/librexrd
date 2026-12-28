@@ -8,7 +8,10 @@
 #include <QJsonObject>
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <functional>
+#include <mutex>
+#include <system_error>
 #include <numeric>
 #include <tuple>
 #include <cmath>
@@ -17,6 +20,28 @@
 #include <vector>
 
 namespace xrd {
+
+void runParallel(int n, const std::function<void()> &work, int failAfter) {
+    std::exception_ptr err;
+    std::mutex m;
+    auto guarded = [&] {
+        try { work(); } catch (...) { std::lock_guard<std::mutex> l(m); if (!err) err = std::current_exception(); }
+    };
+    std::vector<std::thread> pool;
+    try {
+        pool.reserve(std::max(n - 1, 0));
+        for (int t = 1; t < n; ++t) {
+            if (failAfter >= 0 && int(pool.size()) >= failAfter) throw std::system_error(std::make_error_code(std::errc::resource_unavailable_try_again));
+            pool.emplace_back(guarded);
+        }
+    } catch (const std::system_error &) {   // no more threads: those started and this one share the rest
+    } catch (const std::bad_alloc &) {
+    }
+    guarded();
+    for (auto &t : pool) t.join();
+    if (err) std::rethrow_exception(err);
+}
+
 namespace {
 constexpr double kPi = 3.14159265358979323846, kDeg = kPi / 180;
 
@@ -301,11 +326,7 @@ void normal(const Model &m, const Vec &v, const Vec &y, const Vec &w, const std:
             ok[t] = m.eval(vt, &c[t], nullptr, true);
         }
     };
-    const int nt = std::clamp(int(std::thread::hardware_concurrency()), 1, nTasks);
-    std::vector<std::thread> pool;
-    for (int t = 1; t < nt; ++t) pool.emplace_back(work);
-    work();
-    for (auto &t : pool) t.join();
+    runParallel(std::clamp(int(std::thread::hardware_concurrency()), 1, nTasks), work);
     *calc = std::move(c[0]);
     for (int a = 0; a < k; ++a) {
         const Par &p = m.par[act[a]];
@@ -403,10 +424,7 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
                     chi[b] = chiSquare(y, w, c);
                 }
             };
-            std::vector<std::thread> pool;
-            for (int t = 1; t < nb; ++t) pool.emplace_back(work);
-            work();
-            for (auto &t : pool) t.join();
+            runParallel(nb, work);
             for (int b = 0; b < nb; ++b) {
                 if (!solved[b]) { ++f.solveFailures, lambda *= 6, ++rejected; continue; }
                 if (std::isfinite(chi[b]) && chi[b] < f.chi2) {

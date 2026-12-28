@@ -1,4 +1,6 @@
 // Synthetic tests: patterns generated with known reflections, widths, background and Poisson noise.
+#include <atomic>
+#include <stdexcept>
 #include <QJsonArray>
 #include "core/demo.h"
 #include "core/hall.h"
@@ -1985,6 +1987,20 @@ O5 O 0.936 0 0.288 0.012
 O6 O 0.187 0 0.452 0.012
 O7 O 0.442 0 0.019 0.012
 )";
+// a thread that cannot be started (a quota) does not end the program: the others finish the work
+void testThreadStartFails() {
+    for (int failAfter : {0, 2}) {
+        std::atomic<int> next{0}, done{0};
+        auto work = [&] { for (int t; (t = next++) < 40;) ++done; };
+        bool thrown = false;
+        try { xrd::runParallel(8, work, failAfter); } catch (...) { thrown = true; }
+        check(!thrown && done == 40, "threads: all tasks done when a thread cannot be started", done.load(), 40);
+    }
+    bool passed = false;
+    try { xrd::runParallel(4, [] { throw std::runtime_error("x"); }); } catch (const std::runtime_error &) { passed = true; }
+    check(passed, "threads: an exception in a worker is passed on after joining");
+}
+
 void testRietveldSpeed() {
     QVector<xrd::Phase> ph;
     QString e;
@@ -2023,6 +2039,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
     const std::pair<const char *, void (*)()> parts[] = {
         {"testRietveld", testRietveld},
         {"testRietveldSpeed", testRietveldSpeed},
+        {"testThreadStartFails", testThreadStartFails},
         {"testRepeatedPhase", testRepeatedPhase},
         {"testRietveldWithheld", testRietveldWithheld},
         {"testRietveldCellFromFile", testRietveldCellFromFile},

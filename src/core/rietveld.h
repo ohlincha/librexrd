@@ -3,6 +3,8 @@
 // and the amounts by Hill & Howard (ZMV). Design and formulas: docs/rietveld.md.
 #include "core/phase.h"
 
+#include <functional>
+
 namespace xrd {
 
 // the instrument and sample terms shared by all phases, and the per-phase Lorentzian width (crystallite size)
@@ -95,5 +97,10 @@ QString rietveldText(const Rietveld &r);   // plain text: amounts, cells, fit, w
 QString rietveldJson(const Rietveld &r);   // the same as JSON (no curves)
 // several scans: {"program", "content", "format", "scans": [ {"scan": name, ...as above} ]}, as the amounts JSON of several scans
 QString rietveldJson(const QVector<Rietveld> &rs, const QStringList &scans);
+
+// work() on up to n threads (the caller's one of them) until it returns on each; all joined before return. A thread that
+// cannot be started (a thread quota) is skipped: the threads that did start, and the caller, finish the work. An exception
+// from work() is passed on after all are joined. failAfter ≥ 0: a test pretends the start fails after that many threads.
+void runParallel(int n, const std::function<void()> &work, int failAfter = -1);
 
 }  // namespace xrd
