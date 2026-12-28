@@ -12,6 +12,15 @@
 - Rietveld: when zero error and sample displacement mirror each other (correlation above 0.95 and one at its limit, or both
   large and opposite), the displacement is held at 0 and the warning `zero-displacement` says so. The two always correlate
   strongly, so the correlation alone is not the test.
+- Two lines closer together than the peak search can tell apart (a minor phase's line beside another phase's, or two phases
+  of nearly the same cell) came out as one wide peak, so the minor phase was missed. A peak much wider than its neighbours is
+  now fitted again as two lines of their width, and split when that describes it clearly better than one broad line.
+- A phase so strongly textured that the texture correction reaches its limit, or changes its share more than threefold,
+  gets no amount: from such a scan neither peak areas nor a Rietveld refinement give a reliable one (rolled foils, flakes
+  lying flat). The report says so and what to do.
+- Rietveld: when the fit without preferred orientation is poor (GOF above 3), it is refined again with it and the better
+  fit kept, with a warning. Textured foils and flakes no longer give amounts far from those of the phase search.
+- A phase with no line of its own is pointed to the Rietveld refinement, which uses the overlapped lines too.
 - A phase that is both built in and in your own folder (or given with `--cif`) is listed once, as your file (same crystal
   system and symmetry, cell within 1 %, same elements).
 
