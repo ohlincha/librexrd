@@ -26,6 +26,8 @@ struct RietveldOptions {
     double zero = NAN;            // start of the zero error (°), e.g. the offset the phase search found
     double cellRange = 1.5;       // how far a cell may move from the structure file: lengths ± this %, angles ± this in degrees
                                   // (a cell held at that limit is warned of: cell-limit)
+    QStringList foil;             // phases the search recognised by their line positions alone (a rolled foil): their line
+                                  // intensities are no powder's, so no amounts beside them (texture-limit)
 };
 
 // wt%: added (in quadrature) to the statistical ESD of an amount for the ± shown. Counting statistics give 0.05-0.2 wt%; on the
@@ -69,7 +71,7 @@ struct Rietveld {
     QStringList steps;             // one line per step: what was refined, Rwp, converged or not
     // id (stable, for programs): not-settled, singular, not-detected (amount not above 3 statistical σ; limit: the upper limit,
     // wt%), uncertain-amount (seen, but not above 2 × the ± shown), few-own-lines, texture, no-adp, no-dispersion, correlated,
-    // at-limit, cell-limit (a cell held at the range allowed), zero-displacement (displacement held at 0: it cannot be told
+    // at-limit, texture-limit (a foil, or a texture parameter at its limit: no amounts), cell-limit (a cell held at the range allowed), zero-displacement (displacement held at 0: it cannot be told
     // apart from the zero error), misfit, not-refined (rietveldMissing)
     struct Warning { QString phase, what, todo, id; double limit = NAN; };
     QVector<Warning> warnings;     // the result cannot be fully trusted because ...

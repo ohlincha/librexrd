@@ -1169,9 +1169,11 @@ void MainWindow::refine() {
     const xrd::Result &r = results_[k];
     QVector<xrd::Phase> ph, others;
     double zero = 0;
+    QStringList foil;
     for (int i = 0; i < r.matches.size() && i < phases_->rowCount(); ++i)
         if (phases_->item(i, 0) && phases_->item(i, 0)->checkState() == Qt::Checked && !r.matches[i].cell.atoms.isEmpty()) {
             ph << r.matches[i].cell;
+            if (r.matches[i].texFamily == 4) foil << r.matches[i].cell.name;
             if (r.matches[i].verdict == xrd::Match::Present) zero = r.matches[i].shift;
         } else if (!r.matches[i].cell.atoms.isEmpty()) others << r.matches[i].cell;
     if (ph.isEmpty()) {
@@ -1180,7 +1182,7 @@ void MainWindow::refine() {
         return;
     }
     xrd::RietveldOptions o;
-    o.zero = zero;
+    o.zero = zero, o.foil = foil;
     rietBusy_ = true;
     refine_->setEnabled(false);
     refine_->setText(QStringLiteral("Refining…"));

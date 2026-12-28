@@ -109,10 +109,14 @@ int main(int argc, char **argv) {
             const xrd::Pattern pt = xrd::analyse(s);
             QVector<xrd::Phase> found = given ? phases : QVector<xrd::Phase>();
             double zero = 0;
+            QStringList foil;
             if (!given) for (const xrd::Match &m : xrd::matchPhases(pt, phases))
-                if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && m.phase >= 0) found << (validCell(m.cell) ? m.cell : phases[m.phase]), zero = m.shift;
+                if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty() && m.phase >= 0) {
+                    found << (validCell(m.cell) ? m.cell : phases[m.phase]), zero = m.shift;
+                    if (m.texFamily == 4) foil << found.last().name;
+                }
             xrd::RietveldOptions o = ropt;
-            o.zero = zero;
+            o.zero = zero, o.foil = foil;
             xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
             if (!given) xrd::rietveldMissing(&r, pt, phases, o.monochromator);   // a phase the search missed, seen in the difference
             if (json) rietResults << r, rietScans << (s.name.isEmpty() ? p : s.name);

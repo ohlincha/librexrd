@@ -896,6 +896,22 @@ static Rietveld refineOnce(const Pattern &pt, const QVector<Phase> &phases, cons
         }
     }
 
+    // amounts the texture makes arbitrary: a foil recognised by its line positions alone, or a texture parameter held at its
+    // limit. Every share depends on them through the sum, so none is given (one phase alone stays 100 %)
+    if (res.phases.size() > 1) {
+        QStringList why;
+        for (const RietveldPhase &r : res.phases)
+            if (o.foil.contains(r.name)) why << QStringLiteral("%1 is a foil, recognised by its line positions; its line intensities are no powder's").arg(r.name);
+        for (int i = 0; i < res.params.size(); ++i)
+            if (res.params[i].atBound && m.par[i].kind == March)
+                why << QStringLiteral("the texture of %1 is at the limit of the model (March-Dollase %2)").arg(m.ph[m.par[i].phase].ph.name).arg(res.params[i].value, 0, 'f', 2);
+        if (!why.isEmpty()) {
+            for (RietveldPhase &r : res.phases) r.wt = r.sWt = r.uWt = NAN;
+            res.warnings.push_back({QString(), QStringLiteral("No amounts: %1.").arg(why.join(QStringLiteral("; "))),
+                                    QStringLiteral("Grind (or scrape a coating off its foil), load as a loose powder, measure again."), QStringLiteral("texture-limit")});
+        }
+    }
+
     // warnings
     for (int i = 0; i < res.phases.size(); ++i) {
         const RietveldPhase &r = res.phases[i];

@@ -23,9 +23,11 @@
 - A rolled metal foil whose lines of two or more kinds are many times too strong (aluminium: 220 and 311 a hundred times
   111 and 200) was only "possible". It is now recognised by the positions of its lines alone (four or more, all but one
   weak line found, by chance less than once in 10 000), and the report says that no amounts can be had beside a foil.
+  The Rietveld refinement gives none beside it either, nor when a texture parameter ends at its limit (`texture-limit`).
 - A phase with no line of its own is pointed to the Rietveld refinement, which uses the overlapped lines too.
 - A phase that is both built in and in your own folder (or given with `--cif`) is listed once, as your file (same crystal
-  system and symmetry, cell within 1 %, same elements).
+  system and symmetry, cell within 1 %, the same atoms per cell and the same calculated lines; a structure with vacancies or
+  moved atoms is kept beside the built-in one).
 
 ## 0.3.1 (28 December 2026)
 

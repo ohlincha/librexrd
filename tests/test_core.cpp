@@ -1699,6 +1699,31 @@ void testRietveld() {
     }
 }
 
+static void testRietveldWithheld() {   // texture beyond the model: no amounts from the refinement either
+    const xrd::Phase cor = rietPhase("Corundum_1000032.cif"), al = rietPhase("Aluminium_9008460.cif");
+    xrd::RietveldProfile prof;
+    prof.U = 0.006, prof.V = -0.003, prof.W = 0.003, prof.X = 0.01, prof.Y = {0.02, 0.02};
+    const xrd::Pattern pt = xrd::analyse(rietScan({{cor, al}, {30, 70}, prof, false, 20000, 5}));
+    auto withheld = [](const xrd::Rietveld &r) {
+        bool said = false, none = r.phases.size() == 2;
+        for (const auto &w : r.warnings) said |= w.id == QLatin1String("texture-limit");
+        for (const auto &p : r.phases) none &= !std::isfinite(p.wt);
+        return said && none;
+    };
+    xrd::RietveldOptions o;
+    const xrd::Rietveld plain = xrd::refineRietveld(pt, {cor, al}, o);
+    check(plain.ok && !withheld(plain) && plain.phases.size() == 2 && std::isfinite(plain.phases[0].wt), "rietveld withheld: a powder keeps its amounts");
+    o.foil = {al.name};
+    check(withheld(xrd::refineRietveld(pt, {cor, al}, o)), "rietveld withheld: a foil recognised by positions, no amounts");
+    // corundum far more textured than the model allows (r = 0.25 against the limit 0.4): r ends at the limit, no amounts
+    prof.march = {0.25, 1}, prof.axis = {{0, 0, 1}, {0, 0, 1}};
+    const xrd::Pattern tex = xrd::analyse(rietScan({{cor, al}, {30, 70}, prof, false, 20000, 6}));
+    xrd::RietveldOptions t;
+    t.texture = true, t.axis = {{0, 0, 1}, {0, 0, 1}};
+    const xrd::Rietveld rt = xrd::refineRietveld(tex, {cor, al}, t);
+    check(rt.ok && withheld(rt), "rietveld withheld: texture at the limit, no amounts", rt.phases.value(0).march, 0.4);
+}
+
 static void testBrindley() {   // the microabsorption factor of a sphere, path in and out (Brindley 1945)
     check(std::abs(xrd::brindleyTau(0) - 1) < 1e-12, "Brindley: no contrast, tau 1");
     // small contrast: tau = 1 − a·<2t>, <2t> over a sphere of radius 1 = 3/2 (volume mean of the depth along the beam, doubled)
@@ -1770,6 +1795,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
     const std::pair<const char *, void (*)()> parts[] = {
         {"testRietveld", testRietveld},
         {"testRepeatedPhase", testRepeatedPhase},
+        {"testRietveldWithheld", testRietveldWithheld},
         {"testSecondCell", testSecondCell},
         {"testRoomLimits", testRoomLimits},
         {"testSlitFromFiles", testSlitFromFiles},
