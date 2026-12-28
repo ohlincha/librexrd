@@ -1770,6 +1770,19 @@ static void testRietveldWithheld() {   // texture beyond the model: no amounts f
     t.texture = true, t.axis = {{0, 0, 1}, {0, 0, 1}};
     const xrd::Rietveld rt = xrd::refineRietveld(tex, {cor, al}, t);
     check(rt.ok && withheld(rt), "rietveld withheld: texture at the limit, no amounts", rt.phases.value(0).march, 0.4);
+    // the retry with texture replaces a poor fit only by a settled, determined one
+    prof.march = {0.5, 1};
+    const xrd::Pattern tex2 = xrd::analyse(rietScan({{cor, al}, {30, 70}, prof, false, 200000, 7}));
+    xrd::RietveldOptions ax;
+    ax.axis = {{0, 0, 1}, {0, 0, 1}};
+    for (int it : {4, 40}) {
+        ax.maxIterations = it;
+        const xrd::Rietveld rf = xrd::refineRietveld(tex2, {cor, al}, ax);
+        bool replaced = false;
+        for (const auto &w : rf.warnings) replaced |= w.what.startsWith(QLatin1String("Refined with preferred orientation"));
+        check(rf.ok && (!replaced || (rf.converged && !rf.singular)), "rietveld retry: only a settled texture fit replaces the first", rf.gof, it);
+        if (it == 40) check(replaced && std::abs(rf.phases.value(0).march - 0.5) < 0.05, "rietveld retry: texture found", rf.phases.value(0).march, 0.5);
+    }
 }
 
 static void testRietveldCellFromFile() {   // the cell range is measured from the structure file, not from the search's cell

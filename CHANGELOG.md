@@ -21,7 +21,8 @@
   gets no amount: from such a scan neither peak areas nor a Rietveld refinement give a reliable one (rolled foils, flakes
   lying flat). The report says so and what to do.
 - Rietveld: when the fit without preferred orientation is poor (GOF above 3), it is refined again with it and the better
-  fit kept, with a warning. Textured foils and flakes no longer give amounts far from those of the phase search.
+  fit kept, with a warning, when it settles and its parameters are determined. Textured foils and flakes no longer give
+  amounts far from those of the phase search.
 - A rolled metal foil whose lines of two or more kinds are many times too strong (aluminium: 220 and 311 a hundred times
   111 and 200) was only "possible". It is now recognised by the positions of its lines alone (four or more, all but one
   weak line found, by chance less than once in 10 000), and the report says that no amounts can be had beside a foil.

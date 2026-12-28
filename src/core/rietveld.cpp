@@ -1106,6 +1106,13 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     t.texture = true;
     Rietveld rt = refineOnce(pt, phases, t);
     if (!rt.ok || !(rt.rwp < 0.85 * r.rwp)) return r;
+    if (!rt.converged || rt.singular || !rt.dependent.isEmpty()) {   // a better residual, but no usable result: the first fit stays
+        r.warnings.push_back({QString(), QStringLiteral("A refinement with preferred orientation fitted better (Rwp %1 % → %2 %) but %3; the fit without it is kept.")
+                                             .arg(r.rwp, 0, 'f', 1).arg(rt.rwp, 0, 'f', 1)
+                                             .arg(rt.converged ? QStringLiteral("its parameters depend on each other") : QStringLiteral("did not settle")),
+                              QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("texture")});
+        return r;
+    }
     rt.warnings.prepend({QString(), QStringLiteral("Refined with preferred orientation (March–Dollase), because without it the fit was poor (Rwp %1 % → %2 %). "
                                                    "The amounts depend on the texture model more than their ± says.").arg(r.rwp, 0, 'f', 1).arg(rt.rwp, 0, 'f', 1),
                          QStringLiteral("Grind finer, load without pressing, measure again."), QStringLiteral("texture")});
