@@ -9,7 +9,8 @@
   refined values are the same.
 - Rietveld: a cell may move 1.5 % from its structure file (was 3 %; angles 1.5°); `--cell-range PCT` allows up to 3 %. A main
   phase (a quarter or more of the weight) held at that limit is allowed 3 % by itself. A cell held at its limit is warned of
-  (`cell-limit`): cells of minor phases no longer drift into impossible values on the lines of other phases.
+  (`cell-limit`): cells of minor phases no longer drift into impossible values on the lines of other phases. The range is
+  measured from the structure file, also when the refinement starts from the cell the phase search has already moved.
 - Rietveld: when zero error and sample displacement mirror each other (correlation above 0.95 and one at its limit, or both
   large and opposite), the displacement is held at 0 and the warning `zero-displacement` says so. The two always correlate
   strongly, so the correlation alone is not the test.

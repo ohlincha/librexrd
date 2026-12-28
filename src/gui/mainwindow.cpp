@@ -1170,9 +1170,14 @@ void MainWindow::refine() {
     QVector<xrd::Phase> ph, others;
     double zero = 0;
     QStringList foil;
+    QVector<xrd::Phase> reference;   // the structure files as read: the cell range is measured from them
+    const QVector<xrd::Phase> inUse = referencesInUse();
     for (int i = 0; i < r.matches.size() && i < phases_->rowCount(); ++i)
         if (phases_->item(i, 0) && phases_->item(i, 0)->checkState() == Qt::Checked && !r.matches[i].cell.atoms.isEmpty()) {
             ph << r.matches[i].cell;
+            reference << r.matches[i].cell;
+            for (const xrd::Phase &q : inUse)
+                if (q.name == r.matches[i].cell.name && q.source == r.matches[i].cell.source) { reference.last() = q; break; }
             if (r.matches[i].texFamily == 4) foil << r.matches[i].cell.name;
             if (r.matches[i].verdict == xrd::Match::Present) zero = r.matches[i].shift;
         } else if (!r.matches[i].cell.atoms.isEmpty()) others << r.matches[i].cell;
@@ -1182,7 +1187,7 @@ void MainWindow::refine() {
         return;
     }
     xrd::RietveldOptions o;
-    o.zero = zero, o.foil = foil;
+    o.zero = zero, o.foil = foil, o.reference = reference;
     rietBusy_ = true;
     refine_->setEnabled(false);
     refine_->setText(QStringLiteral("Refining…"));

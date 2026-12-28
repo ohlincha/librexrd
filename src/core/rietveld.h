@@ -26,6 +26,8 @@ struct RietveldOptions {
     double zero = NAN;            // start of the zero error (°), e.g. the offset the phase search found
     double cellRange = 1.5;       // how far a cell may move from the structure file: lengths ± this %, angles ± this in degrees
                                   // (a cell held at that limit is warned of: cell-limit)
+    QVector<Phase> reference;     // per phase its structure file as read: the cell range is measured from it, while the
+                                  // refinement starts from the cell given (the search's); empty or another phase: the one given
     QStringList foil;             // phases the search recognised by their line positions alone (a rolled foil): their line
                                   // intensities are no powder's, so no amounts beside them (texture-limit)
 };

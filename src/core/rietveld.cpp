@@ -439,7 +439,8 @@ bool coversCell(const PhaseModel &pm, const double c[6], double lo, double hi, d
     return true;
 }
 
-Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, double ratio, double mono, int nbg, double lo, double hi, double cellRange = 1.5) {
+Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, double ratio, double mono, int nbg, double lo, double hi, double cellRange = 1.5,
+            const QVector<Phase> &refs = {}) {
     Built b;
     Model &m = b.m;
     m.x = x, m.l1 = l1, m.l2 = l2, m.ratio = std::isfinite(l2) ? ratio : 0;
@@ -459,12 +460,16 @@ Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, do
         cellTies(pm);
         const int ip = int(m.ph.size());
         const double cell[6] = {p.a, p.b, p.c, p.alpha, p.beta, p.gamma};
+        // the range around the structure file's cell (the search may already have moved the cell given)
+        const Phase &rf = i < refs.size() && refs[i].name == p.name && refs[i].system == p.system && validCell(refs[i]) ? refs[i] : p;
+        const double cell0[6] = {rf.a, rf.b, rf.c, rf.alpha, rf.beta, rf.gamma};
         static const char *names[6] = {"a", "b", "c", "alpha", "beta", "gamma"};
         pm.scale = add(makePar(Scale, ip, 0, p.name + QStringLiteral(" scale"), 1, 0, 1e30, 1));
         for (int j = 0; j < 6; ++j)
             if (pm.ci[j] > 0) {
-                const double span = j < 3 ? cellRange / 100 * cell[j] : cellRange;
-                pm.ci[j] = add(makePar(Cell, ip, j, p.name + QLatin1Char(' ') + QLatin1String(names[j]), cell[j], cell[j] - span, cell[j] + span, j < 3 ? cell[j] : 1));
+                const double span = j < 3 ? cellRange / 100 * cell0[j] : cellRange;
+                pm.ci[j] = add(makePar(Cell, ip, j, p.name + QLatin1Char(' ') + QLatin1String(names[j]), std::clamp(cell[j], cell0[j] - span, cell0[j] + span),
+                                       cell0[j] - span, cell0[j] + span, j < 3 ? cell0[j] : 1));
             }
         pm.y = add(makePar(SizeY, ip, 0, p.name + QStringLiteral(" Y"), 0, 0, 2, 0.01));
         pm.march = add(makePar(March, ip, 0, p.name + QStringLiteral(" March-Dollase r"), 1, 0.4, 2.5, 0.1));
@@ -527,7 +532,7 @@ static Rietveld refineOnce(const Pattern &pt, const QVector<Phase> &phases, cons
         bg0.push_back(i < pt.bg.size() ? pt.bg[i] : 0);
     }
     if (x.size() < 50) { res.error = QStringLiteral("Too few points in the range."); return res; }
-    Built b = build(phases, x, pt.l1, pt.l2, pt.ratio, o.monochromator, std::clamp(o.background, 1, 20), x.front(), x.back(), std::clamp(o.cellRange, 0.01, 3.0));
+    Built b = build(phases, x, pt.l1, pt.l2, pt.ratio, o.monochromator, std::clamp(o.background, 1, 20), x.front(), x.back(), std::clamp(o.cellRange, 0.01, 3.0), o.reference);
     Model &m = b.m;
     Vec &v = b.v;
     res.skipped = b.skipped;
