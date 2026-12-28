@@ -617,6 +617,7 @@ void MainWindow::openFiles(const QStringList &paths, bool add) {
         newPaths << p;
         newScans << s;
     }
+    if (!newScans.isEmpty()) dropRefinement();
     if (!add && !newScans.isEmpty()) paths_.clear(), scans_.clear(), plotted_.clear();   // Open starts afresh; Add scans to compare keeps them
     const int before = scans_.size();
     paths_ += newPaths;
@@ -637,9 +638,16 @@ void MainWindow::openExample() {
     analyse();
 }
 
+// a refinement still running no longer belongs to what is shown: its result will be dropped, and Refine is free again
+void MainWindow::dropRefinement() {
+    ++rietGen_;
+    if (rietBusy_) rietBusy_ = false, refine_->setText(QStringLiteral("Refine ticked phases"));
+}
+
 void MainWindow::analyse() {
     if (busy_) return;
     busy_ = true;
+    dropRefinement();   // before the results are rebuilt (events are handled meanwhile)
     const int keep = scan_->currentIndex();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     xrd::Options o;
@@ -656,7 +664,6 @@ void MainWindow::analyse() {
     }
     busy_ = false;
     rietScan_ = -1, riet_ = xrd::Rietveld();   // a new analysis: an old refinement no longer belongs to it
-    ++rietGen_;                                // nor does one still running
     if (rietTabs_) rietText_->clear(), rietDetails_->clear(), rietTabs_->setTabEnabled(1, false), rietTabs_->setTabEnabled(2, false), rietTabs_->setCurrentIndex(0);
     QApplication::restoreOverrideCursor();
     {
@@ -699,6 +706,7 @@ void MainWindow::analyse() {
 
 void MainWindow::clearAll() {
     if (busy_) return;
+    dropRefinement();
     plotted_.clear();
     paths_.clear();
     scans_.clear();
@@ -1183,11 +1191,14 @@ void MainWindow::refine() {
     QThread *t = QThread::create([res, pt, ph, others, o] { *res = xrd::refineRietveld(pt, ph, o); xrd::rietveldMissing(res.get(), pt, others, o.monochromator); });
     connect(t, &QThread::finished, this, [this, res, k, t, gen, path] {
         t->deleteLater();
+        // only into the analysis and scan it was started on: a new analysis, or another scan at this place, drops it; a
+        // dropped worker leaves the busy state and the button to the window (and to a newer worker)
+        if (gen != rietGen_) return;
         rietBusy_ = false;
         refine_->setText(QStringLiteral("Refine ticked phases"));
-        refine_->setEnabled(true);
-        // only into the analysis and scan it was started on: a new analysis, or another scan at this place, drops it
-        if (gen != rietGen_ || k >= results_.size() || paths_.value(k) != path) return;
+        const int now = scan_->currentIndex();
+        refine_->setEnabled(now >= 0 && now < results_.size() && !results_[now].matches.isEmpty());
+        if (k >= results_.size() || paths_.value(k) != path) return;
         riet_ = *res, rietScan_ = k;
         showRefinement();
         emit refined();
