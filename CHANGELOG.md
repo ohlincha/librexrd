@@ -11,7 +11,8 @@
   residuals) together with 0.5 wt% for grain size, microabsorption, structure files and weighing. Help ▸ Instructions, Refinement
   (Rietveld); `docs/rietveld.md`. Several scans with `--json`: one document, `{"program", "content", "format", "scans": [{"scan", ...}]}`
   (one scan: the refinement object alone). Warnings carry stable ids. A fit whose parameters depend on each other gives no ± and
-  names the phases; a step that does not converge is said so.
+  names the phases; a step that does not converge is said so. A phase detected with an uncertain amount is reported as
+  detected with its amount and ±. mol% without a formula uses the formula unit of the atom list.
 - **Tested on the weighed IUCr CPD round-robin mixtures 1a–1h** (corundum, fluorite, zincite; 24 amounts), built-in structures:
   Rietveld rms error 0.53 wt%, peak-area amounts rms 0.92 wt%; LibreXRD 0.2.3 gave 1.09 wt%. With the structures supplied with the
   round robin the refinement gives 0.45 wt%.
