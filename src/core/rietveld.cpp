@@ -378,24 +378,43 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
         if (trace) std::fprintf(stderr, "iteration %d: chi2 %.8g, predicted drop %.4g, N %zu, P %d, lambda %g\n", f.iterations, f.chi2, f.predicted, y.size(), k, lambda);
         bool better = false;
         rejected = 0;
-        while (rejected < 14) {
-            Mat B = A;
-            for (int a = 0; a < k; ++a) B[a][a] = A[a][a] * (1 + lambda) + 1e-30;
-            Vec d;
-            Vec nv = v;
-            if (!solveLinear(B, g, &d)) { ++f.solveFailures, lambda *= 6, ++rejected; continue; }
-            for (int a = 0; a < k; ++a) {
-                const Par &p = m.par[f.active[a]];
-                nv[f.active[a]] = std::clamp(v[f.active[a]] + d[a], p.lo, p.hi);
+        // the tries (λ × 6 after each rejected one) a few at a time in parallel threads, then taken in order: the first that
+        // lowers χ² is the one the tries one after the other would have taken
+        const int batch = std::clamp(int(std::thread::hardware_concurrency()), 1, 4);
+        while (rejected < 14 && !better) {
+            const int nb = std::min(batch, 14 - rejected);
+            std::vector<double> lam(nb), chi(nb, NAN);
+            std::vector<Vec> nvs(nb, v);
+            std::vector<char> solved(nb, 0);
+            for (int b = 0; b < nb; ++b) lam[b] = b ? lam[b - 1] * 6 : lambda;
+            std::atomic<int> next{0};
+            auto work = [&] {
+                for (int b; (b = next++) < nb;) {
+                    Mat B = A;
+                    for (int a = 0; a < k; ++a) B[a][a] = A[a][a] * (1 + lam[b]) + 1e-30;
+                    Vec d;
+                    if (!(solved[b] = solveLinear(B, g, &d))) continue;
+                    for (int a = 0; a < k; ++a) {
+                        const Par &p = m.par[f.active[a]];
+                        nvs[b][f.active[a]] = std::clamp(v[f.active[a]] + d[a], p.lo, p.hi);
+                    }
+                    Vec c;
+                    m.eval(nvs[b], &c, nullptr, true);
+                    chi[b] = chiSquare(y, w, c);
+                }
+            };
+            std::vector<std::thread> pool;
+            for (int t = 1; t < nb; ++t) pool.emplace_back(work);
+            work();
+            for (auto &t : pool) t.join();
+            for (int b = 0; b < nb; ++b) {
+                if (!solved[b]) { ++f.solveFailures, lambda *= 6, ++rejected; continue; }
+                if (std::isfinite(chi[b]) && chi[b] < f.chi2) {
+                    v = nvs[b], f.chi2 = chi[b], lambda = std::max(lambda / 5, 1e-7), better = true;
+                    break;
+                }
+                lambda *= 6, ++rejected;
             }
-            Vec c;
-            m.eval(nv, &c, nullptr);
-            const double chi = chiSquare(y, w, c);
-            if (std::isfinite(chi) && chi < f.chi2) {
-                v = nv, f.chi2 = chi, lambda = std::max(lambda / 5, 1e-7), better = true;
-                break;
-            }
-            lambda *= 6, ++rejected;
         }
         if (!better) { f.exhausted = true; break; }   // no step lowers χ²: at the minimum, or stuck (decided below)
     }
