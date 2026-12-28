@@ -1732,6 +1732,32 @@ static void testRepeatedPhase() {   // a CIF that repeats a built-in structure i
     check(!xrd::sameCrystal(al, cuP) && !xrd::sameCrystal(cuP, ni2) && xrd::sameCrystal(cuP, cuP), "repeated phase: Al, Cu, Ni told apart");
 }
 
+void testMinorBesideStrong() {   // a few wt% of two phases beside a strong main phase: all three found, with amounts
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    auto named = [&](const QString &n) -> const xrd::Phase & { for (const auto &p : lib) if (p.name.contains(n)) return p; return lib[0]; };
+    const QString co = named("corundum").name, si = named("Si").name, fl = named("fluorite").name;
+    for (double zero : {-0.05, 0.0, 0.05})
+        for (unsigned seed : {3u, 4u}) {
+            QVector<Refl> refl;
+            double top = 0;
+            for (const auto &[n, wt] : QVector<QPair<QString, double>>{{co, 90}, {si, 5}, {fl, 5}}) {
+                const xrd::Phase &p = named(n);
+                for (const auto &r : xrd::absolutePattern(p, 1.5406, 92, 8)) refl << Refl{r.d, wt * p.volume() / xrd::cellContent(p).mass * r.intensity}, top = std::max(top, refl.last().height);
+            }
+            for (Refl &r : refl) r.height *= 10000 / top;
+            const xrd::Scan s = synthetic(refl, 40, 0.5, seed, 1000, zero);   // the lines of Si and CaF₂ 0.2-0.6° apart, as wide as that
+            QStringList present, why;
+            for (const auto &m : xrd::matchPhases(xrd::analyse(s), lib)) {
+                if (m.verdict == xrd::Match::Present && m.twinOf.isEmpty()) present << lib[m.phase].name;
+                if (lib[m.phase].name == si || lib[m.phase].name == fl) why << lib[m.phase].name + ": " + m.why;
+            }
+            present.sort();
+            QStringList want{co, si, fl};
+            want.sort();
+            check(present == want, qPrintable(QStringLiteral("minor beside strong, zero %1 seed %2: %3 [%4]").arg(zero).arg(seed).arg(present.join(", "), why.join(" | "))));
+        }
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     xrd::setGrainSize(0);   // calculated patterns have no microabsorption
@@ -1755,6 +1781,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testSampleCellUncertainty", testSampleCellUncertainty},
         {"testCellFromFewLines", testCellFromFewLines},
         {"testMinorBesideClear", testMinorBesideClear},
+        {"testMinorBesideStrong", testMinorBesideStrong},
         {"testMinorRepairs", testMinorRepairs},
         {"testNotIdentified", testNotIdentified},
         {"testWeakAndBroad", testWeakAndBroad},

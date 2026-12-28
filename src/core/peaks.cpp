@@ -271,6 +271,65 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
         v = out;
     };
     merge(pt.peaks);
+    // two lines closer than the search window (a minor phase's line beside another's, two phases of nearly the same cell) come
+    // out as one wide peak. A peak much wider than its strong neighbours is fitted again as two lines of their width and shape;
+    // the two are kept when they describe it better than one line of free width and shape (as many parameters) and each stands
+    // minSnr σ on its own. A broad line of small crystallites keeps its own shape: two narrow lines do not fit it better.
+    {
+        QVector<Peak> wide = pt.peaks;
+        QVector<const Peak *> strong;
+        for (const Peak &p : wide) if (p.fitted && p.snr >= 15 && std::isfinite(p.eta)) strong << &p;
+        QVector<Peak> out;
+        for (const Peak &p : wide) {
+            QVector<const Peak *> near;
+            for (const Peak *q : strong) if (q != &p) near << q;
+            if (!p.fitted || p.snr < 2 * o.minSnr || near.size() < 4) { out << p; continue; }
+            std::partial_sort(near.begin(), near.begin() + 4, near.end(), [&](const Peak *a, const Peak *b) { return std::abs(a->tth - p.tth) < std::abs(b->tth - p.tth); });
+            double fw[4], et[4];
+            for (int j = 0; j < 4; ++j) fw[j] = near[j]->fwhm, et[j] = near[j]->eta;
+            std::sort(fw, fw + 4), std::sort(et, et + 4);
+            const double f = 0.5 * (fw[1] + fw[2]), e = 0.5 * (et[1] + et[2]);
+            if (!(p.fwhm > 1.6 * f)) { out << p; continue; }
+            const double half = 0.5 * o.fitWindow * f + p.fwhm, x0 = p.tth;
+            QVector<double> fx, fy, fwt;
+            for (int k = 0; k < n; ++k)
+                if (std::abs(x[k] - x0) <= half) fx << x[k], fy << net[k], fwt << 1 / sqr(sigma(k));
+            if (fx.size() < 12) { out << p; continue; }
+            const bool k2 = std::isfinite(pt.l2);
+            auto line = [&](double t, double at, double h, double fwhm, double eta) {
+                double v = h * pseudoVoigt(t, at, fwhm, eta);
+                if (k2) v += pt.ratio * h * pseudoVoigt(t, kAlpha2Position(at, pt.l1, pt.l2), fwhm, eta);
+                return v;
+            };
+            auto one = [&](double t, const std::array<double, 6> &q) { return line(t, q[0], q[1], q[2], q[3]) + q[4] + q[5] * (t - x0); };
+            auto two = [&](double t, const std::array<double, 6> &q) { return line(t, q[0], q[1], f, e) + line(t, q[2], q[3], f, e) + q[4] + q[5] * (t - x0); };
+            auto chi2 = [&](auto model, const auto &q) { double c = 0; for (int i = 0; i < fx.size(); ++i) c += fwt[i] * sqr(fy[i] - model(fx[i], q)); return c; };
+            const double hmax = 10 * std::max(p.height, 1.0) + 10;
+            std::array<double, 6> q1{p.tth, p.height, p.fwhm, std::clamp(p.eta, 0.0, 1.0), 0, 0};
+            fitLm<6>(fx, fy, fwt, q1, one, {x0 - p.fwhm, 0, step / 2, 0, -hmax, -hmax}, {x0 + p.fwhm, hmax, 10 * p.fwhm, 1, hmax, hmax});
+            const double c1 = chi2(one, q1);
+            double c2 = INFINITY;
+            std::array<double, 6> best{};
+            for (double sep : {0.5, 0.8, 1.2}) {   // starts: the two lines that far apart, in widths of one line
+                std::array<double, 6> q{x0 - 0.5 * sep * f, 0.6 * p.height, x0 + 0.5 * sep * f, 0.6 * p.height, 0, 0};
+                if (!fitLm<6>(fx, fy, fwt, q, two, {x0 - p.fwhm, 0, x0 - p.fwhm, 0, -hmax, -hmax}, {x0 + p.fwhm, hmax, x0 + p.fwhm, hmax, hmax, hmax})) continue;
+                if (const double c = chi2(two, q); c < c2) c2 = c, best = q;
+            }
+            if (!(c2 < 0.8 * c1 && c1 - c2 > 25) || std::abs(best[2] - best[0]) < 0.5 * f) { out << p; continue; }
+            for (int j : {0, 2}) {
+                Peak s = p;
+                s.tth = best[j], s.height = best[j + 1], s.fwhm = f, s.eta = e, s.sigmaTth = NAN;
+                s.area = s.height * f / 2 * (e * kPi + (1 - e) * std::sqrt(kPi / std::log(2.0)));
+                int i = 0;
+                while (i + 1 < n && x[i] < s.tth) ++i;
+                s.snr = s.height / sigma(i), s.d = dSpacing(s.tth, pt.l1);
+                s.sigmaTth = 0.5 * f / std::max(s.snr, 1.0);   // the error of a fitted position: about width / (2 SNR)
+                if (s.snr >= o.minSnr) out << s;
+            }
+        }
+        std::sort(out.begin(), out.end(), [](const Peak &a, const Peak &b) { return a.tth < b.tth; });
+        pt.peaks = out;
+    }
     // weak peaks: their own width and shape are poorly defined (the fit drifts to a narrow Gaussian and the local background takes
     // the tails), which made their areas too small. Their area is fitted again with the width and shape of the five nearest strong
     // peaks (position, height and the local background free); width, shape and height as listed stay those of the free fit.
