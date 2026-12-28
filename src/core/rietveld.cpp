@@ -7,11 +7,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <numeric>
 #include <tuple>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 namespace xrd {
@@ -107,15 +109,19 @@ struct PhaseModel {
     StructureTerms terms;                   // reflections by symmetry orbit; |F|² recalculated when the cell changes
     mutable double fCell[6] = {NAN, NAN, NAN, NAN, NAN, NAN};
     mutable std::vector<double> f2;         // m|F|² per group at fCell
-    void structureAt(const double c[6], const std::array<double, 6> &g) const {
-        if (std::equal(c, c + 6, fCell)) return;
-        f2.resize(terms.groups.size());
+    // m|F|² at cell c: the cached one, or recalculated into the cache; with scratch (evaluations running in parallel) the cache
+    // is only read and a new cell's values go into *scratch
+    const std::vector<double> &structureAt(const double c[6], const std::array<double, 6> &g, std::vector<double> *scratch = nullptr) const {
+        if (std::equal(c, c + 6, fCell)) return f2;
+        std::vector<double> &out = scratch ? *scratch : f2;
+        out.resize(terms.groups.size());
         for (int i = 0; i < terms.groups.size(); ++i) {
             const auto &L = terms.groups[i];
             const double qq = g[0] * L.h * L.h + g[1] * L.k * L.k + g[2] * L.l * L.l + 2 * (g[3] * L.h * L.k + g[4] * L.h * L.l + g[5] * L.k * L.l);
-            f2[i] = terms.f2(i, std::sqrt(std::max(qq, 0.0)) / 2);
+            out[i] = terms.f2(i, std::sqrt(std::max(qq, 0.0)) / 2);
         }
-        std::copy(c, c + 6, fCell);
+        if (!scratch) std::copy(c, c + 6, fCell);
+        return out;
     }
     int ci[6] = {-1, -1, -1, -1, -1, -1};   // parameter of each free cell value, -1: fixed or tied
     int tie[6] = {0, 1, 2, 3, 4, 5};        // the cell value each one copies
@@ -145,7 +151,8 @@ struct Model {
     }
     // per phase the pattern for S = 1 (unit), and the total with background
     // false (and NaN everywhere) when a cell is not a real one
-    bool eval(const Vec &v, Vec *total, Mat *unit) const {
+    // parallel: called from several threads at once (the structure cache is then only read)
+    bool eval(const Vec &v, Vec *total, Mat *unit, bool parallel = false) const {
         const int n = int(x.size());
         Mat u(ph.size(), Vec(n, 0));
         for (size_t p = 0; p < ph.size(); ++p) {
@@ -162,7 +169,8 @@ struct Model {
             double c[6];
             cellOf(int(p), v, c);
             const auto g = reciprocal(c);
-            m.structureAt(c, g);
+            std::vector<double> scratch;
+            const std::vector<double> &f2 = m.structureAt(c, g, parallel ? &scratch : nullptr);
             const double v2 = std::pow(cellVolume(c), 2);
             const double Y = m.y >= 0 ? v[m.y] : 0, r = m.march >= 0 ? v[m.march] : 1;
             Phase tex = m.ph;
@@ -184,7 +192,7 @@ struct Model {
                     const double H = std::pow(std::pow(hg, 5) + 2.69269 * std::pow(hg, 4) * hl + 2.42843 * std::pow(hg, 3) * hl * hl + 4.47163 * hg2 * std::pow(hl, 3) + 0.07842 * hg * std::pow(hl, 4) + std::pow(hl, 5), 0.2);
                     const double q = hl / H, eta = std::clamp(1.36603 * q - 0.47719 * q * q + 0.11116 * q * q * q, 0.0, 1.0);
                     const double reach = H * (6 + 40 * eta);
-                    const double I = w * m.f2[li] / v2 * lp(th) * T / taperedArea(eta, 6 + 40 * eta);
+                    const double I = w * f2[li] / v2 * lp(th) * T / taperedArea(eta, 6 + 40 * eta);
                     if (pos + reach < xlo || pos - reach > xhi) continue;
                     const int i0 = int(std::lower_bound(x.begin(), x.end(), pos - reach) - x.begin());
                     const double cg = 2 * std::sqrt(std::log(2) / kPi) / H, kg = 4 * std::log(2) / (H * H), cl = 2 / (kPi * H), kl = 4 / (H * H);
@@ -272,18 +280,31 @@ void normal(const Model &m, const Vec &v, const Vec &y, const Vec &w, const std:
     m.eval(v, calc, &unit);
     const int n = int(y.size()), k = int(act.size());
     Mat J(k, Vec(n, 0));
+    std::vector<int> numeric;
     for (int a = 0; a < k; ++a) {
         const Par &p = m.par[act[a]];
         if (p.kind == Scale) J[a] = unit[p.phase];
         else if (p.kind == Bg) J[a] = m.cheb[p.index];
-        else {
+        else numeric.push_back(a);
+    }
+    // finite differences, one parameter per thread at a time: each column is computed exactly as one after the other would be
+    std::atomic<int> next{0};
+    auto work = [&] {
+        for (int j; (j = next++) < int(numeric.size());) {
+            const int a = numeric[j];
+            const Par &p = m.par[act[a]];
             const double h = 1e-4 * std::max(std::abs(v[act[a]]), p.typ);
             Vec vp = v, vm = v, cp, cm;
             vp[act[a]] += h, vm[act[a]] -= h;
-            const bool okp = m.eval(vp, &cp, nullptr), okm = m.eval(vm, &cm, nullptr);   // one-sided at the edge of real cells
+            const bool okp = m.eval(vp, &cp, nullptr, true), okm = m.eval(vm, &cm, nullptr, true);   // one-sided at the edge of real cells
             for (int i = 0; i < n; ++i) J[a][i] = okp && okm ? (cp[i] - cm[i]) / (2 * h) : okp ? (cp[i] - (*calc)[i]) / h : okm ? ((*calc)[i] - cm[i]) / h : 0;
         }
-    }
+    };
+    const int nt = std::clamp(int(std::thread::hardware_concurrency()), 1, std::max(1, int(numeric.size())));
+    std::vector<std::thread> pool;
+    for (int t = 1; t < nt; ++t) pool.emplace_back(work);
+    work();
+    for (auto &t : pool) t.join();
     A->assign(k, Vec(k, 0)), g->assign(k, 0);
     for (int i = 0; i < n; ++i) {
         const double r = w[i] * (y[i] - (*calc)[i]);
