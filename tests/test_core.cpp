@@ -1655,6 +1655,32 @@ void testRietveld() {
         const xrd::Rietveld cut = xrd::refineRietveld(pt, {cor, flu}, o);
         check(cut.ok && !cut.converged, "rietveld misfit: cut off is not settled");
     }
+    {   // a cell may move 1.5 % from its structure file by default (3 % until 0.3.1): 1.2 % off is reached; with a range of 0.5 %
+        // the cell of the minor phase is held at the limit and said so
+        const xrd::Pattern pt = xrd::analyse(rietScan({{cor, moved(si, 1.012, 1.012)}, {85, 15}, prof, false, 20000, 31}));
+        const xrd::Rietveld r = xrd::refineRietveld(pt, {cor, si});
+        check(r.ok && r.phases.size() == 2 && std::abs(r.phases[1].a / si.a - 1.012) < 0.0005, "rietveld cell range: 1.2 % reached", r.phases.value(1).a / si.a, 1.012);
+        for (const auto &w : r.warnings) check(w.id != QLatin1String("cell-limit"), "rietveld cell range: no limit warning within range");
+        xrd::RietveldOptions o;
+        o.cellRange = 0.5;
+        const xrd::Rietveld held = xrd::refineRietveld(pt, {cor, si}, o);
+        bool said = false;
+        for (const auto &w : held.warnings) said |= w.id == QLatin1String("cell-limit") && w.phase == si.name;
+        check(held.ok && held.phases.size() == 2 && std::abs(held.phases[1].a / si.a - 1.005) < 1e-6, "rietveld cell range: held at +0.5 %", held.phases.value(1).a / si.a, 1.005);
+        check(said, "rietveld cell range: cell-limit warned");
+    }
+    {   // zero and displacement mirroring each other (large and opposite, |r| > 0.95): displacement held at 0, said so; the zero
+        // error then takes both, and the fit stays good
+        RietCase c{{cor}, {1}, prof, false, 20000, 41};
+        c.prof.zero = 0.6, c.prof.displacement = -0.55;
+        xrd::RietveldOptions o;
+        o.tthMin = 24, o.tthMax = 70;
+        const xrd::Rietveld r = xrd::refineRietveld(xrd::analyse(rietScan(c)), {cor}, o);
+        bool said = false;
+        for (const auto &w : r.warnings) said |= w.id == QLatin1String("zero-displacement");
+        check(r.ok && said && r.profile.displacement == 0, "rietveld zero/displacement: displacement held", r.profile.displacement, 0);
+        check(r.ok && r.gof < 1.5, "rietveld zero/displacement: fit still good", r.gof, 1.5);
+    }
     {   // reflections by symmetry orbit: in fcc Ni, 333 and 511 share d and |F| but are not equivalent (texture tells them apart)
         const xrd::Phase ni = rietPhase("Nickel_4320486.cif");
         const xrd::StructureTerms t = xrd::structureTerms(ni, 0.709319, 0.1, 1.6);   // Mo Kα: 333 lies beyond the reach of Cu

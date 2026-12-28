@@ -47,7 +47,7 @@ of the minimum (parameters at a bound, pushed out, and parameters the scan says 
 a perfect fit. On real scans with thousands of points the fit often crawls along a long valley (correlated widths, cells of
 minor phases): χ² falls by a hair each iteration while the undamped step, never accepted, predicts more. Such a step counts as
 settled when the last three iterations together lowered χ² by less than t, or when no step lowers χ² and the predicted drop is
-below 10 t. (Up to 0.3.1 the test was an absolute 0.05, which real scans almost never met.) An exact fit (χ² = 0) counts as converged; a step in which no parameter changes the pattern refines
+below 10 t. The relative tests apply only from the fourth iteration on. (Up to 0.3.1 the test was an absolute 0.05, which real scans almost never met.) An exact fit (χ² = 0) counts as converged; a step in which no parameter changes the pattern refines
 nothing and is said so, not called converged. A step that ends without it is said so in its line (all iterations used, or no step lowered χ², and steps whose equations
 could not be solved); the next step starts from there, and the result counts as settled only when the last step settled.
 
@@ -154,3 +154,9 @@ its remaining error (rms 0.92 wt%) has another cause.
 The built-in structures are COD entries (CC0) with isotropic or anisotropic thermal parameters where a suitable entry exists
 (anisotropic ones are reduced to B_eq). Al, Fe, NaF, LiF, LiOH, Co₃O₄ and AlF₃ have none yet; the refinement then assumes
 B = 0.5 Å² and says so. Sources and the reasons for each choice: `resources/phases/README.md`.
+
+Cell range: lengths may move ± 1.5 % and angles ± 1.5° from the structure file (`cellRange`, `--cell-range`, at most 3 %). A
+phase with a quarter or more of the weight whose cell is held at that limit after the cell step is allowed 3 % and the step is
+done again; minor phases stay held (warning cell-limit). Zero and displacement: after the cell step, when their correlation is
+above 0.95 (it nearly always is: cos θ changes little over a scan) and one of them is at its limit, or both exceed 0.3° with
+opposite signs, the displacement is held at 0 and the step done again (warning zero-displacement).

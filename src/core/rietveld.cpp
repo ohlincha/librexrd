@@ -221,7 +221,8 @@ struct Model {
 // while the undamped step predicts more but is never accepted: it counts as settled too when the last three iterations
 // together lowered χ² by less than t (forty more would not gain one scaled ESD's worth), or when no step lowers χ² at all and
 // the predicted drop is below 10 t (within about one scaled ESD). A floor of 1e-9 χ² allows for rounding in the
-// finite-difference derivatives.
+// finite-difference derivatives. The two relative tests apply only after three iterations, so that a fit far from its minimum
+// (a large χ² with a small gradient, e.g. lines not yet overlapping) does not stop at once.
 constexpr double kSettle = 0.05;
 struct Fit {
     bool converged = false, singular = false;
@@ -328,7 +329,7 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
         const double t = std::max({kSettle, 0.1 * f.chi2 / dof, 1e-9 * f.chi2});
         const size_t h = f.history.size();
         const bool crawl = (h >= 3 && f.history[h - 3] - f.chi2 < t) || (f.exhausted && f.predicted <= 10 * t);
-        return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && (f.predicted <= t || crawl));
+        return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && (f.predicted <= std::max(kSettle, 1e-9 * f.chi2) || (h >= 3 && (f.predicted <= t || crawl))));
     };
     static const bool trace = qEnvironmentVariableIsSet("LIBREXRD_RIETVELD_TRACE");
     for (f.iterations = 0; f.iterations < maxIt; ++f.iterations) {
@@ -436,7 +437,7 @@ bool coversCell(const PhaseModel &pm, const double c[6], double lo, double hi, d
     return true;
 }
 
-Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, double ratio, double mono, int nbg, double lo, double hi) {
+Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, double ratio, double mono, int nbg, double lo, double hi, double cellRange = 1.5) {
     Built b;
     Model &m = b.m;
     m.x = x, m.l1 = l1, m.l2 = l2, m.ratio = std::isfinite(l2) ? ratio : 0;
@@ -460,7 +461,7 @@ Built build(const QVector<Phase> &phases, const Vec &x, double l1, double l2, do
         pm.scale = add(makePar(Scale, ip, 0, p.name + QStringLiteral(" scale"), 1, 0, 1e30, 1));
         for (int j = 0; j < 6; ++j)
             if (pm.ci[j] > 0) {
-                const double span = j < 3 ? 0.03 * cell[j] : 3;
+                const double span = j < 3 ? cellRange / 100 * cell[j] : cellRange;
                 pm.ci[j] = add(makePar(Cell, ip, j, p.name + QLatin1Char(' ') + QLatin1String(names[j]), cell[j], cell[j] - span, cell[j] + span, j < 3 ? cell[j] : 1));
             }
         pm.y = add(makePar(SizeY, ip, 0, p.name + QStringLiteral(" Y"), 0, 0, 2, 0.01));
@@ -524,7 +525,7 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
         bg0.push_back(i < pt.bg.size() ? pt.bg[i] : 0);
     }
     if (x.size() < 50) { res.error = QStringLiteral("Too few points in the range."); return res; }
-    Built b = build(phases, x, pt.l1, pt.l2, pt.ratio, o.monochromator, std::clamp(o.background, 1, 20), x.front(), x.back());
+    Built b = build(phases, x, pt.l1, pt.l2, pt.ratio, o.monochromator, std::clamp(o.background, 1, 20), x.front(), x.back(), std::clamp(o.cellRange, 0.01, 3.0));
     Model &m = b.m;
     Vec &v = b.v;
     res.skipped = b.skipped;
@@ -588,9 +589,74 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     // a step that does not settle is said so in its line; the next one starts from where it ended. The result counts as
     // settled only when the last step settled.
     QString stopped;
+    // zero and displacement (D cos θ) differ only by how they change with angle: over a short range, or with few lines, they
+    // mirror each other and run to their limits; then the displacement is held at 0 and the step done again
+    double zeroDispCorr = NAN;
+    static const bool trace = qEnvironmentVariableIsSet("LIBREXRD_RIETVELD_TRACE");
+    auto corrZeroDisp = [&]() -> double {
+        const auto iz = std::find(fit.active.begin(), fit.active.end(), m.zero), id = std::find(fit.active.begin(), fit.active.end(), m.disp);
+        if (iz == fit.active.end() || id == fit.active.end()) return NAN;
+        if (fit.singular) {
+            const bool both = std::find(fit.dependent.begin(), fit.dependent.end(), m.zero) != fit.dependent.end()
+                              && std::find(fit.dependent.begin(), fit.dependent.end(), m.disp) != fit.dependent.end();
+            return both ? 1.0 : NAN;
+        }
+        if (fit.cov.empty()) return NAN;
+        const int a = int(iz - fit.active.begin()), b = int(id - fit.active.begin());
+        return fit.cov[a][b] / std::sqrt(fit.cov[a][a] * fit.cov[b][b]);
+    };
     for (size_t si = 0; si < steps.size(); ++si) {
         steps[si].on();
+        const Vec before = v;
         runStep(steps[si].what);
+        if (si == 1 && m.par[m.disp].on) {
+            const double r = corrZeroDisp();
+            // the two always correlate strongly (cos θ hardly changes over a scan; typically |r| > 0.99), and both are then still
+            // determined; held only when they correlate and run away together: one at its limit, or both large and opposite
+            const double z = v[m.zero], d = v[m.disp];
+            const bool atLimit = std::abs(z) > 0.99 * m.par[m.zero].hi || std::abs(d) > 0.99 * m.par[m.disp].hi;
+            const bool mirror = std::abs(z) > 0.3 && std::abs(d) > 0.3 && z * d < 0;
+            if (trace) std::fprintf(stderr, "zero %.4f, displacement %.4f, correlation %.6f\n", z, d, r);
+            if (std::isfinite(r) && std::abs(r) > 0.95 && (atLimit || mirror || fit.singular)) {
+                zeroDispCorr = r;
+                v = before;
+                v[m.disp] = 0, m.par[m.disp].on = false;
+                runStep(steps[si].what + QStringLiteral(" (again, displacement held at 0)"));
+            }
+        }
+        // a main phase (a quarter or more of the weight) whose cell is held at the default range may really differ that much from
+        // its structure file (another composition of the same structure): its range is widened to 3 % and the step done again.
+        // Minor phases stay held (their cells drift into impossible values on lines of others) and are warned of.
+        if (si == 1 && o.cellRange < 3) {
+            double total = 0;
+            std::vector<double> mass(m.ph.size(), 0);
+            for (size_t p = 0; p < m.ph.size(); ++p) {
+                double c[6];
+                m.cellOf(int(p), v, c);
+                mass[p] = std::max(0.0, v[m.ph[p].scale]) * m.ph[p].mass * cellVolume(c);
+                if (std::isfinite(mass[p])) total += mass[p];
+            }
+            bool widened = false;
+            for (size_t p = 0; p < m.ph.size(); ++p) {
+                if (!(total > 0 && mass[p] >= 0.25 * total)) continue;
+                bool held = false;
+                for (int j = 0; j < 6; ++j) {
+                    const int ip = m.ph[p].ci[j];
+                    if (ip < 0) continue;
+                    const Par &q = m.par[ip];
+                    held |= std::abs(v[ip] - q.lo) < 1e-9 * std::abs(q.lo) + 1e-12 || std::abs(v[ip] - q.hi) < 1e-9 * std::abs(q.hi) + 1e-12;
+                }
+                if (!held) continue;
+                for (int j = 0; j < 6; ++j) {
+                    const int ip = m.ph[p].ci[j];
+                    if (ip < 0) continue;
+                    const double c0 = 0.5 * (m.par[ip].lo + m.par[ip].hi), span = j < 3 ? 0.03 * c0 : 3;
+                    m.par[ip].lo = c0 - span, m.par[ip].hi = c0 + span;
+                }
+                widened = true;
+            }
+            if (widened) runStep(steps[si].what + QStringLiteral(" (again, a main phase's cell allowed 3 %)"));
+        }
         if (fit.singular) { stopped = steps[si].what; break; }
     }
     if (stopped.isEmpty() && !fit.converged) stopped = steps.back().what;
@@ -614,6 +680,9 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             stopped = !fit.converged || fit.singular ? QStringLiteral("again with the reflections of the refined cells") : QString();
         }
     }
+    if (std::isfinite(zeroDispCorr))
+        res.warnings.push_back({QString(), QStringLiteral("Zero error and sample displacement could not be told apart (correlation %1): the displacement was held at 0 and the zero error takes both.").arg(zeroDispCorr, 0, 'f', 2),
+                                QStringLiteral("Cell lengths may carry a small common shift; an internal standard (e.g. Si) separates the two."), QStringLiteral("zero-displacement")});
     if (!stopped.isEmpty()) {
         res.converged = false;
         if (!fit.singular || !fit.converged)
@@ -863,7 +932,14 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     for (int i = 0; i < res.params.size(); ++i) {   // widths may rest at 0; a cell, zero, displacement or texture at its limit is suspect
         const RietveldParam &p = res.params[i];
         const Kind k = m.par[i].kind;
-        if (p.atBound && (k == Cell || k == Zero || k == Disp || k == March)) res.warnings.push_back({QString(), QStringLiteral("%1 reached its limit (%2).").arg(p.name).arg(p.value, 0, 'g', 6),
+        if (p.atBound && k == Cell) {
+            res.warnings.push_back({m.ph[m.par[i].phase].ph.name, QStringLiteral("%1 was held at the limit of the range allowed (%2, ± %3 %4 of the structure file).")
+                                    .arg(p.name).arg(p.value, 0, 'g', 6).arg(m.par[i].index < 3 ? 50 * (m.par[i].hi - m.par[i].lo) / (0.5 * (m.par[i].hi + m.par[i].lo)) : 0.5 * (m.par[i].hi - m.par[i].lo), 0, 'g', 2).arg(m.par[i].index < 3 ? QStringLiteral("%") : QStringLiteral("°")),
+                                    QStringLiteral("The phase may be absent or of another composition; check its lines, or allow a wider range (--cell-range) only if the shift is expected."),
+                                    QStringLiteral("cell-limit")});
+            continue;
+        }
+        if (p.atBound && (k == Zero || k == Disp || k == March)) res.warnings.push_back({QString(), QStringLiteral("%1 reached its limit (%2).").arg(p.name).arg(p.value, 0, 'g', 6),
                                                QStringLiteral("The structure or the start values may not fit this sample."), QStringLiteral("at-limit")});
     }
     if (res.gof > 2) {   // where the fit misses most: windows of 2°
