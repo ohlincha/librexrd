@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Built-in β-Ni(OH)₂ now from COD 9011314 (Ramesh et al. 2006); the former entry was a copy from a licensed database.
+
 ## 0.3.0 (28 December 2026)
 
 - **Rietveld refinement.** In the window: page Phases, **Refine ticked phases** (top right, with the run controls) refines the ticked

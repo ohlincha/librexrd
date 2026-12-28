@@ -37,3 +37,7 @@ result says so): Al (the one candidate came from a paper on another subject), Fe
 candidates), NaF (Na 0.39 against about 0.9), LiF, LiOH, Co₃O₄ and AlF₃ (no candidates with thermal parameters).
 Si keeps 4104917 (B 0.71 against about 0.46): the alternatives had a cell 0.07 % short, which matters for a 2θ
 standard, or B 0.18.
+
+β-Ni(OH)₂: 1548811 replaced by 9011314 (Ramesh, Kamath & Shivakumara 2006, Acta Cryst. B 62, 530; via AMCSD; a 3.12, c 4.61 Å,
+O z 0.2257). The old entry was a COD copy of an entry from a licensed database, which a public program should not ship. The new
+one has no thermal parameters (0.5 Å² is assumed and the result says so) and no H positions (H scatters little).
