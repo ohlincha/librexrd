@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- When none of the references is found, the upper limit of a reference no longer gives the phase not in the library the peak
+  area that the reference itself may have under its own lines: the limit was a little too low.
 - Rietveld refinement several times faster on large cells with broad lines (a minute became a few seconds): the derivatives
   and the damped tries run in parallel threads, with the same results.
 - A phase with many weak calculated lines whose strongest lines are all found, every strong line among them, stayed

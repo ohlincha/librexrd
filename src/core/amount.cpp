@@ -451,12 +451,15 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 }
                 std::sort(most.begin(), most.end());
                 const double least = most.isEmpty() || hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
-                const double rest = total / whole, x = std::isfinite(least) ? 100 * least / (rest + least) : INFINITY;
+                QMap<int, double> on;   // its calculated intensity on each group of peaks
+                for (const Reflection &r : v)
+                    if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) on[g] += r.intensity;
+                // at the most it may have, it takes its share of the peaks where it has lines: the rest is the other phase's
+                double taken = 0;
+                if (std::isfinite(least)) for (auto g = on.cbegin(); g != on.cend(); ++g) taken += std::min(groups[g.key()].area, least * g.value());
+                const double rest = (total - taken) / whole, x = std::isfinite(least) ? 100 * least / (std::max(rest, 0.0) + least) : INFINITY;
                 PhaseLimit lim{m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), gone};
                 if (pass == 0) {   // if it is there: its scale from its peaks, the other peaks a phase that scatters as strongly per gram
-                    QMap<int, double> on;
-                    for (const Reflection &r : v)
-                        if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) on[g] += r.intensity;
                     const double S = ifThere(on, [&](int g) { return groups[g].area; }, [](int) { return true; });
                     double mine = 0;
                     for (auto g = on.cbegin(); g != on.cend(); ++g) mine += std::min(groups[g.key()].area, S * g.value());

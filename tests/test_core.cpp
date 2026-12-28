@@ -1034,6 +1034,24 @@ static void testNothingFoundLimits() {   // no reference present: limits all the
     check(xrd::amountsObject(r)["limits_basis"].toString().contains(QLatin1String("not in the library")), "nothing found: what the limits rest on, in JSON");
 }
 
+// nothing found: area that the reference itself may have, under one of its lines, is not given to the phase not in the library
+static void testNothingFoundOwnShare() {
+    QVector<xrd::Phase> refs;
+    for (const auto &p : xrd::builtInPhases()) if (p.name == QStringLiteral("Si")) refs << p;
+    double limit[2] = {NAN, NAN};
+    for (int b = 0; b < 2; ++b) {
+        QVector<Refl> refl;
+        for (int h = 1; h < 5; ++h) for (int k = 0; k <= h; ++k) for (int l = 0; l <= k; ++l) {
+            const double d = 3.61 / std::sqrt(double(h * h + k * k + l * l));
+            if (xrd::twoTheta(d, 1.540598) < 88) refl << Refl{d, 3000.0 / (h * h + k * k + l * l)};
+        }
+        refl << Refl{5.431 / std::sqrt(3.0), b ? 600.0 : 300.0};   // a small peak where Si has its strongest line
+        const auto r = xrd::analyseScan(synthetic(refl, 60, 0.5, 5), refs);
+        for (const auto &l : r.amounts.limits) if (l.name == QStringLiteral("Si")) limit[b] = l.wt;
+    }
+    check(std::isfinite(limit[0]) && limit[1] >= 0.995 * limit[0], "nothing found: a larger peak on its own line does not lower its limit", limit[1], limit[0]);
+}
+
 void testNotIdentified() {
     xrd::Phase fe;
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
@@ -2075,6 +2093,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testRietveldSpeed", testRietveldSpeed},
         {"testThreadStartFails", testThreadStartFails},
         {"testStrongCutAllFound", testStrongCutAllFound},
+        {"testNothingFoundOwnShare", testNothingFoundOwnShare},
         {"testRepeatedPhase", testRepeatedPhase},
         {"testRietveldWithheld", testRietveldWithheld},
         {"testRietveldCellFromFile", testRietveldCellFromFile},
