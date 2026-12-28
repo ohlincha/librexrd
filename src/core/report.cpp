@@ -500,9 +500,15 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     if (!offsets.isEmpty())
         add(F, Finding::Warning, QStringLiteral("positions"), QStringLiteral("Lines offset from the reference: %1 (sample height or zero error; a foil sits at its own height).").arg(offsets.join(QStringLiteral(", "))),
             QStringLiteral("Check the sample height; for accurate cells add an internal standard (Si, LaB₆)."));
-    if (!present)
-        add(F, Finding::Warning, QStringLiteral("phases"), QStringLiteral("None of the %1 reference(s) is clearly present.").arg(refs.size()),
-            QStringLiteral("Add references for the phases you expect; check the wavelength."));
+    if (!present) {
+        const bool maybe = std::any_of(r.matches.cbegin(), r.matches.cend(), [](const Match &m) { return m.verdict == Match::Possible && m.twinOf.isEmpty(); });
+        add(F, Finding::Warning, QStringLiteral("phases"),
+            QStringLiteral("None of the %1 reference(s) is clearly present.").arg(refs.size())
+                + (pt.peaks.isEmpty() ? QString()
+                   : maybe ? QStringLiteral(" Unless a possible one is confirmed, the peaks belong to a phase not in the library.")
+                           : QStringLiteral(" The peaks belong to a phase not in the library.")),
+            QStringLiteral("Add references for the phases you expect (CIF or card); check the wavelength."));
+    }
     if (!left.isEmpty()) {
         QStringList t;
         for (int k : left) t << f(pt.peaks[k].tth, 2);
@@ -588,7 +594,7 @@ QJsonObject amountsObject(const Result &r) {
     for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"strongest_line_absent_at_deg", num(a.absentAt)}, {"possible", a.possible}};
     for (const Amounts::Reason &x : q.reasons) why << QJsonObject{{"text", x.what}, {"what_to_do", x.todo}, {"no_numbers", x.stops}};
     return {{"scan", r.pt.scan.name}, {"divergence_slit", QJsonObject{{"mode", r.pt.scan.slit == Scan::SlitVariable ? "variable" : r.pt.scan.slit == Scan::SlitFixed ? "fixed" : "not stated"},
-                {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
+                {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"limits_basis", q.limitsBasis.isEmpty() ? QJsonValue() : QJsonValue(q.limitsBasis)}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
             {"not_seen", QJsonObject{{"amorphous_wt_percent", QJsonValue::Null}, {"amorphous_note", QStringLiteral("unknown: not measured; not included in the percentages")},
                                      {"unexplained_peak_intensity_percent", num(100 * q.unexplained)}, {"unexplained_away_from_all_lines_percent", num(100 * q.elsewhere())}, {"phases_below_limit", lim},
                                      {"weak_scatterers", QJsonArray::fromStringList(q.weak)}}},
@@ -689,6 +695,11 @@ QString reportText(const QVector<Result> &results, const Options &o) {
             const auto pm = Amounts::number;
             t += QStringLiteral("  Amounts: %1\n").arg(q.verdictText());
             for (const Amounts::Reason &x : q.reasons) t += QStringLiteral("    %1 %2\n").arg(x.what, x.todo);
+            if (!q.shown() && !q.limitsBasis.isEmpty()) {   // nothing found: the limits all the same
+                QStringList l;
+                for (const PhaseLimit &a : q.limits) if (std::isfinite(a.wt)) l << QStringLiteral("%1 < %2").arg(a.name, f(a.wt, 1));
+                t += QStringLiteral("    Not found, upper limits in wt%, %1: %2\n").arg(q.limitsBasis, l.join(QStringLiteral(", ")));
+            }
             if (q.shown()) {
                 t += QStringLiteral("    %1\n").arg(q.statement());
                 for (const PhaseAmount &a : q.phases) t += QStringLiteral("    %1%2: %3 wt%%5, %4 mol%\n").arg(a.name, a.orElse.isEmpty() ? QString() : QStringLiteral(" or ") + a.orElse.join(QStringLiteral(" or ")), pm(a.wt, a.sWt), pm(a.mol, a.sMol), a.mark());

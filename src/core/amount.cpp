@@ -316,10 +316,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
     QVector<int> found;
     for (int i = 0; i < ms.size(); ++i) if (ms[i].verdict == Match::Present && ms[i].twinOf.isEmpty()) found << i;
     const int n = int(found.size());
-    if (!n) {
-        stop(QStringLiteral("No phase identified."), QStringLiteral("Add references for the phases you expect."), QStringLiteral("no phase"));
-        return out;
-    }
+    if (!n) stop(QStringLiteral("No phase identified."), QStringLiteral("Add references for the phases you expect."), QStringLiteral("no phase"));
     QVector<QVector<Reflection>> lines;
     QStringList noScale;
     static const QRegularExpression cod(QStringLiteral("COD (\\d{7})"));
@@ -422,6 +419,37 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         u.erase(std::remove_if(u.begin(), u.end(), [&](const Reflection &r) { return r.intensity <= least; }), u.end());
         return u;
     };
+    if (!n) {
+        // nothing found: the peaks belong to a phase not in the library, of unknown weight. The most of each reference its clear
+        // lines leave room for (the third smallest over them, as beside phases found), against the peaks taken as a phase
+        // that scatters as strongly per gram as that reference
+        for (int pass = 0; pass < 2; ++pass)
+            for (const Match &m : ms) {
+                if (!m.twinOf.isEmpty() || (m.verdict == Match::Possible) != (pass == 0)) continue;
+                const auto v = linesOf(m);
+                const double top = strongest(v);
+                double hidden = 0, whole = 0;
+                for (const Reflection &r : v) {
+                    if (r.intensity < 0.05 * top || r.tth < lo + width || r.tth > hi - width) continue;
+                    whole += r.intensity, hidden += groupAt(r.tth) >= 0 ? r.intensity : 0;
+                }
+                const auto clear = unseen(v);
+                Vec most;
+                double gone = NAN, high = 0;
+                for (const Reflection &r : clear) {
+                    most << limitNear(r.tth) / r.intensity;
+                    if (r.intensity > high && r.intensity > 0.3 * top) high = r.intensity, gone = r.tth;
+                }
+                std::sort(most.begin(), most.end());
+                const double least = most.isEmpty() || hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
+                const double rest = total / whole, x = std::isfinite(least) ? 100 * least / (rest + least) : INFINITY;
+                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), gone});
+            }
+        if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt); }))
+            out.limitsBasis = QStringLiteral("beside the phase not in the library that gives the peaks, taken to scatter X-rays as strongly per gram as each reference "
+                                             "(it may differ a few times)");
+        return out;
+    }
     // one row per group of peaks, and one per calculated line without a peak
     const int seen = int(groups.size());
     const auto rowsOf = [&](const QVector<QVector<Reflection>> &all) {

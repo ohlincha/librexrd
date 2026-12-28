@@ -5,6 +5,9 @@
 - A phase with many weak calculated lines whose strongest lines are all found, every strong line among them, stayed
   "possible" (for example 6 of 47 lines on a broad hump), because the weak lines it cannot show counted against it. It is
   now also judged on its strongest lines alone, down to the weakest line it needs, and the report says so.
+- When none of the references is found, the report says plainly that the peaks belong to a phase not in the library, and
+  still gives upper limits for the references: measured against the peaks taken as a phase that scatters as strongly per
+  gram as each reference, which the report and the JSON (`limits_basis`) state.
 
 ## 0.3.2 (28 December 2026)
 

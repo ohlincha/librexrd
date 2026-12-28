@@ -975,6 +975,28 @@ static void testStrongLinesOnHump() {   // the strongest lines all found, every 
     }
 }
 
+static void testNothingFoundLimits() {   // no reference present: limits all the same, and the peaks are said to be of another phase
+    const QVector<xrd::Phase> lib = xrd::builtInPhases();
+    QVector<xrd::Phase> refs;
+    for (const auto &p : lib) if (p.name.startsWith(QStringLiteral("α-Al₂O₃")) || p.name == QStringLiteral("Si")) refs << p;
+    check(refs.size() == 2, "library: corundum and Si");
+    // lines of a phase in no library (a cubic cell of 4.71 Å, all hkl)
+    QVector<Refl> refl;
+    for (int h = 1; h < 5; ++h) for (int k = 0; k <= h; ++k) for (int l = 0; l <= k; ++l) {
+        const double d = 4.71 / std::sqrt(double(h * h + k * k + l * l));
+        if (xrd::twoTheta(d, 1.540598) < 88) refl << Refl{d, 3000.0 / (h * h + k * k + l * l)};
+    }
+    const auto r = xrd::analyseScan(synthetic(refl, 60, 0.5, 5), refs);
+    check(r.verdict() == QLatin1String("Phases not identified"), "nothing found");
+    int finite = 0;
+    for (const auto &l : r.amounts.limits) finite += std::isfinite(l.wt) && l.wt > 0 && l.wt < 50;
+    check(finite >= 1, "nothing found: upper limits all the same", finite);
+    const QString text = xrd::reportText({r}, xrd::Options());
+    check(text.contains(QLatin1String("not in the library")), "nothing found: the peaks are of a phase not in the library");
+    check(text.contains(QLatin1String("upper limits")), "nothing found: limits in the report");
+    check(xrd::amountsObject(r)["limits_basis"].toString().contains(QLatin1String("not in the library")), "nothing found: what the limits rest on, in JSON");
+}
+
 void testNotIdentified() {
     xrd::Phase fe;
     const QVector<xrd::Phase> lib = xrd::builtInPhases();
@@ -1942,6 +1964,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testColumnsReader", testColumnsReader},
         {"testCif", testCif},
         {"testBrindley", testBrindley},
+        {"testNothingFoundLimits", testNothingFoundLimits},
         {"testStrongLinesOnHump", testStrongLinesOnHump},
         {"testMatchAndRefine", testMatchAndRefine},
         {"testCards", testCards},

@@ -36,6 +36,7 @@ struct Amounts {
     QVector<Reason> reasons;          // why not "Can be reported", the most important first
     QVector<PhaseAmount> phases;      // the phases found (wt NaN when no amounts are given)
     QVector<ElementAmount> elements;  // empty when no amounts are given
+    QString limitsBasis;              // nothing found: what the limits are measured against
     QVector<PhaseLimit> limits;       // the references not found, "possible" ones first
     double unexplained = NAN;         // share of the peak intensity beyond what the amounts of the phases give (Result::assigned asks for the positions, and 3× of the strength)
     double elsewhere() const { return unexplained - tooStrong; }   // the part where the phases found have no line
