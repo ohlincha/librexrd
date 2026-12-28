@@ -324,6 +324,7 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
             bool repeats = false;   // a line of the split on a peak already found
             for (const Peak *q : others) for (int j : {0, 2}) repeats |= std::abs(best[j] - q->tth) < 0.5 * std::max(f, q->fwhm);
             if (!(c2 < 0.8 * c1 && c1 - c2 > 25) || std::abs(best[2] - best[0]) < 0.5 * f || repeats) { out << p; continue; }
+            QVector<Peak> parts;   // both lines must stand on their own, or the peak stays as it was
             for (int j : {0, 2}) {
                 Peak s = p;
                 s.tth = best[j], s.height = best[j + 1], s.fwhm = f, s.eta = e, s.sigmaTth = NAN;
@@ -332,8 +333,10 @@ Pattern analyse(const Scan &scan, const PeakOptions &o) {
                 while (i + 1 < n && x[i] < s.tth) ++i;
                 s.snr = s.height / sigma(i), s.d = dSpacing(s.tth, pt.l1);
                 s.sigmaTth = 0.5 * f / std::max(s.snr, 1.0);   // the error of a fitted position: about width / (2 SNR)
-                if (s.snr >= o.minSnr) out << s;
+                if (s.snr >= o.minSnr) parts << s;
             }
+            if (parts.size() == 2) out << parts;
+            else out << p;
         }
         std::sort(out.begin(), out.end(), [](const Peak &a, const Peak &b) { return a.tth < b.tth; });
         pt.peaks = out;

@@ -816,7 +816,7 @@ void judge(const Pattern &pt, Match &m, const QSet<int> &shared) {
                 for (int k = 2; k + 2 <= all.size(); ++k) if (at == 0 || all[k] - all[k - 1] > all[at] - all[at - 1]) at = k;
                 if (at > 0 && all[at] - all[at - 1] > std::log(10.0)) farStrong = int(all.size()) - at;
             }
-            if (!m.texFamily && !presentWith && farStrong >= 2 && m.found >= 4 && m.found >= m.lines - 1 && m.chance < 1e-4 && m.score >= 0.8) {
+            if (!m.texFamily && !presentWith && farStrong >= 2 && m.missingStrong.isEmpty() && m.found >= 4 && m.found >= m.lines - 1 && m.chance < 1e-4 && m.score >= 0.8) {
                 m.texFamily = 4, m.texScale = 1, m.texBase = NAN, m.texPeaks.clear();
                 m.consistent = m.peaksHit;
                 m.textured = QStringLiteral("line intensities far from a powder's");
