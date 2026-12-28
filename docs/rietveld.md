@@ -41,10 +41,13 @@ analytic derivatives; the others are by central differences. Every parameter has
 widths ≥ 0, scale ≥ 0); a step that leaves them is cut back. A trial cell that is not a real one (metric not positive
 definite) is rejected; derivatives are one-sided at that edge.
 
-Converged: the undamped Gauss–Newton step from the end would lower χ² by at most 0.05 (weights 1/σ², so χ² rises by 1 for a
-parameter one counting-statistics ESD off), i.e. every parameter is within about 0.2 of that ESD of the minimum (parameters at a
-bound, pushed out, and parameters the scan says nothing about left out). It is not scaled by the misfit (χ²/(N − P)): a poor
-fit does not stop sooner. An exact fit (χ² = 0) counts as converged; a step in which no parameter changes the pattern refines
+Converged: the undamped Gauss–Newton step from the end would lower χ² by at most t = max(0.05, 0.1 χ²/(N − P)) (weights
+1/σ², so χ² rises by χ²/(N − P) for a parameter one scaled ESD off), i.e. every parameter is within about 0.3 of its scaled ESD
+of the minimum (parameters at a bound, pushed out, and parameters the scan says nothing about left out); 0.05 is the floor for
+a perfect fit. On real scans with thousands of points the fit often crawls along a long valley (correlated widths, cells of
+minor phases): χ² falls by a hair each iteration while the undamped step, never accepted, predicts more. Such a step counts as
+settled when the last three iterations together lowered χ² by less than t, or when no step lowers χ² and the predicted drop is
+below 10 t. (Up to 0.3.1 the test was an absolute 0.05, which real scans almost never met.) An exact fit (χ² = 0) counts as converged; a step in which no parameter changes the pattern refines
 nothing and is said so, not called converged. A step that ends without it is said so in its line (all iterations used, or no step lowered χ², and steps whose equations
 could not be solved); the next step starts from there, and the result counts as settled only when the last step settled.
 

@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- Rietveld: a fit that has stopped improving is now called settled. The test was an absolute drop of χ² by 0.05, which scans
+  with thousands of points almost never met, so most real refinements said "did not settle" although the values no longer
+  changed. It is now relative to the misfit per point (χ²/(N − P)), with the old value as a floor, and a fit whose χ² no longer
+  falls over three iterations counts as settled. The refined values are the same.
+
 ## 0.3.1 (28 December 2026)
 
 - Built-in β-Ni(OH)₂ now from COD 9011314 (Ramesh et al. 2006); the former entry was a copy from a licensed database.

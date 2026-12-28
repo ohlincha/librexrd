@@ -11,6 +11,7 @@
 #include <numeric>
 #include <tuple>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 namespace xrd {
@@ -213,10 +214,14 @@ struct Model {
     }
 };
 
-// converged: the Gauss-Newton step from the end would lower χ² by at most kSettle (the weights are 1/σ², so χ² rises by 1
-// for a parameter 1 counting-statistics ESD off), i.e. every parameter is within about 0.2 of its ESD of the minimum (√0.05;
-// parameters at a bound, pushed outwards, left out). Not scaled by χ²/(N − P): a bad fit must not stop sooner. A floor of
-// 1e-9 χ² allows for rounding in the finite-difference derivatives.
+// converged: the Gauss-Newton step from the end would lower χ² by at most t = max(kSettle, 0.1 χ²/(N − P)). The weights are
+// 1/σ², so χ² rises by χ²/(N − P) for a parameter one (scaled) ESD off: t means every parameter within about 0.3 of its
+// scaled ESD of the minimum; kSettle (√0.05: 0.2 ESD) is the floor for a perfect fit. On a real scan with many points the
+// fit then often crawls along a long valley (correlated widths, cells of minor phases), χ² falling by a hair each iteration
+// while the undamped step predicts more but is never accepted: it counts as settled too when the last three iterations
+// together lowered χ² by less than t (forty more would not gain one scaled ESD's worth), or when no step lowers χ² at all and
+// the predicted drop is below 10 t (within about one scaled ESD). A floor of 1e-9 χ² allows for rounding in the
+// finite-difference derivatives.
 constexpr double kSettle = 0.05;
 struct Fit {
     bool converged = false, singular = false;
@@ -224,6 +229,7 @@ struct Fit {
     bool nothing = false;           // no parameter changes the calculated pattern: nothing was refined (not "converged")
     int solveFailures = 0;          // damped normal equations that could not be solved
     double chi2 = NAN, predicted = NAN;   // predicted: the χ² drop of the full step from the end
+    std::vector<double> history;          // χ² at the start of each iteration
     int iterations = 0;
     std::vector<int> active, dependent;   // dependent: parameters (indices into par) in a linear dependence, when singular
     Mat cov;
@@ -318,11 +324,18 @@ Fit marquardt(Model &m, Vec &v, const Vec &y, const Vec &w, int maxIt) {
         Vec gf(free.size()), d;
         for (size_t a = 0; a < free.size(); ++a) { gf[a] = g[free[a]]; for (size_t b = 0; b < free.size(); ++b) Af[a][b] = A[free[a]][free[b]] + (a == b ? 1e-12 * A[free[a]][free[a]] : 0); }
         f.predicted = free.empty() ? 0 : solveLinear(Af, gf, &d) ? std::inner_product(gf.begin(), gf.end(), d.begin(), 0.0) : NAN;
-        return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && f.predicted <= std::max(kSettle, 1e-9 * f.chi2));
+        const int dof = std::max(1, int(y.size()) - k);
+        const double t = std::max({kSettle, 0.1 * f.chi2 / dof, 1e-9 * f.chi2});
+        const size_t h = f.history.size();
+        const bool crawl = (h >= 3 && f.history[h - 3] - f.chi2 < t) || (f.exhausted && f.predicted <= 10 * t);
+        return f.converged = f.chi2 == 0 || (std::isfinite(f.predicted) && (f.predicted <= t || crawl));
     };
+    static const bool trace = qEnvironmentVariableIsSet("LIBREXRD_RIETVELD_TRACE");
     for (f.iterations = 0; f.iterations < maxIt; ++f.iterations) {
         normal(m, v, y, w, f.active, &A, &g, &calc);
         if (settled()) break;
+        f.history.push_back(f.chi2);
+        if (trace) std::fprintf(stderr, "iteration %d: chi2 %.8g, predicted drop %.4g, N %zu, P %d, lambda %g\n", f.iterations, f.chi2, f.predicted, y.size(), k, lambda);
         bool better = false;
         rejected = 0;
         while (rejected < 14) {

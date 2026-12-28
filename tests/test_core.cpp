@@ -1641,6 +1641,20 @@ void testRietveld() {
         for (const auto &p : r.phases) if (p.name != flu.name) check(!std::isfinite(p.wt), "rietveld singular: split not given", p.wt, NAN);
         for (const auto &w : r.warnings) check(w.id != QLatin1String("not-detected") && w.id != QLatin1String("uncertain-amount"), "rietveld singular: no detection claims");
     }
+    {   // settling on a fit that cannot be perfect (a phase missing from the model, many points): it stops improving and must be
+        // called settled; the same fit cut off after two iterations of a step must not be
+        RietCase c{{cor, flu, rietPhase("ZnO_2300450.cif")}, {55, 35, 10}, prof, false, 60000, 21};
+        c.prof.Y = {0.02, 0.03, 0.01};
+        const xrd::Pattern pt = xrd::analyse(rietScan(c));
+        const xrd::Rietveld r = xrd::refineRietveld(pt, {cor, flu});
+        check(r.ok && r.gof > 2, "rietveld misfit: a misfit scan", r.gof, 2);
+        check(r.ok && r.converged, "rietveld misfit: stopped improving is settled", r.gof, 0);
+        if (!r.converged && qEnvironmentVariableIsSet("LIBREXRD_RIET_DEBUG")) std::printf("%s", qPrintable(r.steps.join(QLatin1Char('\n'))));
+        xrd::RietveldOptions o;
+        o.maxIterations = 2;
+        const xrd::Rietveld cut = xrd::refineRietveld(pt, {cor, flu}, o);
+        check(cut.ok && !cut.converged, "rietveld misfit: cut off is not settled");
+    }
     {   // reflections by symmetry orbit: in fcc Ni, 333 and 511 share d and |F| but are not equivalent (texture tells them apart)
         const xrd::Phase ni = rietPhase("Nickel_4320486.cif");
         const xrd::StructureTerms t = xrd::structureTerms(ni, 0.709319, 0.1, 1.6);   // Mo Kα: 333 lies beyond the reach of Cu
