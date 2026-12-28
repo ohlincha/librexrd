@@ -1612,6 +1612,11 @@ void testRietveld() {
         if (!said && qEnvironmentVariableIsSet("LIBREXRD_RIET_DEBUG")) std::printf("%s", qPrintable(xrd::rietveldText(r)));
         check(std::abs(wt) < 0.5, "rietveld: absent phase near 0 wt%", wt, 0);
         check(said && std::isfinite(said->limit) && said->limit > 0 && said->limit < 3, "rietveld: absent phase, a finite upper limit", said ? said->limit : NAN, 3);
+        // two phases: w_cor = 100 − w_flu, so both have the same statistical ESD, finite and above 0 (also with the scale at 0)
+        if (r.phases.size() == 2) {
+            const double s0 = r.phases[0].sWt, s1 = r.phases[1].sWt;
+            check(std::isfinite(s0) && std::isfinite(s1) && s0 > 1e-4 && s1 > 1e-4 && std::abs(s0 - s1) < 0.02 * std::max(s0, s1), "rietveld: absent phase, both ESDs equal and above 0", s0, s1);
+        }
     }
     {   // the same structure twice under two names: their amounts are not determined; no ± is claimed
         xrd::Phase twin = cor;

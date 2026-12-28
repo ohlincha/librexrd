@@ -586,6 +586,10 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             pars << m.par[i].name;
             if (m.par[i].phase >= 0 && !who.contains(m.ph[m.par[i].phase].ph.name)) who << m.ph[m.par[i].phase].ph.name;
         }
+        if (pars.isEmpty())   // the normal equations could not be inverted, but no parameter was found dependent
+            res.warnings.push_back({QString(), QStringLiteral("The covariance of the fit could not be calculated: no uncertainties, and no amount is given with ±."),
+                                    QStringLiteral("Refine with fewer parameters."), QStringLiteral("singular")});
+        else
         res.warnings.push_back({who.value(0), QStringLiteral("The fit cannot tell %1 apart (parameters %2 depend on each other): no uncertainties, and the amounts of these phases are not determined.")
                                                   .arg(who.isEmpty() ? QStringLiteral("some parameters") : who.join(QStringLiteral(" and ")), pars.join(QStringLiteral(", "))),
                                 QStringLiteral("Refine without one of them, or with fewer parameters."), QStringLiteral("singular")});
@@ -613,13 +617,12 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
     std::vector<int> pos(m.par.size(), -1);
     for (int a = 0; a < P; ++a) pos[fit.active[a]] = a;
     auto esd = [&](int i) { return i >= 0 && pos[i] >= 0 && !fit.cov.empty() && std::isfinite(fit.cov[pos[i]][pos[i]]) ? std::sqrt(std::max(0.0, fit.cov[pos[i]][pos[i]] * s2)) : NAN; };
-    // covariance for propagation: fixed parameters 0; a parameter the scan says nothing about counts as fixed (its own ESD is
-    // NaN); singular fit: NaN, nothing can be propagated
+    // covariance for propagation: fixed parameters 0; a parameter the scan says nothing about: NaN (not available; a
+    // derivative of exactly 0 is skipped by the caller); singular fit: NaN, nothing can be propagated
     auto cov = [&](int i, int j) {
         if (i < 0 || j < 0 || pos[i] < 0 || pos[j] < 0) return 0.0;
         if (fit.cov.empty()) return double(NAN);
-        const double c = fit.cov[pos[i]][pos[j]];
-        return std::isfinite(c) ? c * s2 : 0.0;
+        return fit.cov[pos[i]][pos[j]] * s2;   // NaN (a parameter the scan says nothing about) stays NaN: not available
     };
     for (int i = 0; i < int(m.par.size()); ++i) {
         const Par &p = m.par[i];
@@ -687,10 +690,26 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
         // ESDs: the Jacobian of the whole calculation over every free scale and cell value, with the full covariance
         std::vector<int> js;
         std::vector<std::vector<double>> J;
+        // a scale's step: relative to its own value or, at 0 (a phase not there), to the scale that would give this phase the
+        // whole mixture, so that the step always changes the sum (a step of 1e-306 vanished in it)
+        double sumS = 0;
+        for (size_t p = 0; p < m.ph.size(); ++p) {
+            double c[6];
+            m.cellOf(int(p), v, c);
+            const double q = std::abs(v[m.ph[p].scale]) * m.ph[p].mass / cellVolume(c);
+            if (std::isfinite(q)) sumS += q;
+        }
         for (int a = 0; a < P; ++a) {
             const int i = fit.active[a];
             if (m.par[i].kind != Scale && m.par[i].kind != Cell) continue;
-            const double h = 1e-6 * std::max(std::abs(v[i]), m.par[i].kind == Scale ? 1e-300 : 1.0);
+            double ref = 1.0;
+            if (m.par[i].kind == Scale) {
+                double c[6];
+                m.cellOf(m.par[i].phase, v, c);
+                ref = sumS * cellVolume(c) / m.ph[m.par[i].phase].mass;
+                if (!(std::isfinite(ref) && ref > 0)) ref = std::max(m.par[i].typ, 1e-300);
+            }
+            const double h = 1e-6 * std::max(std::abs(v[i]), ref);
             Vec vp = v;
             vp[i] += h;
             const std::vector<double> wp = amountsAt(vp, nullptr);
@@ -704,9 +723,16 @@ Rietveld refineRietveld(const Pattern &pt, const QVector<Phase> &phases, const R
             double var = 0;
             for (size_t a = 0; a < js.size(); ++a)
                 for (size_t b = 0; b < js.size(); ++b) if (J[a][p] != 0 && J[b][p] != 0) var += J[a][p] * J[b][p] * cov(js[a], js[b]);
-            r.sWt = std::isfinite(var) ? std::sqrt(std::max(0.0, var)) : NAN;
+            r.sWt = std::isfinite(var) && !fit.singular ? std::sqrt(std::max(0.0, var)) : NAN;   // singular: no ± for any amount
             r.uWt = m.ph.size() > 1 ? std::hypot(r.sWt, kAmountFloor) : r.sWt;   // NaN stays NaN: no ± claimed
-            if (res.dependent.contains(r.name)) r.wt = NAN;   // the split between phases the fit cannot tell apart is arbitrary
+            // the split between phases the fit cannot tell apart is arbitrary, and so is every amount that depends on their
+            // scales or cells (all of them, through the sum, unless the phase stands alone)
+            bool dep = res.dependent.contains(r.name);
+            for (size_t a = 0; a < js.size() && !dep; ++a) {
+                const int ph = m.par[js[a]].phase;
+                dep = ph >= 0 && res.dependent.contains(m.ph[ph].ph.name) && J[a][p] != 0;
+            }
+            if (dep) r.wt = NAN;
         }
     }
 
