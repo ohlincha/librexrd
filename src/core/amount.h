@@ -26,7 +26,8 @@ struct PhaseAmount {
     QString mark() const;        // " (1 line)" and the like after the amount of such a phase, else empty
 };
 struct ElementAmount { QString element; double at = NAN, sAt = NAN; };   // atomic %, 1 σ
-struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; double absentAt = NAN; };   // absentAt: °2θ of its strongest line that is not there, clear of the lines of others
+struct PhaseLimit { QString name, formula; double wt = NAN; bool possible = false; int match = -1; double absentAt = NAN; double ifPresent = NAN; };   // absentAt: °2θ of its strongest line that is not there, clear of the lines of others
+//   // ifPresent: a possible phase, the wt % its lines found give if it is there (not an amount: it is not confirmed)
 //   // not found: less than wt %; NaN: could be more than half, its lines lie under those of a phase found, or are out of range
 
 struct Amounts {

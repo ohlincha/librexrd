@@ -419,6 +419,15 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         u.erase(std::remove_if(u.begin(), u.end(), [&](const Reflection &r) { return r.intensity <= least; }), u.end());
         return u;
     };
+    // a possible phase: the amount its lines found give, if it is there. Its scale (area / calculated intensity) on the groups
+    // of peaks where it has lines and the others leave most of the area (the median over them); left[g]: the area left there
+    const auto ifThere = [&](const QMap<int, double> &on, const std::function<double(int)> &left, const std::function<bool(int)> &own) {
+        Vec v;
+        for (auto g = on.cbegin(); g != on.cend(); ++g) if (g.value() > 0 && own(g.key())) v << left(g.key()) / g.value();
+        if (v.isEmpty()) return double(NAN);
+        std::sort(v.begin(), v.end());
+        return v.size() % 2 ? v[v.size() / 2] : (v[v.size() / 2 - 1] + v[v.size() / 2]) / 2;
+    };
     if (!n) {
         // nothing found: the peaks belong to a phase not in the library, of unknown weight. The most of each reference its clear
         // lines leave room for (the third smallest over them, as beside phases found), against the peaks taken as a phase
@@ -443,7 +452,18 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 std::sort(most.begin(), most.end());
                 const double least = most.isEmpty() || hidden > 0.6 * whole || !(whole > 0) ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)];
                 const double rest = total / whole, x = std::isfinite(least) ? 100 * least / (rest + least) : INFINITY;
-                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), gone});
+                PhaseLimit lim{m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), gone};
+                if (pass == 0) {   // if it is there: its scale from its peaks, the other peaks a phase that scatters as strongly per gram
+                    QMap<int, double> on;
+                    for (const Reflection &r : v)
+                        if (r.intensity >= 0.05 * top && r.tth >= lo + width && r.tth <= hi - width) if (const int g = groupAt(r.tth); g >= 0) on[g] += r.intensity;
+                    const double S = ifThere(on, [&](int g) { return groups[g].area; }, [](int) { return true; });
+                    double mine = 0;
+                    for (auto g = on.cbegin(); g != on.cend(); ++g) mine += std::min(groups[g.key()].area, S * g.value());
+                    const double others = (total - mine) / whole;
+                    if (S > 0 && others > 0) lim.ifPresent = std::min(100 * S / (S + others), x);
+                }
+                out.limits.push_back(lim);
             }
         if (std::any_of(out.limits.cbegin(), out.limits.cend(), [](const PhaseLimit &l) { return std::isfinite(l.wt); }))
             out.limitsBasis = QStringLiteral("beside the phase not in the library that gives the peaks, taken to scatter X-rays as strongly per gram as each reference "
@@ -780,12 +800,12 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
         for (auto k = e0.cbegin(); k != e0.cend(); ++k) out.elements.push_back({k.key(), k.value(), n > 1 ? error([&](int j) { return de[j].value(k.key()); }) : NAN});
         // the most of each reference not found: what its lines leave room for beside the phases found. The third smallest
         // over its lines, because a phase is recognised by several
-        Vec spare(seen, 0);
+        Vec spare(seen, 0), left(seen, 0);
         QVector<bool> under(seen, false);
         for (int g = 0; g < seen; ++g) {
             double m = 0;
             for (int i = 0; i < n; ++i) m += rows[g].c[i] * s[i];
-            spare[g] = std::max(0.0, rows[g].obs - m) + 2 * kStructure * m, under[g] = m > 0.5 * rows[g].obs;
+            spare[g] = std::max(0.0, rows[g].obs - m) + 2 * kStructure * m, under[g] = m > 0.5 * rows[g].obs, left[g] = std::max(0.0, rows[g].obs - m);
         }
         // the same from the counts at the places of its lines where nothing else is: what is there, plus 2 σ of the counts, of the
         // background, and of the intensity of a single line; the more such lines, the lower
@@ -856,7 +876,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                 if ((m.verdict == Match::Present && m.twinOf.isEmpty()) || (m.verdict == Match::Possible) != (pass == 0)) continue;
                 // its lines where the phases found put them (one displacement for the whole sample), and where its own fit put them:
                 // the higher limit of the two
-                double x = -1, absent = NAN;
+                double x = -1, absent = NAN, maybe = NAN;
                 for (const double shift : {m.shift, kin(m)}) {
                     if (shift != m.shift && !(std::abs(shift - m.shift) > 0.02)) continue;
                     Match mm = m;
@@ -884,6 +904,8 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                         std::sort(most.begin(), most.end());
                         least = std::max(least, most.isEmpty() || hidden > 0.6 * whole ? INFINITY : 2.1 * most[std::min(2, int(most.size()) - 1)]);
                     }
+                    if (pass == 0 && shift == m.shift)   // if it is there: from its peaks the phases found leave most of
+                        if (const double S = ifThere(onPeak, [&](int g) { return left[g]; }, [&](int g) { return !under[g]; }); S > 0) maybe = 100 * S / (sum + S);
                     double others = sum;
                     bool shares = false;   // a peak with a phase found: only then can it take a part of it
                     for (auto g = onPeak.cbegin(); g != onPeak.cend(); ++g) shares |= std::any_of(rows[g.key()].c.cbegin(), rows[g.key()].c.cend(), [](double x) { return x > 0; });
@@ -916,9 +938,13 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
                     const double y = std::isfinite(least) ? 100 * least / (others + least) : INFINITY;
                     if (!(y <= x)) x = y, absent = gone;
                 }
-                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), absent});
+                out.limits.push_back({m.cell.name, QString(m.cell.formula).remove(QLatin1Char(' ')).remove(QLatin1Char('\'')), x < 50 ? x : NAN, m.verdict == Match::Possible, int(&m - ms.constData()), absent,
+                                      std::isfinite(maybe) ? std::min(maybe, x < 50 ? x : 100.0) : NAN});
                 if (pass == 0 && m.twinOf.isEmpty() && !(x < 5)) {
-                    check(QStringLiteral("%1 is possible: %2.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown")), QStringLiteral("Count longer to decide."));
+                    const double y = out.limits.last().ifPresent;
+                    check(QStringLiteral("%1 is possible: %2%3.").arg(m.cell.name, x < 50 ? QStringLiteral("up to %1 wt%").arg(num1(x)) : QStringLiteral("amount unknown"),
+                                                                    std::isfinite(y) ? QStringLiteral("; if present, about %1 wt% from its lines found").arg(num1(y)) : QString()),
+                          QStringLiteral("Count longer to decide."));
                     out.verdict = Amounts::Check;
                 }
             }

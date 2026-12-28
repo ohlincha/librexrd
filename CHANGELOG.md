@@ -8,6 +8,8 @@
 - When none of the references is found, the report says plainly that the peaks belong to a phase not in the library, and
   still gives upper limits for the references: measured against the peaks taken as a phase that scatters as strongly per
   gram as each reference, which the report and the JSON (`limits_basis`) state.
+- A possible phase now gets "if present, about x wt%" from its lines found, marked as not confirmed, in the report and in
+  the JSON (`if_present_wt_percent`; `wt_percent` stays empty). It is never above its upper limit.
 
 ## 0.3.2 (28 December 2026)
 

@@ -1159,6 +1159,23 @@ void testAmounts() {
         check(std::abs(wt(ignored) - wt(fix)) > 1 || ignored.amounts.phases.value(0).scatter > 2 * var.amounts.phases.value(0).scatter, "ignored, the slit spoils them", wt(ignored), wt(fix));
         check(var.pt.scan.converted() && var.pt.scan.measured == v.counts, "the measured counts are kept");
     }
+    {   // a possible phase: no amount, but what its lines found give if it is there, marked as such (also in JSON)
+        Result p = analyseScan(mix({{al, 70}, {ce, 26}, {ru, 4}}), {al, ce, ru});
+        int iru = -1;
+        for (int i = 0; i < p.matches.size(); ++i) if (p.matches[i].cell.name == ru.name) iru = i;
+        check(iru >= 0, "rutile matched");
+        p.matches[iru].verdict = Match::Possible;
+        p.amounts = quantify(p.pt, p.matches, Options().minSnr, {});
+        double y = NAN;
+        for (const PhaseLimit &l : p.amounts.limits) if (l.match == iru) y = l.ifPresent;
+        if (!(std::abs(y - 4) < 1.5)) std::printf("%s\n", qPrintable(reportText({p}, Options())));
+        check(std::abs(y - 4) < 1.5, "possible phase: if present, about its amount", y, 4);
+        for (const PhaseAmount &a : p.amounts.phases) check(a.name != ru.name, "possible phase: no amount");
+        check(reportText({p}, Options()).contains(QLatin1String("if present, about")), "possible phase: the conditional amount in the report");
+        bool json = false;
+        for (const auto &l : amountsObject(p)["not_seen"].toObject()["phases_below_limit"].toArray()) json |= l.toObject()["if_present_wt_percent"].isDouble();
+        check(json, "possible phase: the conditional amount in JSON");
+    }
     const Result u = analyseScan(mix({{al, 40}, {ru, 20}, {ce, 40}}), {al, ru});
     check(!u.amounts.shown() && u.amounts.elements.isEmpty() && !std::isfinite(u.amounts.phases.value(0).wt), "no amounts when most of the intensity is unexplained", u.amounts.unexplained);
     const auto lines = builtInPhases();
