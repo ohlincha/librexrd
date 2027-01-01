@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, files are
+  never written through links or over files that appeared meanwhile, `quit` asks while work is under way; new commands `tick`
+  (phases to refine) and `refinement found|result|details`.
+
 ## 0.3.3 (28 December 2026)
 
 - A possible phase whose lines found would give more than its missing lines allow no longer shows the limit as its amount

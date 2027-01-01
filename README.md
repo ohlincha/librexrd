@@ -126,4 +126,5 @@ C. André Ohlin, Umeå University.
 ## Driven from outside
 
 Everything the window can do has a command, for scripts and AI agents: `librexrd-cli --remote help` lists them, answers are JSON.
+The window listens from the start, only for the same user on the same computer; the window opened first takes the commands.
 See [AGENTS.md](AGENTS.md).
