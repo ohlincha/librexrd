@@ -2085,6 +2085,43 @@ void testRietveldSpeed() {   // a timing guard: run only where asked (LIBREXRD_S
     check(sec < limit, "rietveld speed: a large monoclinic cell refines in seconds (s)", sec, limit);
 }
 
+
+// hand and independent calculations (2027-01 calculation check): Bragg, Kα2, Scherrer, a powder pattern, I/Ic, a hexagonal cell
+void testCalcReference() {
+    auto load = [](const char *file) { QVector<xrd::Phase> v; QString e; xrd::readCif(QStringLiteral(PHASES_DIR "/") + QLatin1String(file), &v, &e); return v.value(0); };
+    const double l1 = 1.540598, l2 = 1.544426;
+    // Si 111, a = 5.431020 Å: d = a/√3 = 3.135601 Å, 2θ = 2 asin(λ/2d) = 28.4420°; Kα2: sin θ2 = (λ2/λ1) sin θ1 -> 28.5149° at 28.4427°
+    check(std::abs(xrd::twoTheta(5.431020 / std::sqrt(3.0), l1) - 28.4420) < 2e-4, "Bragg: Si 111 at 28.4420°", xrd::twoTheta(5.431020 / std::sqrt(3.0), l1), 28.4420);
+    check(std::abs(xrd::kAlpha2Position(28.4427, l1, l2) - 28.5149) < 2e-4, "Kα2 of 28.4427° at 28.5149°", xrd::kAlpha2Position(28.4427, l1, l2), 28.5149);
+    // Scherrer by hand: FWHM 0.20°, η 0.5 -> β = 0.1 (0.5 π + 0.5 √(π/ln 2)) = 0.263526°; instrument 0.05° -> 0.065882°;
+    // sample β = 0.5 (β - βi) + 0.5 √(β² - βi²) = 0.226402°; τ = 0.9 λ / (β cos 20°) = 37.341 nm
+    xrd::Peak p;
+    p.tth = 40, p.fwhm = 0.20, p.eta = 0.5;
+    check(std::abs(xrd::sampleBreadth(p, 0.05) - 0.226402) < 1e-5, "sample breadth by hand", xrd::sampleBreadth(p, 0.05), 0.226402);
+    check(std::abs(xrd::scherrer(p, l1, 0.05).nm - 37.341) < 0.01, "Scherrer by hand", xrd::scherrer(p, l1, 0.05).nm, 37.341);
+    // Si (COD 4104917, Uiso 0.009): relative intensities computed independently (|F|² m LP, Waasmaier–Kirfel f0, no dispersion)
+    const xrd::Phase si = load("Silicon_4104917.cif");
+    const double want[] = {100.0, 63.1, 36.3, 9.1, 13.4, 18.0};
+    const auto lines = xrd::powderPattern(si, l1, 90);
+    check(lines.size() == 6, "Si: six lines to 90°", lines.size(), 6);
+    for (int k = 0; k < std::min<int>(6, lines.size()); ++k) check(std::abs(lines[k].intensity - want[k]) < 0.3, "Si relative intensity", lines[k].intensity, want[k]);
+    // I/Ic of rutile against NIST SRM 674b (3.44 ± 0.01, measured with a graphite monochromator, which the calculation leaves out)
+    check(std::abs(xrd::corundumRatio(load("Rutile_9007432.cif"), l1) / 3.44 - 1) < 0.05, "rutile I/Ic near SRM 674b", xrd::corundumRatio(load("Rutile_9007432.cif"), l1), 3.44);
+    // a hexagonal cell (ZnO) moved to a = 3.2600, c = 5.2200 Å with a zero error of 0.03°: refined back
+    const xrd::Phase zno = load("ZnO_2300450.cif");
+    xrd::Phase moved = zno;
+    moved.a = moved.b = 3.2600, moved.c = 5.2200;
+    QVector<Refl> refl;
+    for (const auto &r : xrd::powderPattern(moved, l1, 90)) if (r.intensity >= 2) refl << Refl{r.d, 60.0 * r.intensity};
+    const xrd::Pattern pt = xrd::analyse(synthetic(refl, 60, 0.5, 5, 200, 0.03));
+    const auto m = xrd::matchPhases(pt, {zno});
+    check(!m.isEmpty(), "ZnO matched");
+    if (m.isEmpty()) return;
+    const auto f = xrd::refineCell(pt, zno, m[0]);
+    check(f.ok && std::abs(f.a - 3.2600) < 5e-4 && std::abs(f.c - 5.2200) < 1e-3, "ZnO cell refined back", f.a, f.c);
+    check(f.ok && std::abs(f.zero - 0.03) < 0.01, "ZnO zero error found", f.zero, 0.03);
+}
+
 int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose names contain one of these
     QCoreApplication app(argc, argv);
     xrd::setGrainSize(0);   // calculated patterns have no microabsorption
@@ -2142,6 +2179,7 @@ int main(int argc, char **argv) {   // test_core [NAME...]: only the parts whose
         {"testAlFoilFourLines", testAlFoilFourLines},
         {"testCod", testCod},
         {"testHall", testHall},
+        {"testCalcReference", testCalcReference},
     };
     for (const auto &[name, run] : parts) {
         bool want = argc < 2;

@@ -451,7 +451,8 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin, int minOrders) {
             b.chi2 = chi / std::max(1, int(x.size()) - 1);
             b.cv = 100 * std::sqrt(v / std::max(1, int(x.size()) - 1)) / m;
             b.sigma = std::sqrt(1 / sw) * std::max(1.0, std::sqrt(b.chi2));
-            // rational: the spread fits the errors (χ² below its 99.9 % point, ≈ 1 + 3.3 √(2/ν) for small ν), with a 0.002 Å floor per order
+            // rational: the spread fits the errors (reduced χ² below 1 + 3.3 √(2/ν): about its 99 % point for ν = 2-5, where the exact 99.9 %
+            // point is 6.9, 5.4, 4.6, 4.1), with a 0.002 Å floor per order
             const int nu = std::max(1, int(x.size()) - 1);
             bool small = true;
             for (int k = 0; k < x.size(); ++k) small = small && std::abs(x[k] - b.d001) < 3 * std::hypot(s[k], 0.002 * b.orders[k]);
