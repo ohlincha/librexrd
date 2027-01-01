@@ -54,7 +54,8 @@ int main(int argc, char **argv) {
         QDir(tmp.path()).mkpath("open/sub"), QDir(tmp.path()).mkpath("private");
         QFile::setPermissions(tmp.filePath("open"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther);
         QFile::setPermissions(tmp.filePath("private"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        QFile::link(tmp.filePath("open/sub"), tmp.filePath("private/link"));
+        check(QFile::link(tmp.filePath("open/sub"), tmp.filePath("private/link")) && QFileInfo(tmp.filePath("private/link")).isSymLink() &&
+              QFileInfo(tmp.filePath("private/link")).canonicalFilePath() == QFileInfo(tmp.filePath("open/sub")).canonicalFilePath(), "the link private/link leads to open/sub");
         qputenv("LIBREXRD_REMOTE", QFile::encodeName(tmp.filePath("open/sock")));
         check(Remote::socketName().isEmpty(), "an existing folder others may read is refused");
         qputenv("LIBREXRD_REMOTE", QFile::encodeName(tmp.filePath("private/link/../sock")));   // checked as private/, it would be open/
@@ -179,7 +180,16 @@ int main(int argc, char **argv) {
     check(run("export", {"t.txt"})["ok"].toBool() && run("copy", {"report"})["ok"].toBool(), "export, copy");
     check(!run("export", {"t.txt"})["ok"].toBool() && run("export", {"t.txt", "--replace"})["ok"].toBool(), "export: replace is asked");
 #ifdef Q_OS_UNIX
-    QFile::link(tmp.filePath("r.txt"), tmp.filePath("link.txt"));
+    check(QFile::link(tmp.filePath("r.txt"), tmp.filePath("link.txt")) && QFileInfo(tmp.filePath("link.txt")).isSymLink() &&
+          QFileInfo(tmp.filePath("link.txt")).canonicalFilePath() == QFileInfo(tmp.filePath("r.txt")).canonicalFilePath(), "the link link.txt leads to r.txt");
+    {   // a file replaced keeps its mode (a private one stays private); a new one gets the usual mode (0666 less the umask)
+        struct stat st;
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        check(::stat(QFile::encodeName(tmp.filePath("t.txt")).constData(), &st) == 0 && (st.st_mode & 07777) == (0666 & ~mask), "a new file: the usual mode");
+        ::chmod(QFile::encodeName(tmp.filePath("r.txt")).constData(), 0600);
+        check(run("save", {"r.txt", "--replace"})["ok"].toBool() && ::stat(QFile::encodeName(tmp.filePath("r.txt")).constData(), &st) == 0 && (st.st_mode & 07777) == 0600, "a private file replaced stays private");
+    }
     const QJsonObject l = run("save", {"link.txt", "--replace"});
     check(!l["ok"].toBool() && l["error"].toString().contains("link"), "a link is not written through");
 #endif
@@ -264,7 +274,7 @@ int main(int argc, char **argv) {
         for (qint64 next = 0; slow.state() == QLocalSocket::ConnectedState && t.elapsed() < 15000;) {
             if (t.elapsed() >= next) slow.write(next ? " " : "{\"cmd\":"), slow.flush(), next += 2000;
             QApplication::processEvents(QEventLoop::AllEvents, 20);
-            if (t.elapsed() >= 9000 && t.elapsed() < 9500) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
+            if (t.elapsed() >= 9700 && t.elapsed() < 9950) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
         }
         check(at9 && slow.state() != QLocalSocket::ConnectedState && t.elapsed() < 12000, QString("a command in parts is dropped after 10 s (%1 ms)").arg(t.elapsed()));
     }
