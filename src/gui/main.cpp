@@ -8,6 +8,7 @@
 
 #include <QIcon>
 #include <QMouseEvent>
+#include <QStatusBar>
 #include <QListWidget>
 #include <QTabBar>
 #include <QTextBrowser>
@@ -26,8 +27,8 @@ int main(int argc, char **argv) {
     w.resize(1536, 864);
     if (const QStringList wh = qEnvironmentVariable("LIBREXRD_SIZE").split(QLatin1Char('x')); wh.size() == 2) w.resize(wh[0].toInt(), wh[1].toInt());   // for pictures: 1366x768
     w.show();
-    Remote remote(&w);   // librexrd-cli --remote COMMAND
-    if (QString why; !remote.listen(&why)) qInfo("%s", qPrintable(why));
+    Remote remote(&w);   // librexrd-cli --remote COMMAND: the window listens from the start (not for a screenshot run)
+    if (QString why; qEnvironmentVariable("LIBREXRD_SHOT").isEmpty() && !remote.listen(&why)) w.statusBar()->showMessage(why, 10000);
     if (app.arguments().size() > 1) w.openFiles(app.arguments().mid(1));
     if (qEnvironmentVariableIsSet("LIBREXRD_EXAMPLE")) w.openExample();
     if (qEnvironmentVariableIsSet("LIBREXRD_MODE"))

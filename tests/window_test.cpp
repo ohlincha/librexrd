@@ -11,6 +11,9 @@
 #include <QJsonArray>
 #include <QLocalSocket>
 #include <cstdio>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 static int failed = 0;
 static void check(bool good, const QString &what) { std::printf("%s %s\n", good ? "ok  " : "FAIL", qPrintable(what)); failed += !good; }
@@ -32,6 +35,17 @@ int main(int argc, char **argv) {
     Remote r(&w);
     QString why;
     check(r.listen(&why), "the window listens " + why);
+    {   // one window per user listens: a second one is refused and the first keeps the socket
+        MainWindow w2;
+        Remote r2(&w2);
+        QString why2;
+        check(!r2.listen(&why2) && why2.contains("opened first"), "a second window does not listen: " + why2);
+    }
+#ifdef Q_OS_UNIX
+    check(QFileInfo(Remote::socketName()).absolutePath().endsWith("librexrd-" + QString::number(::getuid())) &&
+          (QFile::permissions(QFileInfo(Remote::socketName()).absolutePath()) & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::ExeOther)) == 0,
+          "the socket is in a private folder of the user: " + Remote::socketName());
+#endif
     const auto run = [&](const QString &cmd, const QStringList &a = {}) { return r.handle({{"cmd", cmd}, {"args", QJsonArray::fromStringList(a)}, {"cwd", tmp.path()}}); };
     int code = 0;
     const auto shell = [&](const QStringList &a) {   // the real command-line program
@@ -107,6 +121,10 @@ int main(int argc, char **argv) {
                 check(rt && rt->verticalScrollBar()->maximum() == 0, QString("Refinement fits without scrolling at %1 (%2 px over)").arg(sz.width()).arg(rt ? rt->verticalScrollBar()->maximum() : -1));
             }
         w.resize(1366, 768), QApplication::processEvents();
+        check(run("tick", {"off", "all"})["ticked"].toArray().isEmpty(), "tick off all");
+        check(run("tick", {"on", "1"})["ticked"].toArray().size() == 1 && !run("tick", {"on", "99"})["ok"].toBool() && !run("tick", {"maybe", "1"})["ok"].toBool(), "tick on 1; a row not there is refused");
+        check(run("refinement", {"details"})["ok"].toBool() && w.findChild<QTabWidget *>()->currentIndex() == 2, "refinement details shows that tab");
+        check(run("refinement", {"found"})["ok"].toBool() && w.findChild<QTabWidget *>()->currentIndex() == 0 && !run("refinement", {"elsewhere"})["ok"].toBool(), "refinement found");
     }
     check(run("peak", {"38.5"})["ok"].toBool() || run("scan", {"number", "2"})["ok"].toBool(), "peak");
     check(run("width", {"0.05"})["instrument_peak_width_deg_2theta"].toDouble() == 0.05 && !run("width", {"7"})["ok"].toBool(), "width");
@@ -122,6 +140,12 @@ int main(int argc, char **argv) {
     check(run("references", {"remove", "1"})["references_listed"].toInt() == all, "references remove");
     check(run("save", {"r.txt"})["ok"].toBool() && !run("save", {"r.txt"})["ok"].toBool() && run("save", {"r.txt", "--replace"})["ok"].toBool(), "save; replace is asked");
     check(run("export", {"t.txt"})["ok"].toBool() && run("copy", {"report"})["ok"].toBool(), "export, copy");
+    check(!run("export", {"t.txt"})["ok"].toBool() && run("export", {"t.txt", "--replace"})["ok"].toBool(), "export: replace is asked");
+#ifdef Q_OS_UNIX
+    QFile::link(tmp.filePath("r.txt"), tmp.filePath("link.txt"));
+    const QJsonObject l = run("save", {"link.txt", "--replace"});
+    check(!l["ok"].toBool() && l["error"].toString().contains("link"), "a link is not written through");
+#endif
     check(run("zoom", {"30", "40"})["ok"].toBool() && run("zoom", {"30", "40", "0", "500"})["ok"].toBool() && run("zoom", {"reset"})["ok"].toBool() && !run("zoom", {"30"})["ok"].toBool(), "zoom");
     check(run("points", {"on"})["ok"].toBool() && run("points", {"off"})["ok"].toBool() && run("details", {"on"})["ok"].toBool(), "points, details");
     for (const char *t : {"instructions", "methods", "about"}) {
@@ -162,8 +186,10 @@ int main(int argc, char **argv) {
                 f.write(QStringLiteral("%1 %2\n").arg(x, 0, 'f', 2).arg(y, 0, 'f', 0).toLatin1());
             }
             f.close();
-            const QJsonObject added = shell({"add", "two-cells.xy"});
-            if (code) std::printf("  %s\n", QJsonDocument(added).toJson(QJsonDocument::Compact).constData());
+            const QJsonObject added = run("add", {"two-cells.xy"});
+            check(added["busy"].toBool(), "add answers busy");
+            const QJsonObject q = run("quit");
+            check(!q["ok"].toBool() && q["choices"].toArray().contains(QJsonValue("quit --anyway")), "quit while work is under way asks first");
             check(shell({"wait", "60"})["scans"].toArray().size() == 3 && code == 0, "a scan with two cells added");
             run("scan", {"number", "3"});
             for (const QString &theme : {QString("light"), QString("dark")}) {
@@ -196,6 +222,16 @@ int main(int argc, char **argv) {
     qputenv("LIBREXRD_REMOTE", "librexrd-test-nobody");
     shell({"state"});
     check(code == 2, "no window: exit code 2");
+    qputenv("LIBREXRD_REMOTE", QByteArray("librexrd-test-") + QByteArray::number(QCoreApplication::applicationPid()));
+    {   // quit: answered, then the window closes; meanwhile only state and help
+        const QJsonObject q = run("quit");
+        check(q["closing"].toBool(), "quit");
+        check(run("page", {"Peaks"})["error"].toString() == "closing" && run("state")["closing"].toBool(), "closing: other commands refused");
+        QElapsedTimer t;
+        t.start();
+        while (w.isVisible() && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20);
+        check(!w.isVisible(), "quit closes the window");
+    }
     std::printf("%d commands, %d failed\n", int(r.commands().size()), failed);
     return failed ? 1 : 0;
 }

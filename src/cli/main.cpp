@@ -6,6 +6,7 @@
 #include "core/phase.h"
 #include "core/report.h"
 #include "core/demo.h"
+#include "gui/remoteclient.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -17,28 +18,11 @@
 #include <QSet>
 #include <cstdio>
 
-// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window
-static int remote(const QStringList &args) {
-    const QString user = qEnvironmentVariable("USER", qEnvironmentVariable("USERNAME", "user"));
-    QLocalSocket s;
-    s.connectToServer(qEnvironmentVariable("LIBREXRD_REMOTE", QStringLiteral("librexrd-") + user));
-    if (!s.waitForConnected(3000)) { std::fprintf(stderr, "No LibreXRD window is open.\n"); return 2; }
-    const QJsonObject q{{"cmd", args.value(0, QStringLiteral("help"))}, {"args", QJsonArray::fromStringList(args.mid(1))}, {"cwd", QDir::currentPath()}};
-    s.write(QJsonDocument(q).toJson(QJsonDocument::Compact) + '\n');
-    QElapsedTimer t;
-    t.start();
-    const bool wait = args.value(0) == QLatin1String("wait");
-    const qint64 most = wait ? qint64(1000 * (args.size() > 1 ? args[1].toDouble() : 600)) + 30000 : 300000;
-    while (!s.canReadLine() && t.elapsed() < most && s.state() == QLocalSocket::ConnectedState) s.waitForReadyRead(1000);
-    const QJsonObject a = QJsonDocument::fromJson(s.readLine()).object();
-    if (a.isEmpty()) { std::fprintf(stderr, "The window gave no answer.\n"); return 2; }
-    std::fputs(QJsonDocument(a).toJson().constData(), stdout);
-    return a["ok"].toBool() ? 0 : 1;
-}
+// --remote COMMAND [arguments]: to the window that is open; its answer as JSON. 0 done, 1 refused, 2 no window (gui/remoteclient.h)
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    if (app.arguments().value(1) == QLatin1String("--remote")) return remote(app.arguments().mid(2));
+    if (app.arguments().value(1) == QLatin1String("--remote")) return xrdRemote(app.arguments().mid(2));
     if (app.arguments().size() < 2) {
         std::printf("librexrd-cli --report [--library] [--cif FILE]... [--inst FWHM] SCAN...   phases, cells, sizes, what to do (FWHM: instrument peak width, degrees 2theta)\n"
                     "librexrd-cli --json [--library] [--cif FILE]... SCAN...                    wt%% of the phases, at.%% of the elements, what XRD does not see\n"
