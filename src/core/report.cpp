@@ -659,9 +659,9 @@ QByteArray amountsJson(const QVector<Result> &results) {
 QString reportHead(const Options &o) {
     const bool known = o.instFwhm > 0;
     return QStringLiteral("LibreXRD %1 · instrument peak width (FWHM) %2\n"
-                          "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer constant K = 0.9. "
+                          "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer constant K = %3 with the integral breadth. "
                           "Peak intensity: areas of the Kα1 peaks, background left out. It is not an amount; amounts are given apart, in wt%.\n")
-        .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"));
+        .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"), f(o.K, 1));
 }
 
 QString reportText(const QVector<Result> &results, const Options &o) {
@@ -688,8 +688,8 @@ QString reportText(const QVector<Result> &results, const Options &o) {
                         if (std::abs(v - 90) > 1e-3) t += QStringLiteral(" %1 %2°").arg(QString::fromUtf8(name), f(v, 2));
                 t += QStringLiteral(", cell volume %1 Å³").arg(f(c.volume, 2));
             }
-            if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; crystallite size (Scherrer, mean of %3 unshared lines, instrument width %4) %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0)).arg(z.lines).arg(z.lowerLimit ? QStringLiteral("not taken off") : QStringLiteral("taken off"));
-            if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; Williamson–Hall: crystallite size %1 nm, microstrain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2));
+            if (std::isfinite(z.scherrerNm)) t += QStringLiteral("; crystallite size (Scherrer, %5, mean of %3 unshared lines, instrument width %4) %1%2 nm").arg(z.lowerLimit ? QStringLiteral("≥ ") : QString(), f(z.scherrerNm, 0)).arg(z.lines).arg(z.lowerLimit ? QStringLiteral("not taken off") : QStringLiteral("taken off"), scherrerBasis(o.K));
+            if (std::isfinite(z.whNm) && z.whR2 > 0.8) t += QStringLiteral("; Williamson–Hall (%3): crystallite size %1 nm, microstrain %2 %").arg(f(z.whNm, 0), f(100 * z.whStrain, 2), scherrerBasis(o.K));
             t += QLatin1Char('\n');
         }
         for (const Basal &b : r.basal)

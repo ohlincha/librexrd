@@ -17,7 +17,7 @@ struct Finding {
 
 struct Options {
     double instFwhm = NAN;   // ° 2θ: the instrument's own peak width (from a standard); NaN: unknown
-    double K = 0.9;          // Scherrer constant
+    double K = kScherrerK;   // Scherrer constant, with the integral breadth
     QStringList ask;         // phases asked for: a verdict with a limit for each, found or not
     double minSnr = 5;       // peak detection threshold (counting-noise σ)
 };

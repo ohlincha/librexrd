@@ -134,8 +134,8 @@ int main(int argc, char **argv) {
             for (const auto &k : pt.broad) std::printf("  broad %8.2f fwhm %.1f snr %.0f\n", k.tth, k.fwhm, k.snr);
             for (const auto &k : pt.peaks) {
                 const auto sz = xrd::scherrer(k, pt.l1, opt.instFwhm);
-                std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  Scherrer size %.1f nm%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
-                            k.fitted ? "fit" : "---", sz.nm, sz.lowerLimit ? " (lower limit: instrument peak width not given)" : "");
+                std::printf("  %8.3f ±%.3f  d %7.4f  h %8.0f  fwhm %.3f  η %.2f  snr %6.1f  %s  Scherrer size %.1f nm (%s)%s\n", k.tth, k.sigmaTth, k.d, k.height, k.fwhm, k.eta, k.snr,
+                            k.fitted ? "fit" : "---", sz.nm, qPrintable(xrd::scherrerBasis()), sz.lowerLimit ? " (lower limit: instrument peak width not given)" : "");
             }
         }
         const auto ms = xrd::matchPhases(pt, phases);

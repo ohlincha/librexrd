@@ -53,7 +53,8 @@ xrd::Scan synthetic(const QVector<Refl> &refl, double sizeNm, double eta, unsign
         for (const Refl &r : refl) {
             const double t1 = xrd::twoTheta(r.d, l1) + zero;
             if (!std::isfinite(t1)) continue;
-            // integral breadth from Scherrer, converted to FWHM for the pseudo-Voigt shape
+            // integral breadth from Scherrer, converted to FWHM for the pseudo-Voigt shape (with 0.9, as the scans were
+            // made up to 0.3.4; the program, K = 1.0, reads sizeNm / 0.9 from them)
             const double beta = 0.9 * l1 / (sizeNm * 10 * std::cos(t1 / 2 * kDeg)) / kDeg;
             const double fwhm = beta / (0.5 * (eta * kPi + (1 - eta) * std::sqrt(kPi / std::log(2.0))));
             y += r.height * xrd::pseudoVoigt(t, t1, fwhm, eta);
@@ -83,8 +84,8 @@ void testSilicon() {
             if (!best) continue;
             check(std::abs(best->d - r.d) < 5e-4, "Si: d within 0.0005 Å", best->d, r.d);
             const auto sz = xrd::scherrer(*best, 1.540598);
-            check(sz.lowerLimit && std::abs(sz.nm - 50) < 7.5, "Si: Scherrer size 50 nm within 15 % (no instrument width)", sz.nm, 50);
-            if (std::abs(sz.nm - 50) >= 7.5) std::printf("  at %.2f: fwhm %.4f eta %.2f h %.0f snr %.0f\n", best->tth, best->fwhm, best->eta, best->height, best->snr);
+            check(sz.lowerLimit && std::abs(sz.nm - 50 / 0.9) < 50 / 0.9 * 0.15, "Si: Scherrer size 55.6 nm within 15 % (no instrument width)", sz.nm, 50 / 0.9);
+            if (std::abs(sz.nm - 50 / 0.9) >= 50 / 0.9 * 0.15) std::printf("  at %.2f: fwhm %.4f eta %.2f h %.0f snr %.0f\n", best->tth, best->fwhm, best->eta, best->height, best->snr);
         }
     }
 }
@@ -197,7 +198,7 @@ void testScherrerInstrument() {
     p.tth = 40, p.fwhm = 0.30, p.eta = 1;   // Lorentzian: widths subtract
     const auto s = xrd::scherrer(p, 1.540598, 0.10);
     const double beta = (0.30 - 0.10) / 2 * kPi;   // integral breadth of a Lorentzian = π/2 × FWHM
-    const double want = 0.9 * 1.540598 / (beta * kDeg * std::cos(20 * kDeg)) / 10;
+    const double want = 1.0 * 1.540598 / (beta * kDeg * std::cos(20 * kDeg)) / 10;
     check(!s.lowerLimit && std::abs(s.nm - want) < 1e-6, "Scherrer with instrument width (Lorentzian)", s.nm, want);
     const auto none = xrd::scherrer(p, 1.540598, 0.30);
     check(std::isnan(none.nm), "no size when the peak is no wider than the instrument");
@@ -2094,11 +2095,11 @@ void testCalcReference() {
     check(std::abs(xrd::twoTheta(5.431020 / std::sqrt(3.0), l1) - 28.4420) < 2e-4, "Bragg: Si 111 at 28.4420°", xrd::twoTheta(5.431020 / std::sqrt(3.0), l1), 28.4420);
     check(std::abs(xrd::kAlpha2Position(28.4427, l1, l2) - 28.5149) < 2e-4, "Kα2 of 28.4427° at 28.5149°", xrd::kAlpha2Position(28.4427, l1, l2), 28.5149);
     // Scherrer by hand: FWHM 0.20°, η 0.5 -> β = 0.1 (0.5 π + 0.5 √(π/ln 2)) = 0.263526°; instrument 0.05° -> 0.065882°;
-    // sample β = 0.5 (β - βi) + 0.5 √(β² - βi²) = 0.226402°; τ = 0.9 λ / (β cos 20°) = 37.341 nm
+    // sample β = 0.5 (β - βi) + 0.5 √(β² - βi²) = 0.226402°; τ = 1.0 λ / (β cos 20°) = 41.490 nm (K = 1.0 with the integral breadth)
     xrd::Peak p;
     p.tth = 40, p.fwhm = 0.20, p.eta = 0.5;
     check(std::abs(xrd::sampleBreadth(p, 0.05) - 0.226402) < 1e-5, "sample breadth by hand", xrd::sampleBreadth(p, 0.05), 0.226402);
-    check(std::abs(xrd::scherrer(p, l1, 0.05).nm - 37.341) < 0.01, "Scherrer by hand", xrd::scherrer(p, l1, 0.05).nm, 37.341);
+    check(std::abs(xrd::scherrer(p, l1, 0.05).nm - 41.490) < 0.01, "Scherrer by hand", xrd::scherrer(p, l1, 0.05).nm, 41.490);
     // Si (COD 4104917, Uiso 0.009): relative intensities computed independently (|F|² m LP, Waasmaier–Kirfel f0, no dispersion)
     const xrd::Phase si = load("Silicon_4104917.cif");
     const double want[] = {100.0, 63.1, 36.3, 9.1, 13.4, 18.0};

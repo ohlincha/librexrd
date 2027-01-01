@@ -282,21 +282,21 @@ MainWindow::MainWindow() {
     phases_->setProperty("narrowHides", 7);   // Source: also in the tooltip of the phase
     phases_->horizontalHeaderItem(5)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
                                                                 "None: no support. Lines shared: its lines are those of a phase already found. Hover a cell for the numbers."));
-    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)")}, stack_);
+    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)\n") + xrd::scherrerBasis()}, stack_);
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Refined cell (Å, °)"), QStringLiteral("Cell volume (Å³)"),
-                    QStringLiteral("Lines used"), QStringLiteral("Misfit, rms (° 2θ)"), QStringLiteral("Scherrer size (nm)"), QStringLiteral("W–H size (nm)"), QStringLiteral("W–H strain (%)")}, stack_);
+                    QStringLiteral("Lines used"), QStringLiteral("Misfit, rms (° 2θ)"), QStringLiteral("Scherrer size (nm)\n") + xrd::scherrerBasis(), QStringLiteral("W–H size (nm)\n") + xrd::scherrerBasis(), QStringLiteral("W–H strain (%)")}, stack_);
     layers_ = table({QStringLiteral("Layer series (00l)"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders l found"), QStringLiteral("Scatter of d001 (CV, %)"), QStringLiteral("Reduced χ² of d001")}, stack_);
     compare_ = table({QStringLiteral("Scan"), QStringLiteral("Peak intensity explained"), QStringLiteral("Phases present"), QStringLiteral("Peaks no phase explains (2θ)")}, stack_);
     tips(peaks_, {QStringLiteral("The phase and its reflections hkl that fall on this peak"), QStringLiteral("Position of the Kα1 line, from the fit; as measured, no zero correction"),
                   QStringLiteral("Lattice spacing from this position and the Kα1 wavelength of the scan (written at the 2θ axis)"),
                   QStringLiteral("Width of the Kα1 line at half its height, as measured: the instrument's width is included"),
                   QStringLiteral("Shape of the peak: 0 = Gauss, 1 = Lorentz"), QStringLiteral("Height of the Kα1 line above the background"), QStringLiteral("Area of the Kα1 line above the background"),
-                  QStringLiteral("Crystallite size from the width of this one peak (Scherrer, K = 0.9). ≥: instrument peak width not entered, so not taken off")});
+                  QStringLiteral("Crystallite size from the integral breadth of this one peak (Scherrer, K = 1.0). ≥: instrument peak width not entered, so not taken off")});
     tips(cells_, {QStringLiteral("Phases present or possible"), QStringLiteral("Refined on the lines of this phase together with a zero shift; with too few lines the shift is held at the matched one and the error leaves it out. In brackets: standard error (1 σ) of the last digits"),
                   QStringLiteral("Volume of the unit cell; in brackets the standard error (1 σ) of the last digits"), QStringLiteral("Reflections used to refine the cell"),
                   QStringLiteral("Root mean square of measured minus calculated 2θ after the refinement. Good: well under the peak width"),
-                  QStringLiteral("Crystallite size: Scherrer, K = 0.9, mean over the lines no other phase shares. ≥: instrument peak width not entered, so not taken off"),
-                  QStringLiteral("Crystallite size by Williamson–Hall (size and strain apart). Needs the instrument peak width, 3 lines, and a straight line with R² above 0.8"),
+                  QStringLiteral("Crystallite size: Scherrer, K = 1.0 with the integral breadth, mean over the lines no other phase shares. ≥: instrument peak width not entered, so not taken off"),
+                  QStringLiteral("Crystallite size by Williamson–Hall (size and strain apart; K = 1.0 with the integral breadth). Needs the instrument peak width, 3 lines, and a straight line with R² above 0.8"),
                   QStringLiteral("Microstrain ε by Williamson–Hall, under the same conditions")});
     tips(layers_, {QStringLiteral("Reflections 00l of one layer stacking"), QStringLiteral("Mean of l × d over the orders; in brackets the standard error (1 σ) of the last digits"), QStringLiteral("The l of the reflections found"),
                    QStringLiteral("Standard deviation of l × d over the orders, in % of d001"),

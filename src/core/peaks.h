@@ -58,8 +58,13 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin = 5.0, int minOrders =
 
 // crystallite size from the integral breadth, Scherrer: τ = K λ / (β cos θ). instFwhm (°): the instrument's own
 // width at that angle (NaN: unknown, then the size is a lower limit). Returns nm.
+// K = 1.0 with the integral breadth (Langford & Wilson 1978: 1.0 to 1.1 for compact shapes; 0.9 belongs to the FWHM).
+// Versions up to 0.3.4 used 0.9 with the integral breadth: their sizes are 10 % smaller.
+inline constexpr double kScherrerK = 1.0;
+// what every size is shown with: "K = 1.0, integral breadth"
+inline QString scherrerBasis(double K = kScherrerK) { return QStringLiteral("K = %1, integral breadth").arg(K, 0, 'f', K == double(int(K * 10)) / 10 ? 1 : 2); }
 struct Size { double nm = NAN; bool lowerLimit = true; QString why; };
-Size scherrer(const Peak &p, double lambda, double instFwhm = NAN, double K = 0.9);
+Size scherrer(const Peak &p, double lambda, double instFwhm = NAN, double K = kScherrerK);
 // the sample's integral breadth (°): the instrument's removed as in scherrer(); NaN when the peak is no wider than it
 double sampleBreadth(const Peak &p, double instFwhm);
 
