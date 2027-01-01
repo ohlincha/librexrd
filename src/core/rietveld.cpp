@@ -595,6 +595,7 @@ QVector<double> rietveldPattern(const QVector<Phase> &phases, const QVector<doub
 
 static Rietveld refineOnce(const Pattern &pt, const QVector<Phase> &phases, const RietveldOptions &o) {
     Rietveld res;
+    res.monochromator = o.monochromatorNote;
     const Scan &sc = pt.scan;
     const double lo = std::isfinite(o.tthMin) ? o.tthMin : sc.tth.value(0), hi = std::isfinite(o.tthMax) ? o.tthMax : sc.tth.value(sc.tth.size() - 1);
     Vec x, y, w, bg0;
@@ -1104,6 +1105,7 @@ QString rietveldText(const Rietveld &r) {
     if (r.singular) s += QStringLiteral("  (n/a: parameters depend on each other; no uncertainties can be given)\n");
     s += QStringLiteral("  (± = √(statistical² + %1²): %1 wt% for grain size, microabsorption, structure files and weighing, from weighed mixtures;\n"
                         "   a phase not refined, texture or an amorphous part are not in it. Statistical ESDs × %2 for correlated residuals)\n").arg(kAmountFloor, 0, 'f', 1).arg(r.esdFactor, 0, 'f', 2);
+    if (!r.monochromator.isEmpty()) s += QStringLiteral("  %1\n").arg(r.monochromator);
     s += QStringLiteral("Cells (Å, °):\n");
     for (const RietveldPhase &p : r.phases) {
         s += QStringLiteral("  %1  a %2(%3)").arg(p.name, -24).arg(p.a, 0, 'f', 5).arg(p.sa, 0, 'f', 5);
@@ -1129,6 +1131,7 @@ QJsonObject rietveldObject(const Rietveld &r) {
     o[QStringLiteral("ok")] = r.ok;
     if (!r.ok) o[QStringLiteral("error")] = r.error;
     o[QStringLiteral("converged")] = r.converged;
+    if (!r.monochromator.isEmpty()) o[QStringLiteral("monochromator")] = r.monochromator;
     QJsonArray ph;
     for (const RietveldPhase &p : r.phases)
         ph.append(QJsonObject{{QStringLiteral("name"), p.name}, {QStringLiteral("formula"), p.formula}, {QStringLiteral("source"), p.source},

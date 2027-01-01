@@ -20,6 +20,7 @@ struct RietveldProfile {
 
 struct RietveldOptions {
     double monochromator = NAN;   // 2θ of a monochromator crystal (°), e.g. 26.6 for graphite with Cu; NaN or 0: none
+    QString monochromatorNote;    // the sentence said with the result: with or without it, and why
     int background = 6;           // Chebyshev terms
     bool texture = false;         // step 4: March–Dollase, one direction per phase (the axis below, or 001)
     QVector<std::array<double, 3>> axis;   // per phase; empty: 0 0 1
@@ -64,6 +65,7 @@ struct Rietveld {
     bool ok = false;               // a result (it may still carry warnings)
     bool converged = false;        // every step settled
     QString error;                 // why there is no result
+    QString monochromator;         // RietveldOptions::monochromatorNote: said with the amounts
     QVector<RietveldPhase> phases;
     RietveldProfile profile;
     double sZero = NAN, sDisplacement = NAN;

@@ -6,6 +6,10 @@
   calculated intensities get its polarisation (graphite, 2θm = 26.6° for Cu). The amounts say when it was used, and when the file
   does not say. New setting Monochromator (as the file says, fitted, none), also `--monochromator` and the remote command
   `monochromator`. Amounts of scans with a monochromator change by up to a few wt%; files without one are unchanged.
+- The Rietveld refinement follows the same setting (it took a monochromator only from `--mono` before) and says so with its
+  amounts; `--mono 2THETA` still sets another crystal on the command line.
+- Cell and size, Peaks: the sizes' basis ("K = 1.0, integral breadth") stands once above the table, so the columns keep their
+  width on smaller screens; the report and exports still give it beside every size.
 
 ## 0.3.5 (1 January 2027)
 

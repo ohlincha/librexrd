@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
-                    "  --monochromator fitted|none|file: a monochromator (graphite) in the amounts from peak areas; default: as the file says (--rietveld: --mono)\n"
+                    "  --monochromator fitted|none|file: a monochromator (graphite) in the amounts, also --rietveld; default: as the file says (--mono 2THETA: another crystal, for --rietveld)\n"
                     "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
         return 1;
     }
@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
     bool peaks = qEnvironmentVariableIsSet("LIBREXRD_PEAKS"), report = false, json = false, variable = false, series = false, csv = false;
     QVector<xrd::Result> forJson;
     xrd::Options opt;
-    bool rietveld = false, library = false;
+    bool rietveld = false, library = false, monoGiven = false;
     xrd::RietveldOptions ropt;
     QVector<xrd::Phase> phases;
     QStringList scans;
@@ -56,7 +56,7 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--texture")) ropt.texture = true;
         else if (a[i] == QLatin1String("--grain") && i + 1 < a.size()) xrd::setGrainSize(a[++i].toDouble());
         else if (a[i] == QLatin1String("--cell-range") && i + 1 < a.size()) ropt.cellRange = a[++i].toDouble();
-        else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble();
+        else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble(), monoGiven = true;
         else if (a[i] == QLatin1String("--monochromator") && i + 1 < a.size()) {
             const QString v = a[++i];
             if (v == QLatin1String("fitted")) opt.mono = xrd::Options::MonoOn;
@@ -110,6 +110,8 @@ int main(int argc, char **argv) {
                 }
             xrd::RietveldOptions o = ropt;
             o.zero = zero, o.foil = foil, o.reference = reference;
+            if (monoGiven) o.monochromatorNote = std::isfinite(o.monochromator) && o.monochromator > 0 ? QStringLiteral("Monochromator at 2θm = %1°, given with --mono.").arg(o.monochromator, 0, 'f', 1) : QString();
+            else o.monochromator = xrd::monochromatorUsed(opt, s, pt.l1, &o.monochromatorNote);   // as the amounts from peak areas
             xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
             if (!given) xrd::rietveldMissing(&r, pt, phases, o.monochromator);   // a phase the search missed, seen in the difference
             if (json) rietResults << r, rietScans << (s.name.isEmpty() ? p : s.name);

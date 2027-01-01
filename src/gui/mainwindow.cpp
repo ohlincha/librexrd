@@ -290,9 +290,9 @@ MainWindow::MainWindow() {
     phases_->setProperty("narrowHides", 7);   // Source: also in the tooltip of the phase
     phases_->horizontalHeaderItem(5)->setToolTip(QStringLiteral("Is the phase there? Strong / Some: found. Weak: possible, not confirmed. "
                                                                 "None: no support. Lines shared: its lines are those of a phase already found. Hover a cell for the numbers."));
-    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)\n") + xrd::scherrerBasis().replace(QStringLiteral(", "), QStringLiteral(",\n"))}, stack_);
+    peaks_ = table({QStringLiteral("Phase"), QStringLiteral("2θ of Kα1 (°)"), QStringLiteral("d (Å)"), QStringLiteral("FWHM (° 2θ)"), QStringLiteral("Lorentz share η"), QStringLiteral("Height (counts)"), QStringLiteral("Area (counts·°)"), QStringLiteral("Scherrer size (nm)")}, stack_);
     cells_ = table({QStringLiteral("Phase"), QStringLiteral("Refined cell (Å, °)"), QStringLiteral("Cell volume (Å³)"),
-                    QStringLiteral("Lines used"), QStringLiteral("Misfit, rms (° 2θ)"), QStringLiteral("Scherrer size (nm)\n") + xrd::scherrerBasis().replace(QStringLiteral(", "), QStringLiteral(",\n")), QStringLiteral("W–H size (nm)\n") + xrd::scherrerBasis().replace(QStringLiteral(", "), QStringLiteral(",\n")), QStringLiteral("W–H strain (%)")}, stack_);
+                    QStringLiteral("Lines used"), QStringLiteral("Misfit, rms (° 2θ)"), QStringLiteral("Scherrer size (nm)"), QStringLiteral("W–H size (nm)"), QStringLiteral("W–H strain (%)")}, stack_);
     layers_ = table({QStringLiteral("Layer series (00l)"), QStringLiteral("d001 (Å)"), QStringLiteral("Orders l found"), QStringLiteral("Scatter of d001 (CV, %)"), QStringLiteral("Reduced χ² of d001")}, stack_);
     compare_ = table({QStringLiteral("Scan"), QStringLiteral("Peak intensity explained"), QStringLiteral("Phases present"), QStringLiteral("Peaks no phase explains (2θ)")}, stack_);
     tips(peaks_, {QStringLiteral("The phase and its reflections hkl that fall on this peak"), QStringLiteral("Position of the Kα1 line, from the fit; as measured, no zero correction"),
@@ -339,7 +339,17 @@ MainWindow::MainWindow() {
     pv->addWidget(rietTabs_);
     connect(refine_, &QPushButton::clicked, this, &MainWindow::refine);
     stack_->addWidget(phasesPage);
-    for (auto *t : {peaks_, cells_, layers_, compare_}) stack_->addWidget(t);
+    const auto withBasis = [this](QTableWidget *t) {   // the sizes' basis once, above the table (report and exports: beside each size)
+        auto *page = new QWidget(stack_);
+        auto *v = new QVBoxLayout(page);
+        v->setContentsMargins(0, 0, 0, 0), v->setSpacing(2);
+        auto *l = new QLabel(QStringLiteral("Sizes: Scherrer and Williamson–Hall, ") + xrd::scherrerBasis() + QStringLiteral("."), page);
+        l->setToolTip(QStringLiteral("K = 1.0 belongs to the integral breadth that LibreXRD measures; 0.9 belongs to the width at half height"));
+        v->addWidget(l), v->addWidget(t, 1);
+        return page;
+    };
+    stack_->addWidget(withBasis(peaks_)), stack_->addWidget(withBasis(cells_));
+    for (auto *t : {layers_, compare_}) stack_->addWidget(t);
     auto *split = new QSplitter(Qt::Vertical, centre);
     split->addWidget(plot_);
     split->addWidget(new WholeRows(stack_, split));
@@ -1205,6 +1215,11 @@ void MainWindow::refine() {
     }
     xrd::RietveldOptions o;
     o.zero = zero, o.foil = foil, o.reference = reference;
+    {   // the same monochromator as the amounts from peak areas
+        xrd::Options a;
+        a.mono = xrd::Options::Mono(mono_->currentIndex());
+        o.monochromator = xrd::monochromatorUsed(a, r.pt.scan, r.pt.l1, &o.monochromatorNote);
+    }
     rietBusy_ = true;
     refine_->setEnabled(false);
     refine_->setText(QStringLiteral("Refining…"));
@@ -1258,7 +1273,8 @@ void MainWindow::showRefinement() {
                           : R.gof < 1.5 ? QStringLiteral("The fit describes the scan (differences close to the counting noise).")
                           : R.gof < 2.5 ? QStringLiteral("Small systematic differences (curve under the plot).")
                                         : QStringLiteral("Part of the scan is missed: see the curve under the plot (a phase not ticked, texture, an amorphous hump).");
-        h += QStringLiteral("<p style='margin:4px 0 2px 0'>%1 Amounts: wt% of the phases refined; ± (1 σ) includes sample and structure errors.</p>").arg(fit);
+        h += QStringLiteral("<p style='margin:4px 0 2px 0'>%1 Amounts: wt% of the phases refined; ± (1 σ) includes sample and structure errors.%2</p>")
+                 .arg(fit, R.monochromator.isEmpty() ? QString() : QLatin1Char(' ') + R.monochromator.toHtmlEscaped());
         for (const auto &w : R.warnings)
             h += QStringLiteral("<p style='margin:2px 0 0 0; color:#d4a72c'>%1%2 <i>%3</i></p>")
                      .arg(w.phase.isEmpty() || w.what.startsWith(w.phase) ? QString() : w.phase.toHtmlEscaped() + QStringLiteral(": "), w.what.toHtmlEscaped(), w.todo.toHtmlEscaped());

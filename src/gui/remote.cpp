@@ -563,7 +563,8 @@ QJsonObject Remote::answersNow() const {
 }
 QJsonObject Remote::tableNow() const {
     if (w_->results_.isEmpty()) return no(u("No scans open"), {"open FILE"});
-    const auto *t = w_->stack_->currentIndex() == 0 ? w_->phases_ : qobject_cast<QTableWidget *>(w_->stack_->currentWidget());
+    const QWidget *page = w_->stack_->currentWidget();
+    const auto *t = w_->stack_->currentIndex() == 0 ? w_->phases_ : qobject_cast<const QTableWidget *>(page) ? qobject_cast<const QTableWidget *>(page) : page->findChild<QTableWidget *>();
     QJsonArray rows;
     QJsonObject meaning;
     QStringList head;
