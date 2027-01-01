@@ -16,6 +16,7 @@ Scan demoScan() {
     // calculated absolute intensity / density, so the amounts the program reports can be compared with these. The hump is not in them.
     struct Part { QString start; double wt, size; };
     const QVector<Part> parts{{QStringLiteral("α-Al₂O₃"), 80, 60}, {QStringLiteral("SiO₂ (α"), 14, 45}, {QStringLiteral("Si"), 6, 80}};
+    // (the example's widths as up to 0.3.4, with 0.9: "size" is only a width setting of the made-up scan, shown nowhere)
     const auto width = [&](double tth, double size) { return 0.9 * s.lambda1 / (size * 10 * std::cos(tth / 2 * 3.14159265358979 / 180)) * 180 / 3.14159265358979 / 1.3 + 0.06; };
     struct Line { double tth, height, fw; };
     QVector<Line> lines;

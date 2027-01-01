@@ -659,9 +659,9 @@ QByteArray amountsJson(const QVector<Result> &results) {
 QString reportHead(const Options &o) {
     const bool known = o.instFwhm > 0;
     return QStringLiteral("LibreXRD %1 · instrument peak width (FWHM) %2\n"
-                          "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer constant K = %3 with the integral breadth. "
+                          "Numbers in brackets: standard error (1 σ) of the last digits, from the fit. Sizes: Scherrer, %3. "
                           "Peak intensity: areas of the Kα1 peaks, background left out. It is not an amount; amounts are given apart, in wt%.\n")
-        .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"), f(o.K, 1));
+        .arg(QStringLiteral(LIBREXRD_VERSION), known ? f(o.instFwhm, 3) + QStringLiteral("° 2θ, taken off for the sizes") : QStringLiteral("not entered: sizes are lower limits"), scherrerBasis(o.K));
 }
 
 QString reportText(const QVector<Result> &results, const Options &o) {

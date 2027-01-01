@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.5 (1 January 2027)
+
+- Crystallite sizes use the Scherrer constant K = 1.0 with the integral breadth (Scherrer and Williamson–Hall). 0.9 belongs to the
+  width at half height; with the integral breadth, which LibreXRD measures, it made sizes 10 % too small. Sizes from 0.3.4 and
+  earlier: multiply by 1.11 to compare. Every size is shown with "K = 1.0, integral breadth" (window, report, command line).
+
 ## 0.3.4 (1 January 2027)
 
 - Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, files are

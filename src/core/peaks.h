@@ -1,6 +1,7 @@
 #pragma once
 // Background, Kα2, peak search and fits for one powder scan.
 #include "core/scan.h"
+#include <cmath>
 
 namespace xrd {
 
@@ -62,7 +63,10 @@ QVector<Basal> basalSeries(const Pattern &pt, double dMin = 5.0, int minOrders =
 // Versions up to 0.3.4 used 0.9 with the integral breadth: their sizes are 10 % smaller.
 inline constexpr double kScherrerK = 1.0;
 // what every size is shown with: "K = 1.0, integral breadth"
-inline QString scherrerBasis(double K = kScherrerK) { return QStringLiteral("K = %1, integral breadth").arg(K, 0, 'f', K == double(int(K * 10)) / 10 ? 1 : 2); }
+inline QString scherrerBasis(double K = kScherrerK) {
+    const bool oneDecimal = std::abs(K * 10 - std::round(K * 10)) < 1e-9;
+    return QStringLiteral("K = %1, integral breadth").arg(K, 0, 'f', oneDecimal ? 1 : 3);
+}
 struct Size { double nm = NAN; bool lowerLimit = true; QString why; };
 Size scherrer(const Peak &p, double lambda, double instFwhm = NAN, double K = kScherrerK);
 // the sample's integral breadth (°): the instrument's removed as in scherrer(); NaN when the peak is no wider than it
