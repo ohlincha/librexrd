@@ -1215,6 +1215,28 @@ void testAmounts() {
         check(std::abs(wt(ignored) - wt(fix)) > 1 || ignored.amounts.phases.value(0).scatter > 2 * var.amounts.phases.value(0).scatter, "ignored, the slit spoils them", wt(ignored), wt(fix));
         check(var.pt.scan.converted() && var.pt.scan.measured == v.counts, "the measured counts are kept");
     }
+    {   // measured with a graphite monochromator: each line times (1 + cos²2θ cos²2θm) / (1 + cos²2θm) / ((1 + cos²2θ) / 2)
+        const double m = graphiteMonochromator(1.540598);
+        check(std::abs(m - 26.555) < 0.005 && std::abs(monochromatorFactor(90, m) - 2 / (1 + std::pow(std::cos(m * M_PI / 180), 2))) < 1e-12
+              && monochromatorFactor(0, m) == 1 && monochromatorFactor(40, NAN) == 1, "monochromator factor", m, monochromatorFactor(90, m));
+        Scan v = mix({{al, 50}, {ru, 50}});
+        for (int i = 0; i < v.tth.size(); ++i) v.counts[i] = std::round(100 + (v.counts[i] - 100) * monochromatorFactor(v.tth[i], m));
+        const auto wt = [&](const Result &r) { for (const PhaseAmount &a : r.amounts.phases) if (a.name == al.name) return a.wt; return double(NAN); };
+        const Result unsaid = analyseScan(v, {al, ru});
+        v.mono = Scan::MonoFitted;
+        const Result said = analyseScan(v, {al, ru});
+        Options off;
+        off.mono = Options::MonoOff;
+        const Result wrong = analyseScan(v, {al, ru}, off);
+        check(std::abs(wt(said) - 50) < std::abs(wt(unsaid) - 50) && std::abs(wt(said) - 50) < 1.5, "monochromator in the file: the amounts allow for it", wt(said), wt(unsaid));
+        check(wt(wrong) == wt(unsaid) && std::isnan(wrong.amounts.monoTwoTheta) && std::abs(said.amounts.monoTwoTheta - m) < 1e-9, "switched off by hand: as without", wt(wrong), wt(unsaid));
+        check(said.amounts.statement().contains("as the file says") && wrong.amounts.statement().contains("set by hand")
+              && unsaid.amounts.statement().contains("does not say"), "the amounts say which", 0, 0);
+        v.mono = Scan::MonoNotStated;
+        Options on;
+        on.mono = Options::MonoOn;
+        check(wt(analyseScan(v, {al, ru}, on)) == wt(said), "set by hand when the file does not say", 0, 0);
+    }
     {   // a possible phase: no amount, but what its lines found give if it is there, marked as such (also in JSON)
         Result p = analyseScan(mix({{al, 70}, {ce, 26}, {ru, 4}}), {al, ce, ru});
         int iru = -1;
@@ -1492,6 +1514,7 @@ void testOlderFormats() {
         bool same = xrd::readScan(writeFile(d, f.first, f.second), &s, &e) && s.tth.size() == n;
         for (int i = 0; same && i < n; ++i) same = s.counts[i] == y[i] && std::abs(s.tth[i] - 10 - 0.2 * i) < 1e-4;
         check(same, f.first, s.tth.size(), n);
+        check((s.mono == xrd::Scan::MonoFitted) == (QByteArray(f.first) == "a.dat"), "monochromator as the file says (LHPM: MonochromatorUsed YES)", s.mono, 0);
         bool refused = true;
         for (int cut = 5; cut < f.second.size() - 12; cut += 7) {   // cut inside the data or the header
             e.clear();

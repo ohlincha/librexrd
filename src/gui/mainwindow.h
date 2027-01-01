@@ -83,6 +83,7 @@ private:
     QComboBox *scan_ = nullptr;
     QPushButton *open_ = nullptr, *clear_ = nullptr, *again_ = nullptr, *addRef_ = nullptr, *removeRef_ = nullptr;
     QDoubleSpinBox *inst_ = nullptr;
+    QComboBox *mono_ = nullptr;   // monochromator in the amounts: as the file says, fitted, none
     QLabel *verdict_ = nullptr, *status_ = nullptr;
     QAction *save_ = nullptr, *copy_ = nullptr;
 

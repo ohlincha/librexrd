@@ -1,5 +1,12 @@
 # Changes
 
+## 0.3.6 (2 January 2027)
+
+- Amounts from peak areas allow for a crystal monochromator when the file says one is fitted (.xrdml, .brml, LHPM): the
+  calculated intensities get its polarisation (graphite, 2θm = 26.6° for Cu). The amounts say when it was used, and when the file
+  does not say. New setting Monochromator (as the file says, fitted, none), also `--monochromator` and the remote command
+  `monochromator`. Amounts of scans with a monochromator change by up to a few wt%; files without one are unchanged.
+
 ## 0.3.5 (1 January 2027)
 
 - Crystallite sizes use the Scherrer constant K = 1.0 with the integral breadth (Scherrer and Williamson–Hall). 0.9 belongs to the

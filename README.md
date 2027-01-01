@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.3.5](https://github.com/ohlincha/librexrd/releases/latest)** (January 2027): crystallite sizes with K = 1.0 for the integral breadth (10 % larger than before; multiply older sizes by 1.11). [All versions](CHANGELOG.md)
+**Latest release: [0.3.6](https://github.com/ohlincha/librexrd/releases/latest)** (January 2027): amounts allow for a monochromator when the file says one is fitted. [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 

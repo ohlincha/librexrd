@@ -46,6 +46,8 @@ struct Amounts {
     QStringList weak;                 // light elements XRD sees badly in these phases (H, Li ... beside heavier ones)
     QStringList notes;                // what the numbers rest on
     double grain = NAN;               // µm: the uncertainty holds for grains up to this size; NaN: it does not matter here
+    double monoTwoTheta = NAN;        // 2θ of the monochromator crystal the calculated intensities allow for; NaN: none
+    QString monochromator;            // a sentence: with or without it, and why (the file, or set by hand); empty: not stated, none used
     QString verdictText() const;
     QString statement() const;        // one sentence with the numbers: of what they are, what they leave out, when ± holds
     static QString number(double v, double s);           // "38.2 ± 2.9"
@@ -64,7 +66,12 @@ double brindleyTau(double dmuR);   // (µ_i − µ̄)·R, R the grain radius: a 
 double linearAbsorption(const Phase &p, double wavelength);   // 1/cm; NaN when not known
 // tau of each phase from its µ (1/cm), density (g/cm³) and amount (any scale): µ̄ of the solid from the amounts after the correction
 QVector<double> brindleyFactors(const QVector<double> &mu, const QVector<double> &rho, const QVector<double> &amount);
-Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5, const QVector<SecondCell> &seconds = {});
+// monoTwoTheta: 2θ (°) of a monochromator crystal, its polarisation applied to the calculated intensities (not to a card's
+// measured I/Ic); NaN or 0: none. monoWhy: the sentence shown beside the amounts.
+Amounts quantify(const Pattern &pt, const QVector<Match> &matches, double minSnr = 5, const QVector<SecondCell> &seconds = {},
+                 double monoTwoTheta = NAN, const QString &monoWhy = {});
+double monochromatorFactor(double tth, double monoTwoTheta);   // intensity with the crystal / without, at 2θ (°); 1 without one
+double graphiteMonochromator(double lambda);                   // 2θ (°) of graphite 002 (d = 3.354 Å) for this wavelength
 // how much stronger a line is when the crystals lie with the normal of the plane `axis` (hkl) along that of the flat sample
 double marchDollase(const Phase &p, const Reflection &line, const std::array<double, 3> &axis, double r);
 double corundumRatio(const Phase &p, double lambda);   // I/Ic: strongest line against corundum's strongest, 1:1 by weight

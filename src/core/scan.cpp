@@ -67,6 +67,7 @@ bool readXrdml(const QByteArray &data, Scan *s, QString *error) {
         } else if (inSlit && n == QLatin1String("irradiatedLength")) s->slit = Scan::SlitVariable, setIf(&s->illuminated, x.readElementText(), 0.1, 500);
         else if (inSlit && n == QLatin1String("angle")) s->slit = Scan::SlitFixed, setIf(&s->opening, x.readElementText(), 1e-3, 20);   // a programmable slit held at one opening, too
         else if (n == QLatin1String("anodeMaterial")) s->anode = x.readElementText().trimmed();
+        else if (n.compare(QLatin1String("monochromator"), Qt::CaseInsensitive) == 0) s->mono = Scan::MonoFitted;   // (in a beam path)
         else if (n == QLatin1String("scan")) inScan = true;
         else if (n == QLatin1String("positions")) axis = x.attributes().value(QLatin1String("axis")).toString();
         else if (n == QLatin1String("startPosition") && axis == QLatin1String("2Theta")) start = x.readElementText().toDouble();
@@ -131,6 +132,7 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
         else if (inSlit && n == QLatin1String("FixedSampleIllumination")) setIf(&s->illuminated, attr("Value"), 0.1, 500);
         else if (inSlit && n == QLatin1String("Opening")) setIf(&s->opening, attr("Value"), 1e-3, 20);
         else if (n == QLatin1String("TubeMaterial") && s->anode.isEmpty()) s->anode = x.readElementText().trimmed();
+        else if (n == QLatin1String("BeringInfo") && attr("ClassPath").contains(QLatin1String("/Monochromator"), Qt::CaseInsensitive)) s->mono = Scan::MonoFitted;
         else if (first && n == QLatin1String("Datum")) {
             const QStringList f = x.readElementText().split(QLatin1Char(','));
             // time per step, a flag, then one column per scan axis, then the counts
@@ -297,6 +299,9 @@ bool readLhpm(const QByteArray &b, Scan *s, QString *error) {   // four lines of
     const QString all = l.mid(1, 4).join(QLatin1Char(' '));
     const auto word = [&](const char *key) { return QRegularExpression(QLatin1String(key) + QStringLiteral("\\s+(\\S+)")).match(all).captured(1); };
     s->anode = word("Anode");
+    const QString mono = word("MonochromatorUsed").toUpper();
+    if (mono == QLatin1String("YES")) s->mono = Scan::MonoFitted;
+    else if (mono == QLatin1String("NO")) s->mono = Scan::MonoNone;
     setIf(&s->lambda1, word("Alpha1"), 0.1, 10), setIf(&s->lambda2, word("Alpha2"), 0.1, 10), setIf(&s->ratio, word("Ratio"), 0, 1);
     double t = 0;
     setIf(&t, word("StepTime"), 0, 1e5);

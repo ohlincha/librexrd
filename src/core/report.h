@@ -20,7 +20,10 @@ struct Options {
     double K = kScherrerK;   // Scherrer constant, with the integral breadth
     QStringList ask;         // phases asked for: a verdict with a limit for each, found or not
     double minSnr = 5;       // peak detection threshold (counting-noise σ)
+    enum Mono { MonoAsFile, MonoOn, MonoOff } mono = MonoAsFile;   // monochromator polarisation in the amounts from peak areas
 };
+// 2θ (°) of the monochromator the amounts allow for (NaN: none) and the sentence said beside them
+double monochromatorUsed(const Options &o, const Scan &scan, double lambda, QString *why);
 
 struct PhaseSize {           // crystallite size and strain of one phase from its own, unshared lines
     int lines = 0;

@@ -255,6 +255,14 @@ MainWindow::MainWindow() {
     lv->addSpacing(10);
     lv->addWidget(section(QStringLiteral("Instrument peak width (° 2θ)"), left));
     lv->addWidget(inst_);
+    mono_ = new QComboBox(left);
+    mono_->addItems({QStringLiteral("As the file says"), QStringLiteral("Fitted"), QStringLiteral("None")});   // the order of xrd::Options::Mono
+    mono_->setToolTip(QStringLiteral("A crystal monochromator (graphite) polarises the beam once more and weakens lines at high angles. "
+                                     "The amounts from peak areas allow for it when it is fitted. Set it here when the file does not say, or says it wrongly."));
+    mono_->setCurrentIndex(std::clamp(QSettings().value("monochromator", 0).toInt(), 0, 2));
+    lv->addSpacing(10);
+    lv->addWidget(section(QStringLiteral("Monochromator"), left));
+    lv->addWidget(mono_);
 
     body->addWidget(left);
     // centre: the pattern, then the mode's table
@@ -509,6 +517,10 @@ MainWindow::MainWindow() {
         QSettings().setValue("instFwhm", inst_->value());
         analyse();
     });
+    connect(mono_, &QComboBox::activated, this, [this](int k) {
+        QSettings().setValue("monochromator", k);
+        analyse();
+    });
     library_ = xrd::builtInPhases();
     refPaths_ = QSettings().value("refs").toStringList();
     const QStringList off = QSettings().value("refsOff").toStringList();
@@ -653,6 +665,7 @@ void MainWindow::analyse() {
     xrd::Options o;
     instUsed_ = inst_->value();
     o.instFwhm = instUsed_ > 0 ? instUsed_ : NAN;
+    o.mono = xrd::Options::Mono(mono_->currentIndex());
     const QVector<xrd::Phase> refs = referencesInUse();
     results_.clear();
     for (busyAt_ = 1; busyAt_ <= scans_.size(); ++busyAt_) {

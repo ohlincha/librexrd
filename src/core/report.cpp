@@ -139,6 +139,20 @@ void explainPhase(const Pattern &pt, const Match &m, const QString &name, QVecto
 }
 }  // namespace
 
+double monochromatorUsed(const Options &o, const Scan &scan, double lambda, QString *why) {
+    const bool on = o.mono == Options::MonoOn || (o.mono == Options::MonoAsFile && scan.mono == Scan::MonoFitted);
+    const double m = on ? graphiteMonochromator(lambda) : NAN;
+    if (why) {
+        const QString ref = QStringLiteral("a graphite crystal, 2θm = %1°").arg(m, 0, 'f', 1);
+        *why = on && std::isfinite(m) ? (o.mono == Options::MonoOn ? QStringLiteral("Monochromator set by hand: calculated intensities with its polarisation (%1).").arg(ref)
+                                                                   : QStringLiteral("Monochromator fitted, as the file says: calculated intensities with its polarisation (%1).").arg(ref))
+             : o.mono == Options::MonoOff && scan.mono == Scan::MonoFitted ? QStringLiteral("No monochromator, set by hand (the file says one is fitted).")
+             : o.mono == Options::MonoAsFile && scan.mono == Scan::MonoNotStated ? QStringLiteral("The file does not say whether a monochromator was fitted: calculated without one.")
+             : QString();
+    }
+    return m;
+}
+
 Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &o) {
     Result r;
     PeakOptions po;
@@ -533,7 +547,11 @@ Result analyseScan(const Scan &scan, const QVector<Phase> &refs, const Options &
     for (Finding &x : F)   // of the notes only those about what the phase is are shown at once
         x.detail = x.level == Finding::Note && !x.answer;
     std::stable_sort(F.begin(), F.end(), [](const Finding &a, const Finding &b) { return a.level < b.level; });   // stops, then warnings, then notes
-    if (r.named) r.amounts = quantify(pt, r.matches, o.minSnr, r.seconds);
+    if (r.named) {
+        QString why;
+        const double mono = monochromatorUsed(o, pt.scan, pt.l1, &why);
+        r.amounts = quantify(pt, r.matches, o.minSnr, r.seconds, mono, why);
+    }
     if (std::any_of(F.cbegin(), F.cend(), [](const Finding &x) { return x.level == Finding::Stop; })) r.amounts = Amounts();   // the finding says why
     const auto plain = [](QString s) {   // "al2o3" finds "α-Al₂O₃ (corundum)"
         for (QChar &c : s) if (c.unicode() >= 0x2080 && c.unicode() <= 0x2089) c = QChar('0' + c.unicode() - 0x2080);
@@ -598,7 +616,7 @@ QJsonObject amountsObject(const Result &r) {
     for (const PhaseLimit &a : q.limits) lim << QJsonObject{{"name", a.name}, {"formula", a.formula}, {"below_wt_percent", num(a.wt)}, {"strongest_line_absent_at_deg", num(a.absentAt)}, {"possible", a.possible}, {"if_present_wt_percent", num(a.ifPresent)}, {"found_and_missing_lines_disagree", a.clash}};
     for (const Amounts::Reason &x : q.reasons) why << QJsonObject{{"text", x.what}, {"what_to_do", x.todo}, {"no_numbers", x.stops}};
     return {{"scan", r.pt.scan.name}, {"divergence_slit", QJsonObject{{"mode", r.pt.scan.slit == Scan::SlitVariable ? "variable" : r.pt.scan.slit == Scan::SlitFixed ? "fixed" : "not stated"},
-                {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"limits_basis", q.limitsBasis.isEmpty() ? QJsonValue() : QJsonValue(q.limitsBasis)}, {"statement", q.statement()}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
+                {"illuminated_mm", r.pt.scan.illuminated > 0 ? QJsonValue(r.pt.scan.illuminated) : QJsonValue()}, {"divided_by_sin_theta", r.pt.scan.converted()}}}, {"basis", Amounts::basis()}, {"limits_basis", q.limitsBasis.isEmpty() ? QJsonValue() : QJsonValue(q.limitsBasis)}, {"statement", q.statement()}, {"monochromator_two_theta_deg", num(q.monoTwoTheta)}, {"uncertainty_holds_for_grains_up_to_um", num(q.grain)}, {"verdict", q.verdictText()}, {"reasons", why}, {"asked", asked}, {"second_cells", second}, {"phases", ph}, {"elements", el},
             {"not_seen", QJsonObject{{"amorphous_wt_percent", QJsonValue::Null}, {"amorphous_note", QStringLiteral("unknown: not measured; not included in the percentages")},
                                      {"unexplained_peak_intensity_percent", num(100 * q.unexplained)}, {"unexplained_away_from_all_lines_percent", num(100 * q.elsewhere())}, {"phases_below_limit", lim},
                                      {"weak_scatterers", QJsonArray::fromStringList(q.weak)}}},

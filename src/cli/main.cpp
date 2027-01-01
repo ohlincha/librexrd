@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
                     "librexrd-cli --peaks SCAN...                                              positions, d, widths of the peaks\n"
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
+                    "  --monochromator fitted|none|file: a monochromator (graphite) in the amounts from peak areas; default: as the file says (--rietveld: --mono)\n"
                     "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
         return 1;
     }
@@ -56,6 +57,13 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--grain") && i + 1 < a.size()) xrd::setGrainSize(a[++i].toDouble());
         else if (a[i] == QLatin1String("--cell-range") && i + 1 < a.size()) ropt.cellRange = a[++i].toDouble();
         else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble();
+        else if (a[i] == QLatin1String("--monochromator") && i + 1 < a.size()) {
+            const QString v = a[++i];
+            if (v == QLatin1String("fitted")) opt.mono = xrd::Options::MonoOn;
+            else if (v == QLatin1String("none")) opt.mono = xrd::Options::MonoOff;
+            else if (v == QLatin1String("file")) opt.mono = xrd::Options::MonoAsFile;
+            else std::fprintf(stderr, "--monochromator: fitted, none or file, not %s\n", qPrintable(v)), ++bad;
+        }
         else if (a[i] == QLatin1String("--csv")) csv = true;
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
         else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();

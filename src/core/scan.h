@@ -23,6 +23,9 @@ struct Scan {
     double illuminated = NAN;                            // mm along the beam (variable slit), when the file says
     double opening = NAN;                                // ° (fixed slit), when the file says
     QVector<double> measured;                            // the counts as measured, when `counts` were converted to a fixed slit
+    // A crystal monochromator polarises the beam once more: a line at 2θ keeps (1 + cos²2θ cos²2θm) / (1 + cos²2θm) of
+    // its intensity instead of (1 + cos²2θ) / 2. Only what the file says; an energy-resolving detector is no monochromator.
+    enum Mono { MonoNotStated, MonoNone, MonoFitted } mono = MonoNotStated;
     static double slitFactor(double tth) {               // sin θ relative to 2θ = 40°, where the converted counts equal the measured ones
         constexpr double pi = 3.14159265358979323846;
         return std::max(std::sin(tth * pi / 360), 1e-3) / std::sin(20 * pi / 180);

@@ -292,6 +292,11 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         if (a.value(0) != "unknown" && (!number(a.value(0), &v) || v <= 0 || v > w_->inst_->maximum())) return no(u("Which width? More than 0, at most %1° 2θ.").arg(w_->inst_->maximum()), {"width DEGREES", "width unknown"});
         return work([this, v] { w_->inst_->setValue(v); emit w_->inst_->editingFinished(); });
     });
+    add("monochromator", "file | fitted | none", "Monochromator (graphite) in the amounts from peak areas: as the file says, fitted or none", "monochromator fitted", [this](const QStringList &a) {
+        const int k = QStringList{"file", "fitted", "none"}.indexOf(a.value(0));
+        if (k < 0) return no(u("Which? file (as the file says), fitted or none."), {"monochromator file", "monochromator fitted", "monochromator none"});
+        return work([this, k] { w_->mono_->setCurrentIndex(k); emit w_->mono_->activated(k); });
+    });
     add("references", "[on|off N|NAME|all | add FILE... | remove N|NAME]", "References compared with the scans: list, tick, add files (CIF, cards), remove own ones", "references off all", [this, files](QStringList a) {
         const QString what = a.isEmpty() ? QString() : a.takeFirst();
         if (what.isEmpty()) return ok({{"references", references()}});
@@ -803,7 +808,7 @@ void Remote::answerWaiting() {
 
 void Remote::bind() {
     MainWindow &w = *w_;
-    name(w.modes_, "page"), name(w.refList_, "references"), name(w.addRef_, "references|search"), name(w.removeRef_, "references"), name(w.inst_, "width");
+    name(w.modes_, "page"), name(w.refList_, "references"), name(w.addRef_, "references|search"), name(w.removeRef_, "references"), name(w.inst_, "width"), name(w.mono_, "monochromator");
     name(w.scanTabs_, "scan"), name(w.scan_, "scan"), name(w.plot_, "zoom|peak"), name(w.open_, "open"), name(w.clear_, "clear"), name(w.again_, "analyse");
     name(w.summary_, "answers|details"), name(w.phases_, "table|tick"), name(w.peaks_, "table|peak"), name(w.cells_, "table"), name(w.layers_, "table"), name(w.compare_, "table|scan");
     name(w.refine_, "refine"), name(w.rietTabs_, "refinement"), name(w.rietTabs_->tabBar(), "refinement"), name(w.rietText_, "refinement"), name(w.rietDetails_, "refinement");

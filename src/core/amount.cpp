@@ -189,6 +189,7 @@ QString Amounts::statement() const {
             unexplained > 0.01 ? QStringLiteral(" %1 % of the peak intensity is not explained by it.").arg(100 * unexplained, 0, 'f', 0) : QString());
     }
     QString t = QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
+    if (!monochromator.isEmpty()) t += QLatin1Char(' ') + monochromator;
     QStringList few;
     for (const PhaseAmount &a : phases) if (a.poor()) few << a.name;
     if (!few.isEmpty()) t += QStringLiteral(" %1: too few or uneven lines, so ± is at least 40 % of the amount; the ± of the others allows for it.").arg(few.join(QStringLiteral(", ")));
@@ -241,8 +242,17 @@ QString PhaseAmount::mark() const { return !std::isfinite(sWt) || !poor() ? QStr
 QString Amounts::basis() { return QStringLiteral("% of the crystalline phases found, by weight; semi-quantitative, from peak areas and calculated intensities"); }
 QString Amounts::notSeen() { return QStringLiteral("Amorphous material and phases not identified are not included."); }
 
-Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, const QVector<SecondCell> &seconds) {
+double monochromatorFactor(double tth, double m) {
+    if (!(std::isfinite(m) && m > 0)) return 1;
+    const double c2 = std::pow(std::cos(tth * M_PI / 180), 2), c2m = std::pow(std::cos(m * M_PI / 180), 2);
+    return (1 + c2 * c2m) / (1 + c2m) / ((1 + c2) / 2);
+}
+double graphiteMonochromator(double lambda) { return lambda > 0 && lambda < 2 * 3.354 ? 2 * std::asin(lambda / (2 * 3.354)) * 180 / M_PI : NAN; }
+
+Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, const QVector<SecondCell> &seconds, double monoTT, const QString &monoWhy) {
     Amounts out;
+    const bool mono = std::isfinite(monoTT) && monoTT > 0;
+    out.monoTwoTheta = mono ? monoTT : NAN, out.monochromator = monoWhy;
     const auto stop = [&](const QString &w, const QString &t, const QString &brief, const QString &phase = QString()) { out.reasons.push_back({true, w, t, brief, phase}); };
     const auto check = [&](const QString &w, const QString &t) { out.reasons.push_back({false, w, t, {}, {}}); };
     if (pt.scan.tth.size() < 20 || pt.bg.size() != pt.scan.tth.size()) return out;
@@ -252,6 +262,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
     const auto linesOf = [&](const Match &m) {
         QVector<Reflection> v = absolutePattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));
         double per = density(m.cell);
+        bool card = false;   // a card's I/Ic was measured: it stays as it was measured
         if (v.isEmpty() && m.cell.atoms.isEmpty() && m.cell.iic > 0 && std::abs(pt.l1 / 1.540598 - 1) < 0.005) {   // a card: I/Ic, stated for Cu Kα
             const double whole = strongest(powderPattern(m.cell, pt.l1, 179)), here = strongest(powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift)));
             v = powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));   // relative to the strongest in range
@@ -263,10 +274,10 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             }
             if (!(whole > 0 && here > 0 && card > 0)) return QVector<Reflection>();
             for (Reflection &r : v) r.intensity *= inRange / card / 100 * m.cell.iic * corundumPerGram(pt.l1);
-            per = 1;
+            per = 1, card = true;
         }
         if (!(per > 0)) return QVector<Reflection>();
-        for (Reflection &r : v) r.intensity /= per, r.tth += m.shift;
+        for (Reflection &r : v) r.intensity *= (mono && !card ? monochromatorFactor(r.tth, monoTT) : 1) / per, r.tth += m.shift;
         return v;
     };
     const auto at = [&](double t) { return std::clamp(int((t - pt.scan.tth.first()) / pt.scan.step() + 0.5), 0, int(pt.scan.tth.size()) - 1); };
@@ -355,7 +366,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             if (!open && ms[i].cellOff < 0.001 && ms[j].cellOff > 0.003 && ms[i].found >= 6) continue;   // this one fits with its own cell, the other only with a changed one
             const auto misfit = [&](const Match &m) {   // how far the peak areas are from the calculated intensities (ln, weighted)
                 QMap<int, double> calc;
-                for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity;
+                for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity * (mono && !m.cell.atoms.isEmpty() ? monochromatorFactor(m.refl[k].tth, monoTT) : 1);
                 double w = 0, wx = 0, wxx = 0;
                 for (auto k = calc.cbegin(); k != calc.cend(); ++k) {
                     const double x = std::log(std::max(1e-9, pt.peaks[k.key()].area / std::max(1e-9, k.value())));
