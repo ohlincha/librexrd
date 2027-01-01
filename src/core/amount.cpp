@@ -186,7 +186,8 @@ QString Amounts::statement() const {
     if (phases.size() == 1) {
         const PhaseAmount &a = phases[0];
         return QStringLiteral("100 % of the crystalline phases, because only one was found%1; amorphous material is not included.%2").arg(a.orDiffers ? QStringLiteral(": %1 or %2").arg(a.name, a.orElse.join(QStringLiteral(" or "))) : QString(),
-            unexplained > 0.01 ? QStringLiteral(" %1 % of the peak intensity is not explained by it.").arg(100 * unexplained, 0, 'f', 0) : QString());
+            unexplained > 0.01 ? QStringLiteral(" %1 % of the peak intensity is not explained by it.").arg(100 * unexplained, 0, 'f', 0) : QString())
+            + (monochromator.isEmpty() ? QString() : QLatin1Char(' ') + monochromator);
     }
     QString t = QStringLiteral("Of the crystalline phases found; amorphous material is not included. ± (1 σ)%1.").arg(std::isfinite(grain) ? QStringLiteral(" for grains up to %1 µm").arg(grain, 0, 'f', 0) : QString());
     if (!monochromator.isEmpty()) t += QLatin1Char(' ') + monochromator;
@@ -262,7 +263,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
     const auto linesOf = [&](const Match &m) {
         QVector<Reflection> v = absolutePattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));
         double per = density(m.cell);
-        bool card = false;   // a card's I/Ic was measured: it stays as it was measured
+        bool isCard = false;   // a card's I/Ic was measured: it stays as it was measured
         if (v.isEmpty() && m.cell.atoms.isEmpty() && m.cell.iic > 0 && std::abs(pt.l1 / 1.540598 - 1) < 0.005) {   // a card: I/Ic, stated for Cu Kα
             const double whole = strongest(powderPattern(m.cell, pt.l1, 179)), here = strongest(powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift)));
             v = powderPattern(m.cell, pt.l1, hi - m.shift, std::max(1.0, lo - m.shift));   // relative to the strongest in range
@@ -274,13 +275,15 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             }
             if (!(whole > 0 && here > 0 && card > 0)) return QVector<Reflection>();
             for (Reflection &r : v) r.intensity *= inRange / card / 100 * m.cell.iic * corundumPerGram(pt.l1);
-            per = 1, card = true;
+            per = 1, isCard = true;
         }
         if (!(per > 0)) return QVector<Reflection>();
-        for (Reflection &r : v) r.intensity *= (mono && !card ? monochromatorFactor(r.tth, monoTT) : 1) / per, r.tth += m.shift;
+        for (Reflection &r : v) r.intensity *= (mono && !isCard ? monochromatorFactor(r.tth, monoTT) : 1) / per, r.tth += m.shift;
         return v;
     };
     const auto at = [&](double t) { return std::clamp(int((t - pt.scan.tth.first()) / pt.scan.step() + 0.5), 0, int(pt.scan.tth.size()) - 1); };
+    // a match's relative line (as matched) with the monochromator's polarisation when it is calculated (a card's is measured)
+    const auto relative = [&](const Match &m, const Reflection &r) { return r.intensity * (mono && !m.cell.atoms.isEmpty() ? monochromatorFactor(r.tth, monoTT) : 1); };
 
     // peaks closer than their width are one group
     struct Group { double from, to, area = 0, var = 0; };
@@ -366,7 +369,7 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             if (!open && ms[i].cellOff < 0.001 && ms[j].cellOff > 0.003 && ms[i].found >= 6) continue;   // this one fits with its own cell, the other only with a changed one
             const auto misfit = [&](const Match &m) {   // how far the peak areas are from the calculated intensities (ln, weighted)
                 QMap<int, double> calc;
-                for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += m.refl[k].intensity * (mono && !m.cell.atoms.isEmpty() ? monochromatorFactor(m.refl[k].tth, monoTT) : 1);
+                for (int k = 0; k < m.refl.size() && k < m.peakOf.size(); ++k) if (m.peakOf[k] >= 0) calc[m.peakOf[k]] += relative(m, m.refl[k]);
                 double w = 0, wx = 0, wxx = 0;
                 for (auto k = calc.cbegin(); k != calc.cend(); ++k) {
                     const double x = std::log(std::max(1e-9, pt.peaks[k.key()].area / std::max(1e-9, k.value())));
@@ -378,9 +381,10 @@ Amounts quantify(const Pattern &pt, const QVector<Match> &ms, double minSnr, con
             const auto share = [&](const Match &x, const Match &y) {
                 double all = 0, in = 0;
                 for (const Reflection &r : x.refl) {
-                    if (r.intensity < 5) continue;
-                    all += r.intensity;
-                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return q.intensity >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < 0.12; })) in += r.intensity;
+                    const double I = relative(x, r);
+                    if (I < 5) continue;
+                    all += I;
+                    if (std::any_of(y.refl.cbegin(), y.refl.cend(), [&](const Reflection &q) { return relative(y, q) >= 2 && std::abs(q.tth + y.shift - r.tth - x.shift) < 0.12; })) in += I;
                 }
                 return all > 0 ? in / all : 0;
             };

@@ -257,7 +257,7 @@ MainWindow::MainWindow() {
     lv->addWidget(inst_);
     mono_ = new QComboBox(left);
     mono_->addItems({QStringLiteral("As the file says"), QStringLiteral("Fitted"), QStringLiteral("None")});   // the order of xrd::Options::Mono
-    mono_->setToolTip(QStringLiteral("A crystal monochromator (graphite) polarises the beam once more and weakens lines at high angles. "
+    mono_->setToolTip(QStringLiteral("A crystal monochromator (graphite) polarises the beam once more: lines near 90° 2θ come out up to about 11 % stronger against those at low angles (Cu). "
                                      "The amounts from peak areas allow for it when it is fitted. Set it here when the file does not say, or says it wrongly."));
     mono_->setCurrentIndex(std::clamp(QSettings().value("monochromator", 0).toInt(), 0, 2));
     lv->addSpacing(10);

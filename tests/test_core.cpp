@@ -1321,6 +1321,17 @@ void testAmounts() {
     bool said = false;
     for (const auto &x : cd.amounts.reasons) said |= x.what.contains("absorption unknown");
     check(cd.amounts.phases.size() == 2 && cd.amounts.shown() && said, "a card: absorption unknown is said", of(cd, card).wt, 40);
+    {   // a card's I/Ic was measured: a monochromator set leaves two cards as they are (and only the calculated lines change)
+        Phase card2 = al;
+        card2.name = "corundum card", card2.atoms.clear(), card2.iic = 1.0, card2.source = "card";
+        for (const Reflection &x : powderPattern(al, 1.540598, 90)) card2.sticks << x;
+        Options on;
+        on.mono = Options::MonoOn;
+        const Scan sc = mix({{al, 60}, {ru, 40}});
+        const Result c0 = analyseScan(sc, {card2, card}), c1 = analyseScan(sc, {card2, card}, on);
+        check(c0.amounts.phases.size() == 2 && of(c0, card).wt == of(c1, card).wt, "two cards: no monochromator correction", of(c1, card).wt, of(c0, card).wt);
+        check(of(analyseScan(sc, {al, card}, on), card).wt != of(cd, card).wt, "a calculated phase beside a card: it is corrected", 0, 0);
+    }
     // a peak of no phase does not widen the ± by itself
     const Scan clean = mix({{al, 70}, {ru, 30}});
     Scan with = clean;
@@ -1383,6 +1394,9 @@ void testSlitFromFiles() {
     check(xrd::readScan(writeFile(d, "p.xrdml", xrdml("<divergenceSlit xsi:type=\"programmableDivergenceSlitType\"><angle unit=\"deg\">0.5</angle></divergenceSlit>")), &s, &e)
           && s.slit == xrd::Scan::SlitFixed && std::abs(s.opening - 0.5) < 1e-9, "xrdml: a programmable slit held at one angle is fixed", s.opening, 0.5);
     check(xrd::readScan(writeFile(d, "n.xrdml", xrdml("")), &s, &e) && s.slit == xrd::Scan::SlitNotStated, "xrdml: no slit stated");
+    check(s.mono == xrd::Scan::MonoNotStated, "xrdml: no monochromator stated");
+    check(xrd::readScan(writeFile(d, "m.xrdml", xrdml("<monochromator><name>Graphite</name></monochromator>")), &s, &e) && s.mono == xrd::Scan::MonoFitted, "xrdml: a monochromator in a beam path");
+    check(xrd::readScan(writeFile(d, "m0.xrdml", xrdml("<monochromator>None</monochromator>")), &s, &e) && s.mono == xrd::Scan::MonoNotStated && s.tth.size() == 4, "xrdml: <monochromator>None</monochromator> is none");
 
     auto brml = [&](const char *name, const char *mode, const char *child) {
         QByteArray x = QByteArray("<?xml version=\"1.0\"?><RawData ") + xsi + "><DataRoutes><DataRoute><ScanInformation><ScanAxes>"
@@ -1404,6 +1418,11 @@ void testSlitFromFiles() {
           && s.slit == xrd::Scan::SlitFixed && std::abs(s.opening - 0.3) < 1e-9, "brml: a primary slit at one opening is fixed", s.opening, 0.3);
     check(xrd::readScan(writeFile(d, "s.brml", brml("SecondaryVariableSlit", "FixedSampleIllumination", "<FixedSampleIllumination Value=\"12\"/>")), &s, &e)
           && s.slit == xrd::Scan::SlitNotStated, "brml: a secondary slit says nothing of the divergence");
+    check(s.mono == xrd::Scan::MonoNotStated, "brml: no monochromator stated");
+    check(xrd::readScan(writeFile(d, "m.brml", brml("PrimaryVariableSlit", "Opening", "<BeringInfo ObjectPath=\"/Device/Goniometer/SecondaryTrack/Mono\" ClassPath=\"/Component/Optic/Monochromator/Graphite\"/>")), &s, &e)
+          && s.mono == xrd::Scan::MonoFitted, "brml: a monochromator on the goniometer");
+    check(xrd::readScan(writeFile(d, "m0.brml", brml("PrimaryVariableSlit", "Opening", "<BeringInfo ObjectPath=\"/Device/OpticContainer/Mono\" ClassPath=\"/Component/Optic/Monochromator/Graphite\"/>")), &s, &e)
+          && s.mono == xrd::Scan::MonoNotStated, "brml: a monochromator in a store is not fitted");
 }
 
 void testAbsentLinesHumpsCellContent() {   // strong lines absent; humps between crowded lines; no composition from the cell beside an oxide that forbids it

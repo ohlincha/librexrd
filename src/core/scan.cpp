@@ -45,12 +45,14 @@ bool readXrdml(const QByteArray &data, Scan *s, QString *error) {
     double start = NAN, end = NAN, time = NAN;
     QVector<double> list, y;
     bool inScan = false, done = false, cps = false, more = false, inSlit = false;
+    int beamPath = 0;   // inside an incident or diffracted beam path
     QString axis;
     static const QRegularExpression ws(QStringLiteral("\\s+"));
     while (!x.atEnd() && !more) {
         x.readNext();
         if (x.isEndElement() && x.name() == QLatin1String("scan") && inScan && !y.isEmpty()) done = true;
         if (x.isEndElement() && x.name() == QLatin1String("divergenceSlit")) inSlit = false;
+        if (x.isEndElement() && (x.name() == QLatin1String("incidentBeamPath") || x.name() == QLatin1String("diffractedBeamPath"))) beamPath = std::max(0, beamPath - 1);
         if (!x.isStartElement()) continue;
         const auto n = x.name();
         if (done) {   // only the first scan is read; a second one is noted
@@ -67,7 +69,11 @@ bool readXrdml(const QByteArray &data, Scan *s, QString *error) {
         } else if (inSlit && n == QLatin1String("irradiatedLength")) s->slit = Scan::SlitVariable, setIf(&s->illuminated, x.readElementText(), 0.1, 500);
         else if (inSlit && n == QLatin1String("angle")) s->slit = Scan::SlitFixed, setIf(&s->opening, x.readElementText(), 1e-3, 20);   // a programmable slit held at one opening, too
         else if (n == QLatin1String("anodeMaterial")) s->anode = x.readElementText().trimmed();
-        else if (n.compare(QLatin1String("monochromator"), Qt::CaseInsensitive) == 0) s->mono = Scan::MonoFitted;   // (in a beam path)
+        else if (n.compare(QLatin1String("monochromator"), Qt::CaseInsensitive) == 0 && beamPath > 0) {   // a component of a beam path, not "none"
+            const QString t = x.readElementText(QXmlStreamReader::IncludeChildElements).simplified().toLower();
+            if (t != QLatin1String("none") && t != QLatin1String("no") && t != QLatin1String("false")) s->mono = Scan::MonoFitted;
+        }
+        else if (n == QLatin1String("incidentBeamPath") || n == QLatin1String("diffractedBeamPath")) ++beamPath;
         else if (n == QLatin1String("scan")) inScan = true;
         else if (n == QLatin1String("positions")) axis = x.attributes().value(QLatin1String("axis")).toString();
         else if (n == QLatin1String("startPosition") && axis == QLatin1String("2Theta")) start = x.readElementText().toDouble();
@@ -132,7 +138,8 @@ bool readBrml(const QString &path, Scan *s, QString *error) {
         else if (inSlit && n == QLatin1String("FixedSampleIllumination")) setIf(&s->illuminated, attr("Value"), 0.1, 500);
         else if (inSlit && n == QLatin1String("Opening")) setIf(&s->opening, attr("Value"), 1e-3, 20);
         else if (n == QLatin1String("TubeMaterial") && s->anode.isEmpty()) s->anode = x.readElementText().trimmed();
-        else if (n == QLatin1String("BeringInfo") && attr("ClassPath").contains(QLatin1String("/Monochromator"), Qt::CaseInsensitive)) s->mono = Scan::MonoFitted;
+        else if (n == QLatin1String("BeringInfo") && attr("ClassPath").contains(QLatin1String("/Monochromator"), Qt::CaseInsensitive)
+                 && attr("ObjectPath").contains(QLatin1String("/Goniometer/"), Qt::CaseInsensitive)) s->mono = Scan::MonoFitted;   // mounted on the goniometer, not one in a store
         else if (first && n == QLatin1String("Datum")) {
             const QStringList f = x.readElementText().split(QLatin1Char(','));
             // time per step, a flag, then one column per scan axis, then the counts
