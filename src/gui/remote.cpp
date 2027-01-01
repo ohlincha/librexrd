@@ -175,7 +175,7 @@ bool Remote::place(const QString &f, bool replace, const QByteArray &data, QStri
     }
     if (done) {
         const bool ours = same(to, mine);
-        if (ours && !replace) ::unlink(at.constData());   // the second name of the file written (renamed: gone already)
+        if (!replace && same(at, mine)) ::unlink(at.constData());   // the second name, only while it is still the file written (renamed: gone already)
         ::close(fd);
         return ours || changed();   // another file at f: it is left as it is, and so is the temporary name
     }
@@ -597,8 +597,9 @@ QJsonObject Remote::refused(const QString &n, const QStringList &a) {
     if (running() && !QStringList{"state", "help", "close", "wait", "quit"}.contains(n)) return no(u("Work is under way."), {"wait"});
     if ((pending_ || w_->busy_) && (n == "close" || (n == "help" && !a.isEmpty()))) return no(u("Work is under way."), {"wait"});
     // quit also over the search dialog: a search under way is asked about (quit), or cancelled (quit --anyway)
-    const bool dialogToo = QStringList{"state", "help", "picture", "close", "search", "wait"}.contains(n) ||
-                           (n == "quit" && qobject_cast<CodDialog *>(QApplication::activeModalWidget()));
+    const bool dialogToo = (QStringList{"state", "help", "picture", "close", "search", "wait"}.contains(n) ||
+                            (n == "quit" && qobject_cast<CodDialog *>(QApplication::activeModalWidget())))
+                           && !(n == "help" && !info);   // help that opens a window: not over a dialog
     if (QApplication::activeModalWidget() && !dialogToo) return no(u("A dialog is open. Close it first."), {"close"});
     // a dialog closed, but the window action that showed it has not returned yet
     if (!dialogToo && busy()) return no(u("busy"), {"state"});
