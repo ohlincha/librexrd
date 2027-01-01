@@ -388,9 +388,9 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         }
         quitting_ = true, quitWhy_.clear();
         QTimer::singleShot(100, this, [this] {
-            quitting_ = false;
-            if (QApplication::activeModalWidget() || busy()) { quitWhy_ = u("Not closed: a dialog was open."); return; }
-            if (!w_->close()) { quitWhy_ = u("Not closed."); return; }
+            // closing stays set while the program ends; only a close that did not happen takes it back
+            if (QApplication::activeModalWidget() || busy()) { quitting_ = false, quitWhy_ = u("Not closed: a dialog was open."); return; }
+            if (!w_->close()) { quitting_ = false, quitWhy_ = u("Not closed."); return; }
             QApplication::quit();
         });
         return ok({{"closing", true}});
