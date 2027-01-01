@@ -112,10 +112,16 @@ protected:
 private:
     void fit() {
         int h = height();
-        if (auto *page = s_->currentWidget(); page && !qobject_cast<QTableWidget *>(page))   // a page with tabs: room for the names all the same
+        if (auto *page = s_->currentWidget(); page && !qobject_cast<QTableWidget *>(page) && page->findChild<QTabWidget *>())   // a page with tabs: room for the names all the same
             if (auto *t = page->findChild<QTableWidget *>(); t && t->property("narrowHides").isValid()) t->setColumnHidden(t->property("narrowHides").toInt(), width() < 900);
-        if (auto *t = qobject_cast<QTableWidget *>(s_->currentWidget())) {
-            const int top = std::max(t->horizontalHeader()->height(), t->horizontalHeader()->sizeHint().height()) + 2 * t->frameWidth();
+        QWidget *page = s_->currentWidget();
+        auto *t = qobject_cast<QTableWidget *>(page);
+        int above = 0;   // a line over the table (the sizes' basis): whole rows below it
+        if (!t && page && !page->findChild<QTabWidget *>())
+            if ((t = page->findChild<QTableWidget *>()))
+                if (auto *l = page->findChild<QLabel *>()) above = l->sizeHint().height() + (page->layout() ? page->layout()->spacing() : 0);
+        if (t) {
+            const int top = above + std::max(t->horizontalHeader()->height(), t->horizontalHeader()->sizeHint().height()) + 2 * t->frameWidth();
             if (t->property("narrowHides").isValid()) t->setColumnHidden(t->property("narrowHides").toInt(), width() < 900);   // room for the names
             const int row = t->verticalHeader()->defaultSectionSize();
             if (row > 0 && h > top + row) h = top + (h - top) / row * row;

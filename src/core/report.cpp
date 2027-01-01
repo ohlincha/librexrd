@@ -146,7 +146,7 @@ double monochromatorUsed(const Options &o, const Scan &scan, double lambda, QStr
         const QString ref = QStringLiteral("a graphite crystal, 2θm = %1°").arg(m, 0, 'f', 1);
         *why = on && std::isfinite(m) ? (o.mono == Options::MonoOn ? QStringLiteral("Monochromator set by hand: calculated intensities with its polarisation (%1).").arg(ref)
                                                                    : QStringLiteral("Monochromator fitted, as the file says: calculated intensities with its polarisation (%1).").arg(ref))
-             : o.mono == Options::MonoOff && scan.mono == Scan::MonoFitted ? QStringLiteral("No monochromator, set by hand (the file says one is fitted).")
+             : o.mono == Options::MonoOff ? (scan.mono == Scan::MonoFitted ? QStringLiteral("No monochromator, set by hand (the file says one is fitted).") : QStringLiteral("No monochromator, set by hand."))
              : o.mono == Options::MonoAsFile && scan.mono == Scan::MonoNotStated ? QStringLiteral("The file does not say whether a monochromator was fitted: calculated without one.")
              : QString();
     }

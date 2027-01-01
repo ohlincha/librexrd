@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
                 }
             xrd::RietveldOptions o = ropt;
             o.zero = zero, o.foil = foil, o.reference = reference;
-            if (monoGiven) o.monochromatorNote = std::isfinite(o.monochromator) && o.monochromator > 0 ? QStringLiteral("Monochromator at 2θm = %1°, given with --mono.").arg(o.monochromator, 0, 'f', 1) : QString();
+            if (monoGiven) o.monochromatorNote = std::isfinite(o.monochromator) && o.monochromator > 0 ? QStringLiteral("Monochromator at 2θm = %1°, given with --mono.").arg(o.monochromator, 0, 'f', 1) : QStringLiteral("No monochromator (--mono 0).");
             else o.monochromator = xrd::monochromatorUsed(opt, s, pt.l1, &o.monochromatorNote);   // as the amounts from peak areas
             xrd::Rietveld r = xrd::refineRietveld(pt, found, o);
             if (!given) xrd::rietveldMissing(&r, pt, phases, o.monochromator);   // a phase the search missed, seen in the difference

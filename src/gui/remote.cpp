@@ -568,7 +568,11 @@ QJsonObject Remote::tableNow() const {
     QJsonArray rows;
     QJsonObject meaning;
     QStringList head;
-    for (int j = 0; j < t->columnCount(); ++j) head << t->horizontalHeaderItem(j)->text().replace('\n', ' '), meaning[head.last()] = t->horizontalHeaderItem(j)->toolTip();
+    for (int j = 0; j < t->columnCount(); ++j) {   // a size keeps its basis in the text (the window says it once above the table)
+        QString h = t->horizontalHeaderItem(j)->text().replace('\n', ' ');
+        if (h.endsWith(u("size (nm)"))) h += u(", ") + xrd::scherrerBasis();
+        head << h, meaning[head.last()] = t->horizontalHeaderItem(j)->toolTip();
+    }
     QString text = head.join('\t') + '\n';
     for (int i = 0; i < t->rowCount(); ++i) {
         QStringList c;
