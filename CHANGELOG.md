@@ -5,6 +5,8 @@
 - Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, files are
   never written through links or over files that appeared meanwhile, `quit` asks while work is under way; new commands `tick`
   (phases to refine) and `refinement found|result|details`.
+- Phases without a crystal structure (cards) have no tick box, in the window as with `tick`. Refine with nothing ticked removes
+  the earlier result instead of leaving it beside the request.
 
 ## 0.3.3 (28 December 2026)
 

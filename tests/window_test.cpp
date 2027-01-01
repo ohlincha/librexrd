@@ -11,7 +11,10 @@
 #include <QJsonArray>
 #include <QLocalSocket>
 #include <cstdio>
+#include <QNetworkProxy>
+#include <QTcpServer>
 #ifdef Q_OS_UNIX
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -42,9 +45,24 @@ int main(int argc, char **argv) {
         check(!r2.listen(&why2) && why2.contains("opened first"), "a second window does not listen: " + why2);
     }
 #ifdef Q_OS_UNIX
-    check(QFileInfo(Remote::socketName()).absolutePath().endsWith("librexrd-" + QString::number(::getuid())) &&
-          (QFile::permissions(QFileInfo(Remote::socketName()).absolutePath()) & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::ExeOther)) == 0,
-          "the socket is in a private folder of the user: " + Remote::socketName());
+    {   // the socket's folder: a folder (not a link), this user's, nobody else may do anything in it
+        const QString dir = QFileInfo(Remote::socketName()).absolutePath();
+        struct stat st;
+        check(dir.endsWith("librexrd-" + QString::number(::getuid())) && ::lstat(QFile::encodeName(dir).constData(), &st) == 0 && S_ISDIR(st.st_mode) &&
+              st.st_uid == ::getuid() && (st.st_mode & 077) == 0, "the socket is in a private folder of the user: " + Remote::socketName());
+        const QByteArray name = qgetenv("LIBREXRD_REMOTE");
+        QDir(tmp.path()).mkpath("open/sub"), QDir(tmp.path()).mkpath("private");
+        QFile::setPermissions(tmp.filePath("open"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther);
+        QFile::setPermissions(tmp.filePath("private"), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QFile::link(tmp.filePath("open/sub"), tmp.filePath("private/link"));
+        qputenv("LIBREXRD_REMOTE", QFile::encodeName(tmp.filePath("open/sock")));
+        check(Remote::socketName().isEmpty(), "an existing folder others may read is refused");
+        qputenv("LIBREXRD_REMOTE", QFile::encodeName(tmp.filePath("private/link/../sock")));   // checked as private/, it would be open/
+        check(Remote::socketName().isEmpty(), "a link and .. out of the private folder are refused: " + Remote::socketName());
+        qputenv("LIBREXRD_REMOTE", QFile::encodeName(tmp.filePath("private/sock")));
+        check(Remote::socketName() == QFileInfo(tmp.filePath("private")).canonicalFilePath() + "/sock", "a private folder: the socket in it " + Remote::socketName());
+        qputenv("LIBREXRD_REMOTE", name);
+    }
 #endif
     const auto run = [&](const QString &cmd, const QStringList &a = {}) { return r.handle({{"cmd", cmd}, {"args", QJsonArray::fromStringList(a)}, {"cwd", tmp.path()}}); };
     int code = 0;
@@ -125,6 +143,10 @@ int main(int argc, char **argv) {
         check(run("tick", {"on", "1"})["ticked"].toArray().size() == 1 && !run("tick", {"on", "99"})["ok"].toBool() && !run("tick", {"maybe", "1"})["ok"].toBool(), "tick on 1; a row not there is refused");
         check(run("refinement", {"details"})["ok"].toBool() && w.findChild<QTabWidget *>()->currentIndex() == 2, "refinement details shows that tab");
         check(run("refinement", {"found"})["ok"].toBool() && w.findChild<QTabWidget *>()->currentIndex() == 0 && !run("refinement", {"elsewhere"})["ok"].toBool(), "refinement found");
+        run("tick", {"off", "all"});   // nothing ticked: refused, and the earlier result is gone (window and commands)
+        const QJsonObject none = run("refine");
+        check(!none["ok"].toBool() && none["error"].toString().contains("Tick at least one"), "refine with nothing ticked is refused: " + none["error"].toString());
+        check(!run("refinement")["ok"].toBool() && !run("refinement", {"details"})["ok"].toBool() && !w.findChild<QTabWidget *>()->isTabEnabled(2), "and the earlier refinement is no longer shown");
     }
     check(run("peak", {"38.5"})["ok"].toBool() || run("scan", {"number", "2"})["ok"].toBool(), "peak");
     check(run("width", {"0.05"})["instrument_peak_width_deg_2theta"].toDouble() == 0.05 && !run("width", {"7"})["ok"].toBool(), "width");
@@ -137,6 +159,21 @@ int main(int argc, char **argv) {
     if (card.open(QIODevice::WriteOnly)) card.write("d,I\n2.338,100\n2.024,47\n1.431,22\n");
     card.close();
     check(run("references", {"add", "card.csv"})["references_listed"].toInt() == all + 1, "references add");
+    {   // a card (lines, no crystal structure) cannot be ticked: not by name, not with all
+        run("scan", {"number", "2"}), run("page", {"Phases"});
+        int row = -1;
+        QString phase;
+        const QJsonArray rows = run("table")["rows"].toArray();
+        for (int i = 0; i < rows.size() && row < 0; ++i)
+            for (const auto &c : rows[i].toArray()) if (c.toString().contains("card", Qt::CaseInsensitive)) { row = i, phase = rows[i].toArray().first().toString(); break; }
+        check(row >= 0, "the card is in the table of phases");
+        const QJsonObject t = run("tick", {"on", QString::number(row + 1)});
+        check(row >= 0 && !t["ok"].toBool() && t["error"].toString().contains("No crystal structure"), "a card is not ticked: " + t["error"].toString());
+        check(!run("tick", {"on", "all"})["ticked"].toArray().contains(QJsonValue(phase)), "tick on all leaves the card out");
+        QTableWidget *cell = nullptr;
+        for (auto *x : w.findChildren<QTableWidget *>()) if (row >= 0 && x->rowCount() == rows.size() && x->item(row, 0) && x->item(row, 0)->text() == phase) cell = x;
+        check(cell && !(cell->item(row, 0)->flags() & Qt::ItemIsUserCheckable), "the window shows no tick box for it either");
+    }
     check(run("references", {"remove", "1"})["references_listed"].toInt() == all, "references remove");
     check(run("save", {"r.txt"})["ok"].toBool() && !run("save", {"r.txt"})["ok"].toBool() && run("save", {"r.txt", "--replace"})["ok"].toBool(), "save; replace is asked");
     check(run("export", {"t.txt"})["ok"].toBool() && run("copy", {"report"})["ok"].toBool(), "export, copy");
@@ -218,16 +255,40 @@ int main(int argc, char **argv) {
     for (QElapsedTimer t = [] { QElapsedTimer x; x.start(); return x; }(); t.elapsed() < 1500;) QApplication::processEvents(QEventLoop::AllEvents, 20), got += s.readAll();
     check(got.count('\n') == 1 && got.contains("too long"), "a too long command is answered once");
     s.abort();
+    {   // the 10 s for a whole command run on over parts of it: a sender of a byte now and then is dropped all the same
+        QLocalSocket slow;
+        slow.connectToServer(Remote::socketName());
+        QElapsedTimer t;
+        t.start();
+        bool at9 = false;
+        for (qint64 next = 0; slow.state() == QLocalSocket::ConnectedState && t.elapsed() < 15000;) {
+            if (t.elapsed() >= next) slow.write(next ? " " : "{\"cmd\":"), slow.flush(), next += 2000;
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (t.elapsed() >= 9000 && t.elapsed() < 9500) at9 = at9 || slow.state() == QLocalSocket::ConnectedState;
+        }
+        check(at9 && slow.state() != QLocalSocket::ConnectedState && t.elapsed() < 12000, QString("a command in parts is dropped after 10 s (%1 ms)").arg(t.elapsed()));
+    }
     check(run("clear")["scans"].toArray().isEmpty(), "clear");
     qputenv("LIBREXRD_REMOTE", "librexrd-test-nobody");
     shell({"state"});
     check(code == 2, "no window: exit code 2");
     qputenv("LIBREXRD_REMOTE", QByteArray("librexrd-test-") + QByteArray::number(QCoreApplication::applicationPid()));
-    {   // quit: answered, then the window closes; meanwhile only state and help
-        const QJsonObject q = run("quit");
-        check(q["closing"].toBool(), "quit");
-        check(run("page", {"Peaks"})["error"].toString() == "closing" && run("state")["closing"].toBool(), "closing: other commands refused");
+    {   // quit during a search (a modal dialog): asked first; --anyway cancels the search and closes. Meanwhile only state and help
+        QTcpServer silent;   // a proxy that never answers: the search stays under way, and nothing leaves the computer
+        silent.listen(QHostAddress::LocalHost);
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", silent.serverPort()));
+        check(run("search", {"silicon", "--online"})["busy"].toBool(), "a search under way");
         QElapsedTimer t;
+        t.start();
+        const QJsonObject wt = shell({"wait", "1"});
+        check(!wt["ok"].toBool() && wt["error"].toString().contains("still under way") && t.elapsed() >= 900 && t.elapsed() < 4000,
+              QString("wait 1 answers after a second (%1 ms): %2").arg(t.elapsed()).arg(wt["error"].toString()));
+        const QJsonObject asked = run("quit");
+        check(!asked["ok"].toBool() && asked["choices"].toArray().contains(QJsonValue("wait")) && asked["choices"].toArray().contains(QJsonValue("quit --anyway")),
+              "quit during a search asks first: " + asked["error"].toString());
+        const QJsonObject q = run("quit", {"--anyway"});
+        check(q["closing"].toBool() && !QApplication::activeModalWidget() && !run("state")["busy"].toBool(), "quit --anyway cancels the search");
+        check(run("page", {"Peaks"})["error"].toString() == "closing" && run("state")["closing"].toBool(), "closing: other commands refused");
         t.start();
         while (w.isVisible() && t.elapsed() < 3000) QApplication::processEvents(QEventLoop::AllEvents, 20);
         check(!w.isVisible(), "quit closes the window");

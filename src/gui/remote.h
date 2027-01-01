@@ -6,12 +6,14 @@
 //   {"cmd":"page","args":["Peaks"],"cwd":"/data"}  ->  {"ok":true,...}   or {"ok":false,"error":"...","choices":["..."]}
 // commands() is the one list of actions. Every button, menu entry, box and table names its commands (property "commands", "|" between them);
 // uncovered() lists the controls without one, and the window test fails when there are any.
+#include <QDeadlineTimer>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
+#include <QTimer>
 #include <QPair>
 #include <QVector>
 
@@ -46,8 +48,8 @@ private:
     QString quitWhy_;                // why a quit that was accepted did not close the window
     // FILE [--replace]: empty when it may be written; a folder or a link is refused, an existing file is a question
     QJsonObject target(QStringList a, const QString &cmd, QString *file, bool *replace) const;
-    // writes f through write(): replaced atomically with replace, else made new (never over a file that appeared meanwhile)
-    static bool place(const QString &f, bool replace, const std::function<bool(const QString &)> &write, QString *why);
+    // writes data to f, never through a link: replaced atomically with replace, else made new (never over a file that appeared meanwhile)
+    static bool place(const QString &f, bool replace, const QByteArray &data, QString *why);
     void add(const QString &name, const QString &args, const QString &help, const QString &example, std::function<QJsonObject(const QStringList &)> run);
     void bind();   // names the commands of every control
     void read(QLocalSocket *s);
@@ -65,6 +67,9 @@ private:
     QString cwd_;
     std::unique_ptr<QLockFile> lock_;
     QLocalServer *server_ = nullptr;
-    struct Waiting { QPointer<QLocalSocket> socket; qint64 until; };
+    struct Waiting { QPointer<QLocalSocket> socket; QDeadlineTimer until; };
     QVector<Waiting> waiting_;
+    QTimer waitTimer_;         // the soonest end of the waits open
+    void scheduleWait();
+    bool waitsOn(const QLocalSocket *s) const;
 };

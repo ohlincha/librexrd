@@ -932,7 +932,7 @@ void MainWindow::fillPhases(const xrd::Result &r) {
         if (!m.cell.atoms.isEmpty()) {   // a structure: it can be refined; the phases found are ticked
             phases_->item(i, 0)->setFlags(phases_->item(i, 0)->flags() | Qt::ItemIsUserCheckable);
             phases_->item(i, 0)->setCheckState(m.verdict == xrd::Match::Present && m.twinOf.isEmpty() ? Qt::Checked : Qt::Unchecked);
-        }
+        } else phases_->item(i, 0)->setFlags(phases_->item(i, 0)->flags() & ~Qt::ItemIsUserCheckable);   // (a new item is checkable)
         phases_->item(i, 0)->setToolTip(m.why + QStringLiteral("\nSource: ") + m.cell.source);
         phases_->item(i, 1)->setToolTip(m.why);
         phases_->item(i, 5)->setToolTip(tip);
@@ -1181,9 +1181,13 @@ void MainWindow::refine() {
             if (r.matches[i].texFamily == 4) foil << r.matches[i].cell.name;
             if (r.matches[i].verdict == xrd::Match::Present) zero = r.matches[i].shift;
         } else if (!r.matches[i].cell.atoms.isEmpty()) others << r.matches[i].cell;
-    if (ph.isEmpty()) {
+    if (ph.isEmpty()) {   // nothing to refine: an earlier result is no longer the answer to what is ticked
+        const bool shown = rietScan_ == k;
+        rietScan_ = -1, riet_ = xrd::Rietveld();
+        rietDetails_->clear(), rietTabs_->setTabEnabled(2, false);
         rietText_->setHtml(QStringLiteral("<p>Tick at least one phase with a crystal structure in the table.</p>"));
         rietTabs_->setTabEnabled(1, true), rietTabs_->setCurrentIndex(1);
+        if (shown) plotScan(r), fillSummary(k);
         return;
     }
     xrd::RietveldOptions o;

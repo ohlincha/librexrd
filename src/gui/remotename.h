@@ -3,7 +3,7 @@
 //   Unix: <folder>/remote, the folder being $XDG_RUNTIME_DIR (or the temporary folder) /<program>-<uid>, made with
 //         mode 0700 and only used when it is this user's and nobody else's: other users cannot reach the socket (also on
 //         macOS, where Qt's socket permissions have no effect). $<PROGRAM>_REMOTE=NAME: <folder>/NAME instead; an absolute
-//         path is taken as it is when its folder is private in the same way, else refused.
+//         path is used with its folder resolved (links, ..) when that folder is private in the same way, else refused.
 //   Windows: the named pipe $<PROGRAM>_REMOTE or <program>-<user> (the pipe's access list: this user only). Not
 //         covered (a limit of Qt's QLocalServer): another user who creates that pipe name first, with an open access
 //         list, before this user's window starts.
@@ -35,7 +35,12 @@ inline bool remotePrivateDir(const QString &dir) {
 inline QString remoteDir(const QString &program, bool create, QString *error = nullptr) {
     QString base = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (base.isEmpty() || !base.startsWith(QLatin1Char('/')) || !QFileInfo(base).isDir()) base = QDir::tempPath();   // a relative one would put the socket elsewhere
-    const QString dir = QDir::cleanPath(base) + QLatin1Char('/') + program.toLower() + QLatin1Char('-') + QString::number(::getuid());
+    base = QFileInfo(base).canonicalFilePath();   // links and .. resolved: the folder checked is the folder used
+    if (base.isEmpty()) {
+        if (error) *error = QStringLiteral("no temporary folder");
+        return {};
+    }
+    const QString dir = (base == QLatin1String("/") ? QString() : base) + QLatin1Char('/') + program.toLower() + QLatin1Char('-') + QString::number(::getuid());
     const QByteArray d = QFile::encodeName(dir);
     if (create) ::mkdir(d.constData(), 0700);   // (fails when it is there: checked below)
     struct stat st;
@@ -56,9 +61,16 @@ inline QString remoteSocketName(const QString &program, QString *error = nullptr
     const QString env = remoteEnvName(program);
 #ifdef Q_OS_UNIX
     if (env.startsWith(QLatin1Char('/'))) {   // a full path: only in a private folder of this user
-        const QString dir = QFileInfo(env).absolutePath();
-        if (remotePrivateDir(dir)) return env;
-        if (error) *error = QStringLiteral("%1 is not a private folder of this user").arg(dir);
+        // the folder with links and .. resolved (realpath): that one is checked, and the socket's name is built on it, so
+        // the name cannot lead anywhere else
+        const QFileInfo fi(env);
+        const QString file = fi.fileName(), dir = QFileInfo(fi.path()).canonicalFilePath();
+        if (file.isEmpty() || file == QLatin1String(".") || file == QLatin1String("..")) {
+            if (error) *error = QStringLiteral("%1 names no socket").arg(env);
+            return {};
+        }
+        if (!dir.isEmpty() && remotePrivateDir(dir)) return (dir == QLatin1String("/") ? QString() : dir) + QLatin1Char('/') + file;
+        if (error) *error = QStringLiteral("%1 is not a private folder of this user").arg(dir.isEmpty() ? fi.path() : dir);
         return {};
     }
     const QString dir = remoteDir(program, create, error);

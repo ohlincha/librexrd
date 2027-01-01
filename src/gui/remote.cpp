@@ -16,9 +16,12 @@
 #include <QThread>
 
 #include <cerrno>
+#include <cstring>
+#include <limits>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -44,6 +47,10 @@ bool number(const QString &t, double *v) {
     *v = QString(t).replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&good);
     return good && std::isfinite(*v);
 }
+CodDialog *shownSearch(const QWidget *w) {   // the search dialog shown (a closed one may linger until it is deleted)
+    for (auto *d : w->findChildren<CodDialog *>()) if (d->isVisible()) return d;
+    return nullptr;
+}
 void name(QObject *o, const char *commands) { o->setProperty("commands", QString::fromLatin1(commands)); }
 }  // namespace
 
@@ -61,34 +68,73 @@ QJsonObject Remote::target(QStringList a, const QString &cmd, QString *file, boo
     return {};
 }
 
-bool Remote::place(const QString &f, bool replace, const std::function<bool(const QString &)> &write, QString *why) {
-    if (replace) return write(f);   // the writers replace atomically (QSaveFile)
-    QTemporaryFile t(QFileInfo(f).absolutePath() + u("/.") + QFileInfo(f).fileName() + u(".XXXXXX"));
-    if (!t.open()) return *why = t.errorString(), false;
-    t.close();
-    const QString at = t.fileName();
-    if (!write(at)) return false;
-    // a new name only: link() and MoveFileEx without REPLACE_EXISTING fail when the name is taken, also by a link
-    t.setAutoRemove(false);
-#ifdef Q_OS_WIN
-    const bool done = MoveFileExW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(at).utf16()), reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(f).utf16()), 0);
-    const bool taken = !done && (GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_FILE_EXISTS);
-#else
-    const bool done = ::link(QFile::encodeName(at).constData(), QFile::encodeName(f).constData()) == 0;
-    const bool taken = !done && errno == EEXIST;
-#endif
-    bool copied = done;
-    if (!done && !taken) {   // no hard links there (a FAT stick): copied into a file made new (O_EXCL)
-        QFile from(at), to(f);
-        if (from.open(QIODevice::ReadOnly) && to.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-            copied = true;
-            while (copied && !from.atEnd()) copied = to.write(from.read(1 << 20)) >= 0;
-            if (!to.flush() || !copied) copied = false, to.remove();
-        }
+#ifndef Q_OS_WIN
+static bool writeAll(int fd, const QByteArray &data) {
+    for (qsizetype at = 0; at < data.size();) {
+        const ssize_t n = ::write(fd, data.constData() + at, size_t(data.size() - at));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        at += n;
     }
-    QFile::remove(at);
-    if (!copied) *why = QFileInfo::exists(f) || QFileInfo(f).isSymLink() ? u("%1 exists. Replace it?").arg(f) : u("Not written: ") + f;
-    return copied;
+    return ::fsync(fd) == 0;
+}
+#endif
+
+// The data go into a file made new beside f (never through a link: O_EXCL | O_NOFOLLOW), written through the descriptor it
+// was made with, and that file is then put at f's name. replace: rename(2), which replaces a link at f, never follows it.
+// Else link(2), which fails when the name is taken (also by a link); where there are no hard links (a FAT stick) the data
+// are written into f made new (O_EXCL: also refused when a link is there).
+bool Remote::place(const QString &f, bool replace, const QByteArray &data, QString *why) {
+    const QFileInfo fi(f);
+    const QString stem = fi.absolutePath() + u("/.") + fi.fileName() + QLatin1Char('.');
+    const auto exists = [&] { *why = u("%1 exists. Replace it?").arg(f); return false; };
+#ifdef Q_OS_WIN
+    // MoveFileEx puts the file made here at the name; with REPLACE_EXISTING a link there is replaced itself, not its target
+    QTemporaryFile t(stem + u("XXXXXX"));
+    if (!t.open()) return *why = t.errorString(), false;
+    const bool written = t.write(data) == data.size() && t.flush();
+    t.close();   // MoveFileEx moves no open file
+    if (!written) return *why = t.errorString(), false;
+    const QString at = t.fileName();
+    if (MoveFileExW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(at).utf16()), reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(f).utf16()),
+                    MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0))) {
+        t.setAutoRemove(false);
+        return true;
+    }
+    const DWORD e = GetLastError();
+    if (!replace && (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS)) return exists();
+    *why = u("Not written: ") + f;
+    return false;
+#else
+    QByteArray at;
+    int fd = -1;
+    for (int i = 0; i < 100 && fd < 0; ++i) {
+        at = QFile::encodeName(stem + QString::number(QRandomGenerator::global()->generate64(), 36));
+        fd = ::open(at.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    if (fd < 0) return *why = QString::fromLocal8Bit(std::strerror(errno)), false;
+    const QByteArray to = QFile::encodeName(f);
+    const bool written = writeAll(fd, data);
+    ::close(fd);
+    bool done = false;
+    int err = 0;
+    if (written) {
+        done = (replace ? ::rename(at.constData(), to.constData()) : ::link(at.constData(), to.constData())) == 0;
+        err = errno;
+    }
+    if (!done || !replace) ::unlink(at.constData());   // (renamed: gone already)
+    if (!written) return *why = u("Not written: ") + f, false;
+    if (done) return true;
+    if (err == EEXIST) return exists();
+    if (replace) return *why = QString::fromLocal8Bit(std::strerror(err)), false;
+    const int out = ::open(to.constData(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666);   // no hard links here
+    if (out < 0) return errno == EEXIST ? exists() : (*why = QString::fromLocal8Bit(std::strerror(errno)), false);
+    done = writeAll(out, data);
+    ::close(out);
+    if (!done) ::unlink(to.constData()), *why = u("Not written: ") + f;
+    return done;
+#endif
 }
 QString Remote::path(const QString &p) const { return p.isEmpty() ? p : QDir::cleanPath(QDir(cwd_.isEmpty() ? QDir::currentPath() : cwd_).absoluteFilePath(p)); }
 
@@ -98,6 +144,9 @@ void Remote::add(const QString &n, const QString &args, const QString &help, con
 
 
 Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
+    waitTimer_.setSingleShot(true);
+    waitTimer_.setTimerType(Qt::PreciseTimer);   // a coarse timer may fire early (then set again) or up to 5 % late
+    connect(&waitTimer_, &QTimer::timeout, this, &Remote::answerWaiting);
     qApp->installEventFilter(this);   // the modal dialogs shown: busy()
     const auto pages = [this] { QStringList t; for (int i = 0; i < w_->modes_->count(); ++i) t << w_->modes_->item(i)->text(); return t; };
     const auto files = [this](const QStringList &a, QStringList *f, const char *cmd) {   // empty: all exist
@@ -207,7 +256,7 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         return work([this] { w_->removeRef_->click(); });
     });
     add("search", "TEXT --online | list | add N...", "Crystallography Open Database (COD): search by formula, elements or name; then add rows of the list as references", "search hematite --online", [this](QStringList a) {
-        QPointer<CodDialog> d = w_->findChild<CodDialog *>();
+        QPointer<CodDialog> d = shownSearch(w_);
         const bool online = a.removeAll(u("--online"));
         const QString what = a.value(0), text = a.join(' ');
         if (what == "list" || what == "add") {
@@ -242,7 +291,11 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         QString f, why;
         bool replace = false;
         if (const QJsonObject e = target(a, u("save"), &f, &replace); !e.isEmpty()) return e;
-        if (!place(f, replace, [this, &why](const QString &to) { return w_->saveReportTo(to, &why); }, &why))
+        QByteArray text = w_->report().toUtf8();
+#ifdef Q_OS_WIN
+        text.replace("\n", "\r\n");   // as the window's Save report (a text file)
+#endif
+        if (!place(f, replace, text, &why))
             return why.endsWith('?') ? no(why, {u("save ") + f + u(" --replace")}) : no(u("Not saved: ") + why);
         w_->status_->setText(u("Report saved: ") + f);
         return ok({{"file", f}});
@@ -254,13 +307,7 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         bool replace = false;
         if (const QJsonObject e = target(a, u("export"), &f, &replace); !e.isEmpty()) return e;
         const QByteArray data = t["text"].toString().toUtf8();
-        const bool done = place(f, replace, [&data, &why](const QString &to) {
-            QSaveFile out(to);
-            if (out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit()) return true;
-            why = out.errorString();
-            return false;
-        }, &why);
-        if (!done) return why.endsWith('?') ? no(why, {u("export ") + f + u(" --replace")}) : no(u("Not saved: ") + why);
+        if (!place(f, replace, data, &why)) return why.endsWith('?') ? no(why, {u("export ") + f + u(" --replace")}) : no(u("Not saved: ") + why);
         return ok({{"file", f}});
     });
     add("copy", "report|table", "To the clipboard: the report of all scans, or the table of the page", "copy report", [this](const QStringList &a) {
@@ -295,14 +342,20 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
         bool replace = false;
         if (const QJsonObject e = target(a, u("picture"), &f, &replace); !e.isEmpty()) return e;
         QWidget *shown = QApplication::activeModalWidget() ? QApplication::activeModalWidget() : w_;
-        const QPixmap pic = shown->grab();
-        if (!place(f, replace, [&pic](const QString &to) { return pic.save(to, "PNG"); }, &why))
-            return why.endsWith('?') ? no(why, {u("picture ") + f + u(" --replace")}) : no(u("Not saved: ") + f);
+        QByteArray png;
+        QBuffer buffer(&png);
+        if (!buffer.open(QIODevice::WriteOnly) || !shown->grab().save(&buffer, "PNG")) return no(u("Not saved: ") + f);
+        if (!place(f, replace, png, &why))
+            return why.endsWith('?') ? no(why, {u("picture ") + f + u(" --replace")}) : no(u("Not saved: ") + why);
         return ok({{"file", f}});
     });
     // the window closes without a question; here the work under way is asked about, as it would be lost
     add("quit", "[--anyway]", "Closes the program. While an analysis, refinement or search runs it asks first: --anyway closes all the same", "quit", [this](const QStringList &a) {
         if (running() && !a.contains(u("--anyway"))) return no(u("Work is under way and is lost when the program closes. Quit all the same?"), {"wait", "quit --anyway"});
+        if (auto *d = qobject_cast<CodDialog *>(QApplication::activeModalWidget())) {   // the search is cancelled (CodDialog::done); nothing is added now
+            QObject::disconnect(d, &QDialog::accepted, w_, nullptr);
+            d->reject();
+        }
         quitting_ = true, quitWhy_.clear();
         QTimer::singleShot(100, w_, [this] {
             quitting_ = false;
@@ -329,7 +382,7 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
             }
         } else if (!a.isEmpty()) return no(u("Tick what?"), {"refine tick 3"});
         w_->refine();
-        if (!w_->rietBusy_) return ok({{"text", w_->rietText_->toPlainText()}});
+        if (!w_->rietBusy_) return no(w_->rietText_->toPlainText(), {"tick on N", "refine tick N"});   // nothing ticked to refine
         return ok({{"busy", true}, {"next", "wait"}});
     });
     add("tick", "on|off N|NAME...|all", "Page Phases: ticks (or unticks) phases in the table, the ones Refine refines; only phases with a crystal structure", "tick off 2", [this](const QStringList &a) {
@@ -377,8 +430,9 @@ Remote::Remote(MainWindow *w) : QObject(w), w_(w) {
 }
 
 bool Remote::running() const {
-    const auto *d = w_->findChild<CodDialog *>();
-    return pending_ || w_->busy_ || w_->rietBusy_ || (d && d->reply_);
+    bool asking = false;   // any search dialog (a closed one may linger until it is deleted)
+    for (const auto *d : w_->findChildren<CodDialog *>()) asking = asking || d->reply_;
+    return pending_ || w_->busy_ || w_->rietBusy_ || asking;
 }
 // a few scans: done at once. Many: the answer comes first, then the work
 QJsonObject Remote::work(std::function<void()> f, bool opening) {
@@ -418,7 +472,7 @@ QJsonObject Remote::state() const {
     for (auto i = w_->notOpened_.cbegin(); i != w_->notOpened_.cend(); ++i) bad << QJsonObject{{"reason", i.key()}, {"files", list(*i)}};
     if (!bad.isEmpty()) o["not_opened"] = bad;
     if (const QWidget *d = QApplication::activeModalWidget()) o["dialog"] = d->windowTitle();
-    if (const auto *d = w_->findChild<CodDialog *>(); d && d->isVisible()) {
+    if (const auto *d = shownSearch(w_)) {
         QJsonArray rows;
         for (int i = 0; i < d->list_->rowCount(); ++i) {
             QJsonObject r{{"number", i + 1}, {"cod_id", d->list_->item(i, 0)->data(Qt::UserRole).toString()}};
@@ -479,7 +533,9 @@ QJsonObject Remote::handle(const QJsonObject &q) {
     if (quitting_ && n != "state" && n != "help") return no(u("closing"));
     if (running() && !QStringList{"state", "help", "close", "wait", "quit"}.contains(n)) return no(u("Work is under way."), {"wait"});
     if ((pending_ || w_->busy_) && (n == "close" || (n == "help" && !a.isEmpty()))) return no(u("Work is under way."), {"wait"});
-    const bool dialogToo = QStringList{"state", "help", "picture", "close", "search", "wait"}.contains(n);
+    // quit also over the search dialog: a search under way is asked about (quit), or cancelled (quit --anyway)
+    const bool dialogToo = QStringList{"state", "help", "picture", "close", "search", "wait"}.contains(n) ||
+                           (n == "quit" && qobject_cast<CodDialog *>(QApplication::activeModalWidget()));
     if (QApplication::activeModalWidget() && !dialogToo) return no(u("A dialog is open. Close it first."), {"close"});
     // a dialog closed, but the window action that showed it has not returned yet
     if (!dialogToo && busy()) return no(u("busy"), {"state"});
@@ -592,10 +648,13 @@ void Remote::read(QLocalSocket *s) {
     // too long: said once, the rest is read and dropped. Hanging up while the sender still writes loses the answer on macOS
     if (s->property("dropped").toBool()) { s->readAll(); return; }
     if (s->bytesAvailable() >= kLongest && !s->canReadLine()) { s->setProperty("dropped", true), s->readAll(), send(s, no(u("The command is too long."))); return; }
+    // the clock of the connection (10 s for a whole command) runs on over parts of a command; it starts again after each
+    // command answered, and stops while one is carried out or a wait is open
     auto *timer = s->findChild<QTimer *>(u("wait"));
-    if (timer) timer->stop();   // not while a command is carried out
-    bool waits = false;         // a wait is answered later: the connection stays as long as that
+    bool answered = false;
     while (there && s->canReadLine()) {
+        if (timer) timer->stop();
+        answered = true;
         QJsonParseError e;
         const auto d = QJsonDocument::fromJson(s->readLine(), &e);
         if (!d.isObject()) { send(s, no(u("No JSON object: ") + e.errorString())); continue; }
@@ -605,17 +664,27 @@ void Remote::read(QLocalSocket *s) {
             double t = 600;
             if (!a.isEmpty() && (!number(a.at(0).toVariant().toString(), &t) || t < 0 || t > 86400)) { send(s, no(u("How many seconds?"), {"wait 600"})); continue; }
             if (running()) {
-                waiting_ << Waiting{s, QDateTime::currentMSecsSinceEpoch() + qint64(t * 1000)};
-                QTimer::singleShot(int(t * 1000) + 5, this, &Remote::answerWaiting);
-                if (auto *c = w_->findChild<CodDialog *>()) connect(c, &CodDialog::idle, this, &Remote::answerWaiting, Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection));
-                waits = true;
+                waiting_ << Waiting{s, QDeadlineTimer(qint64(t * 1000), Qt::PreciseTimer)};
+                for (auto *c : w_->findChildren<CodDialog *>()) connect(c, &CodDialog::idle, this, &Remote::answerWaiting, Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection));
+                scheduleWait();
                 continue;
             }
         }
         const QJsonObject o = handle(q);
         if (there) send(s, o);
     }
-    if (there && timer && !waits) timer->start(kWaitMs);   // the next command, or the rest of this one, in time
+    if (there && timer && answered && !waitsOn(s)) timer->start(kWaitMs);   // the next command in time
+}
+bool Remote::waitsOn(const QLocalSocket *s) const {
+    for (const Waiting &x : waiting_) if (x.socket == s) return true;
+    return false;
+}
+// the one timer of the open waits: at the soonest end (monotonic, precise); answerWaiting sets it again for the rest
+void Remote::scheduleWait() {
+    qint64 soonest = -1;
+    for (const Waiting &x : waiting_) if (x.socket) { const qint64 r = x.until.remainingTime(); if (soonest < 0 || r < soonest) soonest = r; }
+    if (soonest < 0) return waitTimer_.stop();
+    waitTimer_.start(int(std::min<qint64>(soonest, std::numeric_limits<int>::max())));
 }
 void Remote::answerWaiting() {
     const auto all = std::exchange(waiting_, {});
@@ -624,9 +693,11 @@ void Remote::answerWaiting() {
         if (!x.socket) continue;
         const auto again = [&x] { if (auto *t = x.socket->findChild<QTimer *>(u("wait"))) t->start(kWaitMs); };   // answered: the connection's clock again
         if (!busy) send(x.socket, ok(state())), again();
-        else if (QDateTime::currentMSecsSinceEpoch() < x.until) waiting_ << x;
+        else if (!x.until.hasExpired()) waiting_ << x;
         else { QJsonObject o = state(); o["ok"] = false, o["error"] = u("The work is still under way."), o["choices"] = list({"wait"}); send(x.socket, o), again(); }
     }
+    for (const Waiting &x : waiting_) if (x.socket) if (auto *t = x.socket->findChild<QTimer *>(u("wait")))  t->stop();   // another wait of it still open
+    scheduleWait();
 }
 
 void Remote::bind() {
