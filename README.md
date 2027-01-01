@@ -4,7 +4,7 @@
 which phases are there, how sure that is, and what to do next. It also reports the refined cells, crystallite
 sizes and strain, and layer spacings.
 
-**Latest release: [0.3.3](https://github.com/ohlincha/librexrd/releases/latest)** (December 2026): phases judged on their strongest lines, limits when nothing is found, "if present, about x wt%", faster Rietveld (Rietveld 0.3.0). [All versions](CHANGELOG.md)
+**Latest release: [0.3.4](https://github.com/ohlincha/librexrd/releases/latest)** (January 2027): driven from outside as LibreMaterials (private socket folder, safe file writing); phases without a structure have no tick box. [All versions](CHANGELOG.md)
 
 ![LibreXRD on its calculated example scan](docs/screenshot.png)
 

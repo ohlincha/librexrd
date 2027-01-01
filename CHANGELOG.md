@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.4 (1 January 2027)
 
 - Driven from outside as LibreMaterials: the socket lies in a private folder of the user, only the first window listens, files are
   never written through links or over files that appeared meanwhile, `quit` asks while work is under way; new commands `tick`
