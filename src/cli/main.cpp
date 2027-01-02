@@ -2,6 +2,7 @@
 //   prints what was read (format, range, wavelength); --peaks the reflections; with --cif the phase matches
 //   and the refined cell of each matched phase
 #include "core/rietveld.h"
+#include "core/clinumber.h"
 #include "core/peaks.h"
 #include "core/phase.h"
 #include "core/report.h"
@@ -35,7 +36,8 @@ int main(int argc, char **argv) {
                     "librexrd-cli --report --library --example                                 the calculated example\n"
                     "  --variable-slit: the scans were made with a variable (automatic) slit and the files do not say so\n"
                     "  --monochromator fitted|none|file: a monochromator (graphite) in the amounts, also --rietveld; default: as the file says (--mono 2THETA: another crystal, for --rietveld)\n"
-                    "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n");
+                    "librexrd-cli --remote COMMAND [arguments]                                 drives the open window; --remote help lists the commands\n"
+                    "  numbers (--inst, --grain, --cell-range, --mono): a point or one comma as the decimal sign (0.05 or 0,05); anything else stops\n");
         return 1;
     }
     int bad = 0;
@@ -47,16 +49,39 @@ int main(int argc, char **argv) {
     QVector<xrd::Phase> phases;
     QStringList scans;
     const QStringList a = app.arguments().mid(1);
+    // a number option: its value, or the command stops here, before anything is printed (was read as 0 and went on)
+    auto number = [&a](int *i, double lo, double hi, double *out) {
+        const QString name = a[*i];
+        QString why = name + QStringLiteral(": the value is missing");
+        if (*i + 1 < a.size() && clinum::number(name, a[++*i], out, &why, lo, hi)) return true;
+        std::fprintf(stderr, "%s\n", qPrintable(why));
+        return false;
+    };
+    static const QStringList numberOptions{QStringLiteral("--grain"), QStringLiteral("--cell-range"), QStringLiteral("--mono"), QStringLiteral("--inst")};
     for (int i = 0; i < a.size(); ++i) {
-        if (a[i] == QLatin1String("--peaks")) peaks = true;
+        if (numberOptions.contains(a[i])) {
+            const QString name = a[i];
+            double v = 0;
+            if (name == QLatin1String("--grain")) {   // µm; 0: no correction
+                if (!number(&i, 0, 1000, &v)) return 2;
+                xrd::setGrainSize(v);
+            } else if (name == QLatin1String("--cell-range")) {   // % and degrees, at most 3
+                if (!number(&i, 0.01, 3, &v)) return 2;
+                ropt.cellRange = v;
+            } else if (name == QLatin1String("--mono")) {   // 2θ of the monochromator crystal; 0: none
+                if (!number(&i, 0, 180, &v)) return 2;
+                ropt.monochromator = v, monoGiven = true;
+            } else {   // ° 2θ, the instrument's own peak width
+                if (!number(&i, 0, 10, &v)) return 2;
+                opt.instFwhm = v;
+            }
+        }
+        else if (a[i] == QLatin1String("--peaks")) peaks = true;
         else if (a[i] == QLatin1String("--report")) report = true;
         else if (a[i] == QLatin1String("--json")) json = true;
         else if (a[i] == QLatin1String("--series")) series = true;
         else if (a[i] == QLatin1String("--rietveld")) rietveld = true;
         else if (a[i] == QLatin1String("--texture")) ropt.texture = true;
-        else if (a[i] == QLatin1String("--grain") && i + 1 < a.size()) xrd::setGrainSize(a[++i].toDouble());
-        else if (a[i] == QLatin1String("--cell-range") && i + 1 < a.size()) ropt.cellRange = a[++i].toDouble();
-        else if (a[i] == QLatin1String("--mono") && i + 1 < a.size()) ropt.monochromator = a[++i].toDouble(), monoGiven = true;
         else if (a[i] == QLatin1String("--monochromator") && i + 1 < a.size()) {
             const QString v = a[++i];
             if (v == QLatin1String("fitted")) opt.mono = xrd::Options::MonoOn;
@@ -66,7 +91,6 @@ int main(int argc, char **argv) {
         }
         else if (a[i] == QLatin1String("--csv")) csv = true;
         else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
-        else if (a[i] == QLatin1String("--inst") && i + 1 < a.size()) opt.instFwhm = a[++i].toDouble();
         else if (a[i] == QLatin1String("--variable-slit")) variable = true;
         else if (a[i] == QLatin1String("--library")) { if (!library) phases += xrd::builtInPhases(); library = true; }   // given twice: loaded once
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");

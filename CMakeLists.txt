@@ -35,6 +35,11 @@ add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE xrd_core)
 target_compile_definitions(test_core PRIVATE PHASES_DIR="${CMAKE_SOURCE_DIR}/resources/phases")
 add_test(NAME core COMMAND test_core)
+add_executable(test_cli tests/test_cli.cpp)   # number options of librexrd-cli
+target_link_libraries(test_cli PRIVATE xrd_core)
+target_compile_definitions(test_cli PRIVATE CLI_PATH="$<TARGET_FILE:librexrd-cli>")
+add_dependencies(test_cli librexrd-cli)
+add_test(NAME cli COMMAND test_cli)
 
 # the window driven from outside, and pictures of every page (no network)
 list(FILTER GUI_SOURCES EXCLUDE REGEX "src/gui/main.cpp")
