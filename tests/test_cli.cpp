@@ -71,6 +71,20 @@ int main(int argc, char **argv) {
     refused({"--report", "--library", "--example", "--inst", "0.05", "--inst", "0,06"}, "--inst", QStringLiteral("--inst given twice"));
     refused({"--report", "--library", "--example", "--monochromator", "maybe"}, "--monochromator", QStringLiteral("--monochromator maybe"));
     refused({"--report", "--library", "--example", "--monochromator"}, "--monochromator", QStringLiteral("--monochromator without its value"));
+    // unknown options, options of another mode, empty values: named, before anything is read or printed
+    refused({"--report", "--library", "--example", "--grains", "5"}, "--grains: not an option", QStringLiteral("--grains (unknown) refused"));
+    refused({"--cif", "phase.cif", "--unknown", "--example"}, "--unknown", QStringLiteral("--unknown refused before --cif is read"));
+    refused({"--library", "--cif", "", "--example"}, "--cif: the value is empty", QStringLiteral("--cif \"\" refused"));
+    refused({"--report", "--library", "--example", "--limits", ""}, "--limits", QStringLiteral("--limits \"\" refused"));
+    refused({"--report", "--library", "--example", "--limits", ","}, "--limits", QStringLiteral("--limits , refused"));
+    refused({"--report", "--library", "--example", "--limits", " ; "}, "--limits", QStringLiteral("--limits ; refused"));
+    refused({"--report", "--library", "--example", "--cell-range", "2"}, "--cell-range: only with --rietveld", QStringLiteral("--cell-range without --rietveld"));
+    refused({"--report", "--library", "--example", "--csv"}, "--csv", QStringLiteral("--csv without --series"));
+    const Run neg = run({"--report", "--library", "--example", "--inst", "-0,5"});   // a negative number is a value, refused by its range
+    check(neg.code == 2 && neg.err.contains(QLatin1String("--inst")) && !neg.err.contains(QLatin1String("missing")), QStringLiteral("--inst -0,5: ") + neg.err);
+    const Run semi = run({"--report", "--library", "--example", "--limits", "AskedOne;AskedTwo"});
+    check(semi.code == 0 && semi.out.contains(QLatin1String("AskedOne")) && semi.out.contains(QLatin1String("AskedTwo")) &&
+              !semi.out.contains(QLatin1String("AskedOne;")), QStringLiteral("--limits with a semicolon: two phases"));
     const Run lists = run({"--report", "--library", "--library", "--example", "--limits", "AskedOne", "--limits", "AskedTwo"});
     check(lists.code == 0 && lists.out.contains(QLatin1String("AskedOne")) && lists.out.contains(QLatin1String("AskedTwo")), QStringLiteral("--limits twice: both lists"));
 #ifdef Q_OS_UNIX

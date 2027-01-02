@@ -6,7 +6,9 @@
   (`--inst 0,05`). A value that is not a number (`1,234.5`, `1,2,3`, a word), out of range or missing stops with a
   message naming the option (exit 2), before anything is printed. Before, it was read as 0 and the analysis went on.
   All options are checked before any file is read: an option without its value (also when the next word is another
-  option), a number option or `--monochromator` given twice, or an unknown `--monochromator` stops with exit 2.
+  option) or an empty one, a number option or `--monochromator` given twice, an unknown `--monochromator`, an unknown
+  option (e.g. `--grains`), `--cell-range`, `--mono` or `--texture` without `--rietveld`, `--csv` without `--series`
+  stops with exit 2, the option named. `--limits` takes semicolons as well as commas (`Quartz;Calcite`).
 
 ## 0.3.6 (2 January 2027)
 

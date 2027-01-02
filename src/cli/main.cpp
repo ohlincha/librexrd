@@ -10,6 +10,7 @@
 #include "gui/remoteclient.h"
 
 #include <QCoreApplication>
+#include <QRegularExpression>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -52,9 +53,15 @@ int main(int argc, char **argv) {
     // All options are read and checked first, before any file is opened or anything printed: an option that takes a
     // value and has none (at the end, or followed by another option), a number option given twice, a value that is
     // not a number or out of range stops the command here with exit 2.
-    auto valueOf = [&a](int *i, QString *out) {   // the value after option a[*i]; missing if the next word is an option
-        if (*i + 1 >= a.size() || a[*i + 1].startsWith(QLatin1String("--"))) {
+    // an option name is "--" followed by a letter ("-1" is a value)
+    auto isOpt = [](const QString &w) { return w.size() > 2 && w.startsWith(QLatin1String("--")) && w[2].isLetter(); };
+    auto valueOf = [&a, &isOpt](int *i, QString *out) {   // the value after option a[*i]; missing if the next word is an option
+        if (*i + 1 >= a.size() || isOpt(a[*i + 1])) {
             std::fprintf(stderr, "%s: the value is missing\n", qPrintable(a[*i]));
+            return false;
+        }
+        if (a[*i + 1].trimmed().isEmpty()) {
+            std::fprintf(stderr, "%s: the value is empty\n", qPrintable(a[*i]));
             return false;
         }
         *out = a[++*i];
@@ -114,7 +121,10 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--limits")) {   // a list: given twice, both lists count
             QString v;
             if (!valueOf(&i, &v)) return 2;
-            for (const QString &n : v.split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed();
+            int named = 0;   // names separated by commas or semicolons
+            for (const QString &n : v.split(QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts))
+                if (!n.trimmed().isEmpty()) opt.ask << n.trimmed(), ++named;
+            if (named == 0) return std::fprintf(stderr, "--limits: no phase named in \"%s\"\n", qPrintable(v)), 2;
         }
         else if (a[i] == QLatin1String("--variable-slit")) variable = true;
         else if (a[i] == QLatin1String("--library")) sources << a[i];
@@ -123,8 +133,14 @@ int main(int argc, char **argv) {
             QString v;
             if (!valueOf(&i, &v)) return 2;
             sources << v;
+        } else if (isOpt(a[i])) {
+            return std::fprintf(stderr, "%s: not an option of librexrd-cli\n", qPrintable(a[i])), 2;
         } else scans << a[i];
     }
+    // options that belong to one mode only
+    for (const char *o : {"--cell-range", "--mono", "--texture"})
+        if (!rietveld && a.contains(QLatin1String(o))) return std::fprintf(stderr, "%s: only with --rietveld\n", o), 2;
+    if (csv && !series) return std::fprintf(stderr, "--csv: only with --series\n"), 2;
     for (const QString &src : sources) {
         if (src == QLatin1String("--library")) { if (!library) phases += xrd::builtInPhases(); library = true; }   // given twice: loaded once
         else {
