@@ -1,6 +1,6 @@
 # Changes
 
-## Not released
+## 0.3.7 (2 January 2027)
 
 - Command line: `--inst`, `--grain`, `--cell-range` and `--mono` take a point or one comma as the decimal sign
   (`--inst 0,05`). A value that is not a number (`1,234.5`, `1,2,3`, a word), out of range or missing stops with a
