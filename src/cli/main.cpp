@@ -49,15 +49,33 @@ int main(int argc, char **argv) {
     QVector<xrd::Phase> phases;
     QStringList scans;
     const QStringList a = app.arguments().mid(1);
-    // a number option: its value, or the command stops here, before anything is printed (was read as 0 and went on)
-    auto number = [&a](int *i, double lo, double hi, double *out) {
+    // All options are read and checked first, before any file is opened or anything printed: an option that takes a
+    // value and has none (at the end, or followed by another option), a number option given twice, a value that is
+    // not a number or out of range stops the command here with exit 2.
+    auto valueOf = [&a](int *i, QString *out) {   // the value after option a[*i]; missing if the next word is an option
+        if (*i + 1 >= a.size() || a[*i + 1].startsWith(QLatin1String("--"))) {
+            std::fprintf(stderr, "%s: the value is missing\n", qPrintable(a[*i]));
+            return false;
+        }
+        *out = a[++*i];
+        return true;
+    };
+    QSet<QString> seen;   // number options and --monochromator: once only
+    auto number = [&](int *i, double lo, double hi, double *out) {
         const QString name = a[*i];
-        QString why = name + QStringLiteral(": the value is missing");
-        if (*i + 1 < a.size() && clinum::number(name, a[++*i], out, &why, lo, hi)) return true;
+        QString text, why;
+        if (seen.contains(name)) {
+            std::fprintf(stderr, "%s: given twice\n", qPrintable(name));
+            return false;
+        }
+        seen << name;
+        if (!valueOf(i, &text)) return false;
+        if (clinum::number(name, text, out, &why, lo, hi)) return true;
         std::fprintf(stderr, "%s\n", qPrintable(why));
         return false;
     };
     static const QStringList numberOptions{QStringLiteral("--grain"), QStringLiteral("--cell-range"), QStringLiteral("--mono"), QStringLiteral("--inst")};
+    QStringList sources;   // "--library" or a CIF path, in the order given; read after all options are checked
     for (int i = 0; i < a.size(); ++i) {
         if (numberOptions.contains(a[i])) {
             const QString name = a[i];
@@ -82,22 +100,37 @@ int main(int argc, char **argv) {
         else if (a[i] == QLatin1String("--series")) series = true;
         else if (a[i] == QLatin1String("--rietveld")) rietveld = true;
         else if (a[i] == QLatin1String("--texture")) ropt.texture = true;
-        else if (a[i] == QLatin1String("--monochromator") && i + 1 < a.size()) {
-            const QString v = a[++i];
+        else if (a[i] == QLatin1String("--monochromator")) {
+            QString v;
+            if (seen.contains(a[i])) return std::fprintf(stderr, "--monochromator: given twice\n"), 2;
+            seen << a[i];
+            if (!valueOf(&i, &v)) return 2;
             if (v == QLatin1String("fitted")) opt.mono = xrd::Options::MonoOn;
             else if (v == QLatin1String("none")) opt.mono = xrd::Options::MonoOff;
             else if (v == QLatin1String("file")) opt.mono = xrd::Options::MonoAsFile;
-            else std::fprintf(stderr, "--monochromator: fitted, none or file, not %s\n", qPrintable(v)), ++bad;
+            else return std::fprintf(stderr, "--monochromator: fitted, none or file, not %s\n", qPrintable(v)), 2;
         }
         else if (a[i] == QLatin1String("--csv")) csv = true;
-        else if (a[i] == QLatin1String("--limits") && i + 1 < a.size()) { for (const QString &n : a[++i].split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed(); }
+        else if (a[i] == QLatin1String("--limits")) {   // a list: given twice, both lists count
+            QString v;
+            if (!valueOf(&i, &v)) return 2;
+            for (const QString &n : v.split(QLatin1Char(','), Qt::SkipEmptyParts)) opt.ask << n.trimmed();
+        }
         else if (a[i] == QLatin1String("--variable-slit")) variable = true;
-        else if (a[i] == QLatin1String("--library")) { if (!library) phases += xrd::builtInPhases(); library = true; }   // given twice: loaded once
+        else if (a[i] == QLatin1String("--library")) sources << a[i];
         else if (a[i] == QLatin1String("--example")) scans << QStringLiteral(":example");
-        else if (a[i] == QLatin1String("--cif") && i + 1 < a.size()) {
-            QString e;
-            if (!xrd::readCif(a[++i], &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(a[i]), qPrintable(e)), ++bad;
+        else if (a[i] == QLatin1String("--cif")) {   // a list: every file given is read
+            QString v;
+            if (!valueOf(&i, &v)) return 2;
+            sources << v;
         } else scans << a[i];
+    }
+    for (const QString &src : sources) {
+        if (src == QLatin1String("--library")) { if (!library) phases += xrd::builtInPhases(); library = true; }   // given twice: loaded once
+        else {
+            QString e;
+            if (!xrd::readCif(src, &phases, &e)) std::fprintf(stderr, "%s: %s\n", qPrintable(src), qPrintable(e)), ++bad;
+        }
     }
     if (!opt.ask.isEmpty() && !json && !series) report = true;
     if (report && !json && !series) std::fputs(xrd::reportHead(opt).toUtf8().constData(), stdout);

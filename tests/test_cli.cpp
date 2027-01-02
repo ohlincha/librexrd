@@ -4,7 +4,11 @@
 
 #include <QCoreApplication>
 #include <QProcess>
+#include <QTemporaryDir>
 #include <cstdio>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 
 static int failed = 0;
 static void check(bool ok, const QString &what) {
@@ -15,10 +19,14 @@ struct Run {
     int code;
     QString out, err;
 };
-static Run run(const QStringList &a) {
+static Run run(const QStringList &a, int ms = 120000) {
     QProcess p;
     p.start(QStringLiteral(CLI_PATH), a);
-    p.waitForFinished(120000);
+    if (!p.waitForFinished(ms)) {   // still running (waiting on an input): a fault
+        p.kill();
+        p.waitForFinished(5000);
+        return {-1, QString(), QStringLiteral("(did not finish)")};
+    }
     return {p.exitCode(), QString::fromUtf8(p.readAllStandardOutput()), QString::fromUtf8(p.readAllStandardError())};
 }
 
@@ -53,6 +61,25 @@ int main(int argc, char **argv) {
     check(last.code == 2 && last.err.contains(QLatin1String("--grain")), QStringLiteral("--grain without its value: ") + last.err);
     const Run cell = run({"--rietveld", "--example", "--cell-range", "4"});
     check(cell.code == 2 && cell.err.contains(QLatin1String("--cell-range")), QStringLiteral("--cell-range 4 refused: ") + cell.err);
+    // every option is checked before anything is read or printed
+    auto refused = [](const QStringList &args, const char *option, const QString &what, int ms = 120000) {
+        const Run r = run(args, ms);
+        check(r.code == 2 && r.out.isEmpty() && r.err.contains(QLatin1String(option)), what + QStringLiteral(": ") + QString::number(r.code) + QLatin1Char(' ') + r.err);
+    };
+    refused({"--limits", "--inst", "invalid", "--example"}, "--limits", QStringLiteral("--limits without its value"));
+    refused({"--report", "--example", "--cif", "--inst", "0.05"}, "--cif", QStringLiteral("--cif without its value"));
+    refused({"--report", "--library", "--example", "--inst", "0.05", "--inst", "0,06"}, "--inst", QStringLiteral("--inst given twice"));
+    refused({"--report", "--library", "--example", "--monochromator", "maybe"}, "--monochromator", QStringLiteral("--monochromator maybe"));
+    refused({"--report", "--library", "--example", "--monochromator"}, "--monochromator", QStringLiteral("--monochromator without its value"));
+    const Run lists = run({"--report", "--library", "--library", "--example", "--limits", "AskedOne", "--limits", "AskedTwo"});
+    check(lists.code == 0 && lists.out.contains(QLatin1String("AskedOne")) && lists.out.contains(QLatin1String("AskedTwo")), QStringLiteral("--limits twice: both lists"));
+#ifdef Q_OS_UNIX
+    // a structure file that would block when opened (a pipe nobody writes to): the bad number stops the command first
+    QTemporaryDir dir;
+    const QString fifo = dir.filePath(QStringLiteral("phase.cif"));
+    if (::mkfifo(fifo.toLocal8Bit().constData(), 0600) == 0)
+        refused({"--cif", fifo, "--inst", "invalid", "--example"}, "--inst", QStringLiteral("--inst checked before --cif is read"), 15000);
+#endif
     std::printf("%s\n", failed ? "FAILED" : "all passed");
     return failed ? 1 : 0;
 }
